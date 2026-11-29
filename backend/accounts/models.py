@@ -83,6 +83,7 @@ class User(AbstractUser):
 
     class Role(models.TextChoices):
         ADMIN = "ADMIN", "Admin"
+        PLATFORM_ADMIN = "PLATFORM_ADMIN", "Platform Admin"
         CUSTOMER = "CUSTOMER", "Customer"
         SALES = "SALES", "Sales"
         MARKETING = "MARKETING", "Marketing"

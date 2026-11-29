@@ -251,7 +251,7 @@ class StaffUserListCreateView(generics.ListCreateAPIView):
     queryset = (
         User.objects
         .filter(is_superuser=False)
-        .exclude(role=User.Role.CUSTOMER)
+        .exclude(role__in=[User.Role.CUSTOMER, User.Role.PLATFORM_ADMIN])
         .order_by("email")
     )
 
@@ -351,7 +351,7 @@ class StaffUserDetailView(generics.RetrieveUpdateAPIView):
     queryset = (
         User.objects
         .filter(is_superuser=False)
-        .exclude(role=User.Role.CUSTOMER)
+        .exclude(role__in=[User.Role.CUSTOMER, User.Role.PLATFORM_ADMIN])
     )
 
     def get_permissions(self):
@@ -477,6 +477,9 @@ def custom_login(request):
             status=status.HTTP_401_UNAUTHORIZED,
         )
 
+    if user.role == User.Role.PLATFORM_ADMIN:
+        return Response({"detail": "Invalid email or password."}, status=status.HTTP_401_UNAUTHORIZED)
+
     if not user.is_active:
         detail = (
             "Please verify your email before signing in."
@@ -557,6 +560,9 @@ def custom_refresh(request):
             )
 
         user = stored_token.user
+
+        if user.role == User.Role.PLATFORM_ADMIN:
+            return Response({"detail": "Invalid refresh token."}, status=status.HTTP_401_UNAUTHORIZED)
 
         if not user.is_active:
             return Response(
@@ -654,7 +660,7 @@ def verify_email(request):
 
     try:
         user_id = read_email_verification_token(token)
-        user = User.objects.get(pk=user_id)
+        user = User.objects.get(pk=user_id, role=User.Role.CUSTOMER)
     except (signing.BadSignature, User.DoesNotExist):
         return Response(
             {"detail": "This verification link is invalid or has expired."},
@@ -681,7 +687,7 @@ def resend_verification_email(request):
     email = str(request.data.get("email", "")).strip().lower()
 
     if email:
-        user = User.objects.filter(email__iexact=email, is_active=False).first()
+        user = User.objects.filter(email__iexact=email, is_active=False, role=User.Role.CUSTOMER).first()
         if user:
             send_verification_email(user)
 

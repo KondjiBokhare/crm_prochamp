@@ -56,6 +56,9 @@ render_hostname = os.getenv("RENDER_EXTERNAL_HOSTNAME")
 if render_hostname:
     ALLOWED_HOSTS.append(render_hostname)
 
+# Opt-in until the platform panel is deployed behind a private access gateway.
+PLATFORM_ADMIN_ENABLED = os.getenv("PLATFORM_ADMIN_ENABLED", "false").lower() in {"true", "1", "yes"}
+
 STOREFRONT_ORGANIZATION_ID = os.getenv(
     "STOREFRONT_ORGANIZATION_ID"
 )
@@ -72,7 +75,7 @@ FRONTEND_BASE_URL = os.getenv(
 # --------------------------------------------------
 
 INSTALLED_APPS = [
-    "django.contrib.admin",
+    "accounts.admin_config.RootAdminConfig",
     "django.contrib.auth",
     "django.contrib.contenttypes",
     "django.contrib.sessions",
