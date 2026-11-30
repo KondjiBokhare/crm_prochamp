@@ -4,6 +4,7 @@ import { PAGE_PERMISSION_REGISTRY } from "../auth/roles.js";
 import {
   canAccessPage,
   defaultPermissionsForRole,
+  getPermittedCrmPath,
 } from "./staffUserService.js";
 import { loadOptionalNotifications } from "./optionalNotifications.js";
 
@@ -89,4 +90,39 @@ test("finance has no automatic page access", () => {
   assert.equal(canAccessPage(employee({ role: "FINANCE" }), "orders"), false);
   assert.equal(canAccessPage(employee({ role: "FINANCE", permissions: ["orders"] }), "orders"), true);
   assert.equal(canAccessPage(employee({ role: "FINANCE", permissions: ["userManagement"] }), "userManagement"), false);
+});
+
+
+test("security approver with no page grants lands on recovery only", () => {
+  const officer = employee({ role: "MANAGEMENT", recoveryAuthority: "APPROVER" });
+  assert.equal(canAccessPage(officer, "accountRecovery"), true);
+  assert.equal(getPermittedCrmPath(officer), "/crm/account-recovery");
+  assert.equal(getPermittedCrmPath(officer, "/crm"), "/crm/account-recovery");
+  assert.equal(getPermittedCrmPath(officer, "/crm/account-recovery?tab=pending"), "/crm/account-recovery?tab=pending");
+  for (const page of ["dashboard", "orders", "products", "userManagement"]) {
+    assert.equal(canAccessPage(officer, page), false);
+  }
+});
+
+test("recovery access cannot be granted by normal page permissions", () => {
+  for (const user of [
+    employee({ role: "MANAGEMENT", permissions: ["accountRecovery"] }),
+    employee({ role: "SALES", recoveryAuthority: "APPROVER" }),
+    employee({ role: "CUSTOMER", recoveryAuthority: "APPROVER" }),
+    employee({ role: "PLATFORM_ADMIN", recoveryAuthority: "APPROVER" }),
+    employee({ role: "MANAGEMENT", recoveryAuthority: "APPROVER", active: false }),
+    employee({ role: "MANAGEMENT", recoveryAuthority: "APPROVER", isAuthenticated: false }),
+    employee({ role: "MANAGEMENT", recoveryAuthority: "APPROVER", organizationId: null }),
+    employee({ role: "ADMIN", recoveryAuthority: "REVIEWER" }),
+  ]) {
+    assert.equal(canAccessPage(user, "accountRecovery"), false);
+    assert.equal(getPermittedCrmPath(user, "/crm/account-recovery"), "/unauthorized");
+  }
+});
+
+test("admin retains normal landing and can explicitly open recovery review", () => {
+  const admin = employee({ role: "ADMIN", permissions: ["userManagement"], recoveryAuthority: "REVIEWER" });
+  assert.equal(getPermittedCrmPath(admin), "/crm/users");
+  assert.equal(getPermittedCrmPath(admin, "/crm/account-recovery"), "/crm/account-recovery");
+  assert.equal(canAccessPage(admin, "orders"), false);
 });

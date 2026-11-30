@@ -13,7 +13,20 @@ export function defaultPermissionsForRole() {
 }
 
 
+// Recovery authority is provisioned independently, never through page grants.
+export const ACCOUNT_RECOVERY_PATH = "/crm/account-recovery";
+
+export function canAccessAccountRecovery(user) {
+  return Boolean(user && user.isAuthenticated === true && user.active === true &&
+    user.organizationId && !user.isSuperAdmin && (
+      (user.role === "ADMIN" && user.recoveryAuthority === "REVIEWER" &&
+        Array.isArray(user.permissions) && user.permissions.includes("userManagement")) ||
+      (user.role === "MANAGEMENT" && user.recoveryAuthority === "APPROVER")
+    ));
+}
+
 export function canUserAccessPage(user, pageKey) {
+  if (pageKey === "accountRecovery") return canAccessAccountRecovery(user);
   if (
     !user ||
     user.isAuthenticated !== true ||
@@ -71,13 +84,17 @@ export function getPermittedCrmPath(user, requestedPath = "") {
     !user ||
     user.isAuthenticated !== true ||
     user.active !== true ||
-    user.role === "CUSTOMER"
+    ["CUSTOMER", "PLATFORM_ADMIN"].includes(user.role)
   ) {
     return "/unauthorized";
   }
 
   const requested = String(requestedPath || "");
   const requestedPathOnly = requested.split(/[?#]/)[0].replace(/\/+$/, "") || "/crm";
+
+  if (requestedPathOnly === ACCOUNT_RECOVERY_PATH && canAccessAccountRecovery(user)) {
+    return requested;
+  }
 
   if (requestedPathOnly.startsWith("/crm")) {
     const matchingPage = Object.entries(PAGE_PERMISSION_REGISTRY).find(
@@ -103,7 +120,8 @@ export function getPermittedCrmPath(user, requestedPath = "") {
       Boolean(page.sidebar) && canUserAccessPage(user, pageKey)
   );
 
-  return firstAllowedPage?.[1]?.route || "/unauthorized";
+  return firstAllowedPage?.[1]?.route ||
+    (canAccessAccountRecovery(user) ? ACCOUNT_RECOVERY_PATH : "/unauthorized");
 }
 
 export const canAccessPage = canUserAccessPage;

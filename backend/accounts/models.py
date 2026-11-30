@@ -119,6 +119,7 @@ class User(AbstractUser):
     blank=True,
     )
 
+    security_recovery_approver = models.BooleanField(default=False, editable=False)
     approval_authorities = models.JSONField(default=dict, blank=True)
     # Null inherits the platform ceiling; tenant admins may only lower it.
     action_quota_limit = models.PositiveSmallIntegerField(null=True, blank=True)
@@ -273,6 +274,9 @@ class AccountRecoveryRequest(models.Model):
     class Status(models.TextChoices):
         PENDING_EMAIL = 'PENDING_EMAIL', 'Pending email verification'
         PENDING_REVIEW = 'PENDING_REVIEW', 'Pending independent review'
+        PENDING_APPROVAL = 'PENDING_APPROVAL', 'Pending final security approval'
+        APPROVED = 'APPROVED', 'Approved for recovery'
+        REJECTED = 'REJECTED', 'Rejected'
         EXPIRED = 'EXPIRED', 'Expired'
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
@@ -286,3 +290,10 @@ class AccountRecoveryRequest(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     expires_at = models.DateTimeField()
     verified_at = models.DateTimeField(null=True, blank=True)
+
+    reviewed_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name='reviewed_recovery_requests')
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    review_note = models.CharField(max_length=500, blank=True, default='')
+    decided_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name='decided_recovery_requests')
+    decided_at = models.DateTimeField(null=True, blank=True)
+    decision_note = models.CharField(max_length=500, blank=True, default='')

@@ -20,9 +20,9 @@ logger = logging.getLogger(__name__)
 
 
 @transaction.atomic
-def require_action_mfa(request, action):
+def require_action_mfa(request, action, *, force=False):
     """Return None if allowed; otherwise a DRF response. Never log the code."""
-    if not settings.ACTION_STEP_UP_REQUIRED:
+    if not force and not settings.ACTION_STEP_UP_REQUIRED:
         return None
     actor = User.objects.select_for_update().filter(pk=request.user.pk, is_active=True).first()
     payload = request.auth if isinstance(request.auth, dict) else {}

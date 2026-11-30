@@ -232,6 +232,7 @@ export function normaliseBackendUser(rawUser) {
     // Never replace missing permissions with role defaults.
     permissions,
 
+    recoveryAuthority: rawUser.recovery_authority || "",
     organizationId: rawUser.organization_id ?? null,
 
     isSuperAdmin:

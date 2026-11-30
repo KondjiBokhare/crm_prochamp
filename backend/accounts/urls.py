@@ -18,7 +18,11 @@ from .staff_invitation_views import StaffInvitationView
 from .action_quota_views import MyActionQuotaView
 from .mfa_views import verify_mfa_login
 
+from .recovery_authorization import RecoveryQueueView, RecoveryDecisionView
+
 urlpatterns = [
+    path("recovery-requests/", RecoveryQueueView.as_view(), name="recovery-queue"),
+    path("recovery-requests/<uuid:pk>/decision/", RecoveryDecisionView.as_view(), name="recovery-decision"),
     path("action-quota/", MyActionQuotaView.as_view(), name="my-action-quota"),
     path("staff-invitations/", StaffInvitationView.as_view(), name="staff-invitations"),
     path("register/", RegisterView.as_view(), name="register"),

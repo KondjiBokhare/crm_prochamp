@@ -53,8 +53,8 @@ def begin_recovery(user, device, challenge, code, now, *, assisted=False):
     if not eligible(user):
         return reply({'detail': 'Contact your authorized security administrator for recovery.'}, 403)
     requests = AccountRecoveryRequest.objects.filter(user=user)
-    requests.filter(status__in=['PENDING_EMAIL', 'PENDING_REVIEW'], expires_at__lte=now).update(status='EXPIRED', email_digest='')
-    if requests.filter(status='PENDING_REVIEW', expires_at__gt=now).exists():
+    requests.filter(status__in=['PENDING_EMAIL', 'PENDING_REVIEW', 'PENDING_APPROVAL', 'APPROVED'], expires_at__lte=now).update(status='EXPIRED', email_digest='')
+    if requests.filter(status__in=['PENDING_REVIEW', 'PENDING_APPROVAL', 'APPROVED'], expires_at__gt=now).exists():
         return reply({'detail': 'A recovery request is already awaiting security review.'}, 409)
     if requests.filter(created_at__gt=now-timedelta(seconds=60)).exists():
         return reply({'detail': 'Wait one minute before requesting another recovery email.'}, 429)

@@ -144,6 +144,12 @@ class UserSerializer(serializers.ModelSerializer):
         read_only=True,
     )
 
+    recovery_authority = serializers.SerializerMethodField()
+
+    def get_recovery_authority(self, obj):
+        from .recovery_authorization import recovery_authority
+        return recovery_authority(obj)
+
     approval_authorities = serializers.SerializerMethodField()
 
     def get_approval_authorities(self, obj):
@@ -168,6 +174,7 @@ class UserSerializer(serializers.ModelSerializer):
             "last_name",
             "permissions",
             "approval_authorities",
+            "recovery_authority",
             "organization_id",
         ]
 
