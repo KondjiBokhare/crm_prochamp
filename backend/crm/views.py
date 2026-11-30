@@ -893,12 +893,11 @@ class AuditLogListView(generics.ListAPIView):
 # Phase 21 — Product catalogue, categories and support ticket endpoints
 # ---------------------------------------------------------------------------
 from django.db import transaction as db_transaction
-from django.conf import settings as django_settings
 from django.db.models import Q as DjangoQ
 from django.shortcuts import get_object_or_404
 from rest_framework.permissions import AllowAny
 from django.core.cache import cache
-from .storefront_utils import storefront_cache_key, invalidate_storefront_cache
+from .storefront_utils import storefront_cache_key, invalidate_storefront_cache, get_storefront_organization
 from .models import Category, Product, SupportTicket, SupportTicketMessage
 from .serializers import CategorySerializer, ProductSerializer, SupportTicketSerializer, SupportTicketMessageSerializer
 from crm.services import create_audit_log
@@ -1251,12 +1250,9 @@ class ProductStatusView(APIView):
 
 
 def _public_store_organization_id(request):
-    """Scope public storefront reads to one configured organization."""
-    configured = getattr(django_settings, "STOREFRONT_ORGANIZATION_ID", None)
-    if configured and str(configured).isdigit():
-        return int(configured)
-    # Safe single-store development fallback: never blend or client-select tenant catalogues.
-    return Category.objects.order_by("organization_id").values_list("organization_id", flat=True).first()
+    """Use the same server-selected tenant for every public endpoint."""
+    organization = get_storefront_organization()
+    return organization.pk if organization else None
 
 
 def _public_product_queryset(request):
@@ -1266,7 +1262,7 @@ def _public_product_queryset(request):
         category__is_active=True,
     ).select_related("category")
     organization_id = _public_store_organization_id(request)
-    queryset = queryset.filter(organization_id=organization_id) if organization_id else queryset.none()
+    queryset = queryset.filter(organization_id=organization_id, category__organization_id=organization_id) if organization_id else queryset.none()
 
     search = request.query_params.get("search", "").strip()
     if search:
@@ -2423,6 +2419,7 @@ class CrmRecommendationsView(APIView):
             organization_id=organization_id,
             status="Active",
             category__is_active=True,
+            category__organization_id=organization_id,
             stock__gt=0,
         ).select_related("category"))
         if not products:
@@ -2487,8 +2484,10 @@ def _phase25_visitor_id(value):
 
 def _phase25_Crm_org(request):
     organization_id = _public_store_organization_id(request)
-    if not organization_id:
-        return None
+    user = request.user
+    if organization_id and user.is_authenticated and user.role == "CUSTOMER":
+        if user.organization_id not in (None, organization_id):
+            raise PermissionDenied("This customer account belongs to another organization.")
     return organization_id
 
 
@@ -2507,13 +2506,17 @@ def _phase25_wishlist_scope(request, visitor_id):
 
         return f"customer-{user.pk}"
 
-    return _phase25_visitor_id(visitor_id)
+    visitor_id = _phase25_visitor_id(visitor_id)
+    # Guests must never address the server-reserved authenticated namespace.
+    if visitor_id.lower().startswith("customer-"):
+        raise ValidationError({"visitor_id": "Reserved visitor identifier."})
+    return visitor_id
 
 
 
 def _phase25_cart_payload(cart):
     rows = []
-    for item in cart.items.select_related("product", "product__category").all():
+    for item in cart.items.filter(product__organization_id=cart.organization_id, product__category__organization_id=cart.organization_id).select_related("product", "product__category"):
         product_data = _ProductSerializer(item.product).data
         rows.append({
             "product_id": item.product_id,
@@ -2549,7 +2552,7 @@ class CrmCartView(APIView):
         product_ids = [row["product_id"] for row in requested_items]
         products = {product.pk: product for product in _Product.objects.filter(
             organization_id=organization_id, status="Active", category__is_active=True,
-            pk__in=product_ids,
+            category__organization_id=organization_id, pk__in=product_ids,
         ).select_related("category")}
         for row in requested_items:
             product = products.get(row["product_id"])
@@ -2582,7 +2585,9 @@ class CrmWishlistView(APIView):
 
     def _payload(self, organization_id, visitor_id):
         items = list(_CrmWishlistItem.objects.filter(
-            organization_id=organization_id, visitor_id=visitor_id, product__status="Active", product__category__is_active=True
+            organization_id=organization_id, visitor_id=visitor_id, product__status="Active",
+            product__organization_id=organization_id, product__category__organization_id=organization_id,
+            product__category__is_active=True
         ).select_related("product", "product__category"))
         return {"visitorId": visitor_id, "productIds": [item.product_id for item in items], "items": _ProductSerializer([item.product for item in items], many=True).data}
 
@@ -2630,6 +2635,7 @@ class CrmWishlistView(APIView):
                 organization_id=organization_id,
                 status="Active",
                 category__is_active=True,
+                category__organization_id=organization_id,
                 pk__in=product_ids,
             ).select_related("category")
         )
@@ -3283,10 +3289,17 @@ class CrmCouponValidationView(APIView):
                     "detail": "Add a product to your cart before applying a coupon."
                 })
 
+            items = list(cart.items.filter(
+                product__organization_id=organization_id,
+                product__category__organization_id=organization_id,
+                product__category__is_active=True, product__status="Active",
+            ).select_related("product"))
+            if not items or len(items) != cart.items.count():
+                return Response({"valid": False, "detail": "Your cart contains unavailable products. Refresh your cart."})
             subtotal = sum(
                 (
                     _Decimal(item.product.price) * item.quantity
-                    for item in cart.items.all()
+                    for item in items
                 ),
                 _Decimal("0.00")
             )

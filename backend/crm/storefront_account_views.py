@@ -22,9 +22,6 @@ def _audit_storefront_action(request, action, entity_type, entity_id, descriptio
     if organization is None:
         organization = getattr(request.user, "organization", None)
     if organization is None:
-        directory_customer = Customer.objects.filter(email__iexact=getattr(request.user, "email", "")).select_related("organization").first()
-        organization = directory_customer.organization if directory_customer else None
-    if organization is None:
         organization = get_storefront_organization()
     if organization is None:
         return
@@ -304,7 +301,7 @@ def _money(value):
 def _storefront_customer_context(request):
     organization = get_storefront_organization()
     if organization is None:
-        raise ValidationError({"detail": "The storefront organization is not configured. Set STOREFRONT_ORGANIZATION_ID or create an active catalogue category."})
+        raise ValidationError({"detail": "The storefront organization is not configured. Set a valid STOREFRONT_ORGANIZATION_ID."})
     if request.user.organization_id not in (None, organization.pk):
         raise PermissionDenied("This customer account belongs to a different organization than the public storefront.")
     customer = ensure_storefront_customer(request.user, organization)

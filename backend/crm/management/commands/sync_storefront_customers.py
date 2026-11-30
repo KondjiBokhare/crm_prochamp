@@ -1,35 +1,23 @@
 """Backfill CRM customer rows for storefront accounts registered before Phase 31."""
-from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 from django.db.models import Q
 
-from accounts.models import Organization, User
-from crm.models import Category, Customer, StorefrontCustomerProfile
+from accounts.models import User
+from crm.models import Customer, CrmCustomerProfile
+from crm.storefront_utils import get_storefront_organization
 
 
 class Command(BaseCommand):
     help = "Sync existing storefront customer accounts into the organization-scoped CRM customer directory."
 
     def handle(self, *args, **options):
-        configured_org_id = getattr(settings, "STOREFRONT_ORGANIZATION_ID", None)
-        if configured_org_id:
-            try:
-                organization = Organization.objects.filter(pk=int(configured_org_id)).first()
-            except (TypeError, ValueError):
-                organization = None
-        else:
-            category_org_id = Category.objects.order_by("organization_id").values_list(
-                "organization_id", flat=True
-            ).first()
-            organization = Organization.objects.filter(pk=category_org_id).first() if category_org_id else None
-
+        organization = get_storefront_organization()
         if organization is None:
             raise CommandError(
-                "No storefront organization could be resolved. Configure STOREFRONT_ORGANIZATION_ID "
-                "or create a category for the storefront organization first."
+                "No storefront organization configured. Set a valid STOREFRONT_ORGANIZATION_ID."
             )
 
-        profiles = StorefrontCustomerProfile.objects.select_related("user").filter(
+        profiles = CrmCustomerProfile.objects.select_related("user").filter(
             user__role=User.Role.CUSTOMER
         ).order_by("user_id")
         created_count = 0

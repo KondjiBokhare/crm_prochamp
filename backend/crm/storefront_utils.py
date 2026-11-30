@@ -3,7 +3,7 @@ from django.conf import settings
 from django.core.cache import cache
 
 from accounts.models import Organization
-from .models import Category, Customer, CrmCustomerProfile
+from .models import Customer, CrmCustomerProfile
 
 # Cache keys used by the public storefront read endpoints, one per organization.
 STOREFRONT_CACHE_NAMES = (
@@ -30,19 +30,13 @@ def invalidate_storefront_cache(organization_id):
 
 
 def get_storefront_organization():
-    """Resolve the single public storefront organization, matching public catalogue APIs."""
+    """Resolve only the explicitly configured public tenant; never guess."""
     configured = getattr(settings, "STOREFRONT_ORGANIZATION_ID", None)
-    if configured not in (None, ""):
-        try:
-            organization = Organization.objects.filter(pk=int(configured)).first()
-        except (TypeError, ValueError):
-            organization = None
-        if organization is not None:
-            return organization
-    organization_id = Category.objects.order_by("organization_id").values_list(
-        "organization_id", flat=True
-    ).first()
-    if organization_id is None:
+    try:
+        organization_id = int(str(configured))
+    except (TypeError, ValueError):
+        return None
+    if organization_id <= 0:
         return None
     return Organization.objects.filter(pk=organization_id).first()
 

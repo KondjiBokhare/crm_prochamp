@@ -71,9 +71,6 @@ def _record_profile_audit(request, action, entity_type, entity_id, description):
         return
     organization = getattr(user, "organization", None)
     if organization is None:
-        linked = Customer.objects.filter(email__iexact=getattr(user, "email", "")).select_related("organization").first()
-        organization = linked.organization if linked else None
-    if organization is None:
         from .storefront_utils import get_storefront_organization
         organization = get_storefront_organization()
     if organization is None:

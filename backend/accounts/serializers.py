@@ -112,8 +112,7 @@ class RegisterSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError({
                 "detail": (
                     "The CRM organization is not configured. "
-                    "Set STOREFRONT_ORGANIZATION_ID or create "
-                    "a product category first."
+                    "Set a valid STOREFRONT_ORGANIZATION_ID."
                 )
             })
 
