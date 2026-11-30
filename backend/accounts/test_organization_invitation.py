@@ -1,3 +1,6 @@
+import pyotp
+from .mfa_service import cipher
+from .models import TotpDevice
 from datetime import timedelta
 from unittest.mock import patch
 
@@ -25,11 +28,17 @@ class OrganizationInvitationTests(TestCase):
         self.url = reverse('platform_admin:accounts_organizationadmininvitation_add')
         self.activation = reverse('organization-admin-activate')
 
+    def platform_login(self):
+        secret = pyotp.random_base32()
+        TotpDevice.objects.create(user=self.platform, encrypted_secret=cipher().encrypt(secret.encode()).decode(), confirmed_at=timezone.now())
+        response = self.client.post(reverse('platform_admin:login'), {'username': self.platform.email, 'password': self.password, 'otp': pyotp.TOTP(secret).now()})
+        self.assertEqual(response.status_code, 302)
+
     def issue(self):
         return issue_invitation(organization=self.org, email='tenant-admin@example.com', actor=self.platform)
 
     def test_send_email_and_accept_once(self):
-        self.client.force_login(self.platform)
+        self.platform_login()
         response = self.client.post(self.url, {'organization': self.org.pk, 'email': 'tenant-admin@example.com'})
         self.assertEqual(response.status_code, 302)
         invitation = OrganizationAdminInvitation.objects.get()
@@ -93,7 +102,7 @@ class OrganizationInvitationTests(TestCase):
         self.assertEqual(Client(enforce_csrf_checks=True).post(self.activation, {'code': 'bad'}).status_code, 403)
 
     def test_mail_failure_revokes_invitation(self):
-        self.client.force_login(self.platform)
+        self.platform_login()
         with patch('accounts.organization_invitation.deliver_invitation', side_effect=RuntimeError('mail failure')):
             self.assertEqual(self.client.post(self.url, {'organization': self.org.pk, 'email': 'tenant-admin@example.com'}).status_code, 302)
         self.assertIsNotNone(OrganizationAdminInvitation.objects.get().revoked_at)

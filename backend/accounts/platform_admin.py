@@ -1,9 +1,17 @@
 """Restricted platform control plane; no generic User or CRM model admin."""
+from django import forms
 from django.conf import settings
 from django.contrib.admin import AdminSite, ModelAdmin
 from django.contrib.admin.forms import AdminAuthenticationForm
 from django.core.exceptions import ValidationError
 from django.http import Http404
+from django.utils.decorators import method_decorator
+from django.views.decorators.csrf import csrf_protect
+from django.views.decorators.debug import sensitive_post_parameters
+from django.views.decorators.http import require_POST
+
+from .platform_mfa import (SESSION_KEY, SESSION_SECONDS, verify_platform_totp,
+                           valid_platform_session, revoke_platform_session)
 
 from .models import Organization, User
 
@@ -13,19 +21,27 @@ def is_platform_admin(user):
         settings.PLATFORM_ADMIN_ENABLED
         and user.is_authenticated and user.is_active and user.is_staff
         and not user.is_superuser and user.role == User.Role.PLATFORM_ADMIN
-        and user.organization_id is None
+        and user.organization_id is None and not user.security_locked_at
     )
 
 
 class PlatformLoginForm(AdminAuthenticationForm):
+    otp = forms.CharField(label="Authenticator code", max_length=6,
+                          widget=forms.PasswordInput(attrs={'autocomplete': 'one-time-code', 'inputmode': 'numeric'}))
+
     def confirm_login_allowed(self, user):
         super().confirm_login_allowed(user)
         if not is_platform_admin(user):
             raise ValidationError("Invalid credentials for this site.", code="invalid_login")
+        proof = verify_platform_totp(user, self.cleaned_data.get('otp', ''))
+        if not proof:
+            raise ValidationError("Invalid credentials or authenticator code. Contact the platform operator if needed.", code="invalid_login")
+        self.request.platform_mfa_proof = proof
 
 
 class PlatformAdminSite(AdminSite):
     login_form = PlatformLoginForm
+    login_template = "accounts/platform_login.html"
     site_header = "TechGear Platform Administration"
     site_title = "TechGear Platform"
     index_title = "Organization provisioning"
@@ -33,12 +49,28 @@ class PlatformAdminSite(AdminSite):
     enable_nav_sidebar = False
 
     def has_permission(self, request):
-        return is_platform_admin(request.user)
+        return is_platform_admin(request.user) and valid_platform_session(request)
 
+    @method_decorator(sensitive_post_parameters("password", "otp"))
+    @method_decorator(csrf_protect)
     def login(self, request, extra_context=None):
         if not settings.PLATFORM_ADMIN_ENABLED:
             raise Http404
-        return super().login(request, extra_context=extra_context)
+        response = super().login(request, extra_context=extra_context)
+        proof = getattr(request, 'platform_mfa_proof', None)
+        if request.method == 'POST' and response.status_code == 302 and proof and is_platform_admin(request.user):
+            revoke_platform_session(request)
+            request.session.cycle_key()
+            request.session[SESSION_KEY] = proof
+            request.session.set_expiry(SESSION_SECONDS)
+        response['Cache-Control'] = 'no-store'
+        return response
+
+    @method_decorator(require_POST)
+    @method_decorator(csrf_protect)
+    def logout(self, request, extra_context=None):
+        revoke_platform_session(request)
+        return super().logout(request, extra_context=extra_context)
 
 
 class PlatformOrganizationAdmin(ModelAdmin):
@@ -49,13 +81,13 @@ class PlatformOrganizationAdmin(ModelAdmin):
     view_on_site = False
 
     def has_module_permission(self, request):
-        return is_platform_admin(request.user)
+        return self.admin_site.has_permission(request)
 
     def has_view_permission(self, request, obj=None):
-        return is_platform_admin(request.user)
+        return self.admin_site.has_permission(request)
 
     def has_add_permission(self, request):
-        return is_platform_admin(request.user)
+        return self.admin_site.has_permission(request)
 
     def has_change_permission(self, request, obj=None):
         return False
@@ -76,13 +108,13 @@ class PlatformInvitationAdmin(ModelAdmin):
     view_on_site = False
 
     def has_module_permission(self, request):
-        return is_platform_admin(request.user)
+        return self.admin_site.has_permission(request)
 
     def has_view_permission(self, request, obj=None):
-        return is_platform_admin(request.user)
+        return self.admin_site.has_permission(request)
 
     def has_add_permission(self, request):
-        return is_platform_admin(request.user)
+        return self.admin_site.has_permission(request)
 
     def has_change_permission(self, request, obj=None):
         return False
