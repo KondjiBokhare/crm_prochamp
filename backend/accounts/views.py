@@ -428,6 +428,12 @@ class StaffUserDetailView(generics.RetrieveUpdateAPIView):
                     "detail": "You cannot change your own permissions."
                 })
 
+            if serializer.instance.role == User.Role.ADMIN:
+                raise PermissionDenied("Organization Admin accounts are managed through platform provisioning.")
+
+            if "userManagement" in serializer.validated_data["crm_permissions"]:
+                raise ValidationError({"permissions": "Staff cannot be granted administrative access."})
+
             user = serializer.save()
 
             if user.organization_id:

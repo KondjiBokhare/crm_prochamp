@@ -18,7 +18,7 @@ export function canUserAccessPage(user, pageKey) {
     !user ||
     user.isAuthenticated !== true ||
     user.active !== true ||
-    user.role === "CUSTOMER" ||
+    ["CUSTOMER", "PLATFORM_ADMIN"].includes(user.role) ||
     !PAGE_PERMISSION_REGISTRY[pageKey]
   ) {
     return false;
@@ -37,6 +37,8 @@ export function canUserAccessPage(user, pageKey) {
       permissions.includes("userManagement")
     );
   }
+
+  if (user.role === "ADMIN" && user.isSuperAdmin !== true) return false;
 
   if (!user.organizationId) return false;
 

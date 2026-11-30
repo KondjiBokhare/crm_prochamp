@@ -194,7 +194,7 @@ function UserManagement() {
   }
 
   function openPermissionEditor(record) {
-    if (!isOrganizationAdmin) return;
+    if (!isOrganizationAdmin || record.role === "ADMIN") return;
 
     if (
       String(record.id) === String(currentUser?.id)
@@ -529,7 +529,7 @@ function UserManagement() {
                       </td>
 
                       <td>
-                        {isOrganizationAdmin && !isSelf ? (
+                        {isOrganizationAdmin && !isSelf && record.role !== "ADMIN" ? (
                           <button
                             type="button"
                             className="crm-button crm-button-secondary crm-button-small"

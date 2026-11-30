@@ -94,9 +94,9 @@ class AuditLogAPITests(APITestCase):
         return response.data
 
     def test_customer_creation_creates_audit_log(self):
-        self.admin_a.crm_permissions = ["customers"]
-        self.admin_a.save(update_fields=["crm_permissions"])
-        self.authenticate(self.admin_a)
+        self.sales_a.crm_permissions = ["customers"]
+        self.sales_a.save(update_fields=["crm_permissions"])
+        self.authenticate(self.sales_a)
 
         response = self.client.post(
             "/api/crm/customers/",
@@ -121,7 +121,7 @@ class AuditLogAPITests(APITestCase):
         self.assertTrue(
             AuditLog.objects.filter(
                 organization=self.org_a,
-                user=self.admin_a,
+                user=self.sales_a,
                 action="CREATE",
                 entity_type="Customer",
                 entity_id=str(customer.id),
@@ -336,11 +336,11 @@ class AuditLogAPITests(APITestCase):
             },
         )
 
-    def test_assigned_organization_admin_can_only_read_own_audit_logs(self):
-        self.admin_a.crm_permissions = ["auditLogs"]
-        self.admin_a.save(update_fields=["crm_permissions"])
+    def test_assigned_staff_can_only_read_own_audit_logs(self):
+        self.sales_a.crm_permissions = ["auditLogs"]
+        self.sales_a.save(update_fields=["crm_permissions"])
 
-        self.authenticate(self.admin_a)
+        self.authenticate(self.sales_a)
 
         response = self.client.get(
             self.audit_url,

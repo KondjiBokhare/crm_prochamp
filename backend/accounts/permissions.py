@@ -340,7 +340,8 @@ class IsActiveOrganizationEmployee(BasePermission):
             user
             and user.is_authenticated
             and user.is_active
-            and user.role not in {CUSTOMER_ROLE, "PLATFORM_ADMIN"}
+            and user.role not in {CUSTOMER_ROLE, "PLATFORM_ADMIN", ADMIN_ROLE}
+            and not user.is_superuser
             and user.organization_id is not None
         )
 
@@ -379,6 +380,14 @@ class HasCRMPagePermission(BasePermission):
         # Fail closed if a view has no configured page key.
         if not page_key:
             return False
+
+        # Organization administrators cannot inherit business access from
+        # historical page grants. Staff cannot use administrative pages.
+        if not user.is_superuser:
+            if user.role == ADMIN_ROLE and page_key != "userManagement":
+                return False
+            if user.role != ADMIN_ROLE and page_key == "userManagement":
+                return False
 
         permissions = getattr(
             user,

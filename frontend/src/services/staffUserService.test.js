@@ -74,3 +74,12 @@ test("notification API failures stay local and do not reject page loading", asyn
 
   assert.deepEqual(result, { rows: [], error: "Forbidden" });
 });
+
+
+test("organization administrators cannot inherit business pages from old grants", () => {
+  const admin = employee({ role: "ADMIN", permissions: ["userManagement", "orders", "products", "auditLogs"] });
+  assert.equal(canAccessPage(admin, "userManagement"), true);
+  for (const key of ["orders", "products", "auditLogs"]) assert.equal(canAccessPage(admin, key), false);
+  assert.equal(canAccessPage(employee({ permissions: ["userManagement"] }), "userManagement"), false);
+  assert.equal(canAccessPage(employee({ role: "PLATFORM_ADMIN", permissions: ["orders"] }), "orders"), false);
+});
