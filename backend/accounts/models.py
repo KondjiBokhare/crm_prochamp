@@ -349,3 +349,22 @@ class PrivilegedAccountIncident(models.Model):
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=['user'], condition=models.Q(resolved_at__isnull=True), name='one_open_privileged_incident')]
+
+
+class PrivilegedCredentialRecovery(models.Model):
+    """Independent credential replacement for a contained organization admin."""
+    incident = models.ForeignKey(PrivilegedAccountIncident, on_delete=models.PROTECT, related_name='credential_recoveries')
+    requested_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='+')
+    requested_at = models.DateTimeField(auto_now_add=True)
+    request_note = models.CharField(max_length=500)
+    decided_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='+', null=True, blank=True)
+    decided_at = models.DateTimeField(null=True, blank=True)
+    decision_note = models.CharField(max_length=500, blank=True)
+    status = models.CharField(max_length=24, default='PENDING_APPROVAL')
+    account_digest = models.CharField(max_length=64, editable=False)
+    locked_at = models.DateTimeField()
+    token_digest = models.CharField(max_length=64, blank=True, editable=False, db_index=True)
+    encrypted_secret = models.TextField(blank=True, editable=False)
+    expires_at = models.DateTimeField(null=True, blank=True)
+    failure_count = models.PositiveSmallIntegerField(default=0)
+    completed_at = models.DateTimeField(null=True, blank=True)

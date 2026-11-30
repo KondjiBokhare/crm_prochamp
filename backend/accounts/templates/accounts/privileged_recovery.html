@@ -1,0 +1,13 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="same-origin"><title>TechGear administrator recovery</title></head>
+<body><main><h1>Organization administrator credential recovery</h1>
+{% if error %}<p role="alert">{{ error }}</p>{% endif %}
+{% if completed %}<h2>Credentials replaced</h2><p>Your account remains locked. Contact platform security through a trusted channel for independent unlock. Do not share your password or authenticator codes.</p>
+{% elif setup %}<p>Register a new authenticator and choose a new password. Complete within five minutes.</p>
+{% if qr_code %}<img src="{{ qr_code }}" width="220" height="220" alt="New authenticator enrollment QR code"><p>Manual setup key: <code>{{ setup_key }}</code></p>{% endif %}
+<form method="post" autocomplete="off">{% csrf_token %}<input type="hidden" name="stage" value="COMPLETE"><input type="hidden" name="ticket" value="{{ ticket }}">
+<p><label>New password (14–128 characters) <input name="password" type="password" autocomplete="new-password" minlength="14" maxlength="128" required></label></p>
+<p><label>New authenticator code <input name="otp" type="password" autocomplete="one-time-code" inputmode="numeric" minlength="6" maxlength="6" required></label></p>
+<button type="submit">Replace credentials (keep locked)</button></form>
+{% else %}<p>Use the one-time code sent to your registered email after independent platform authorization. This is not a login page.</p>
+<form method="post" autocomplete="off">{% csrf_token %}<input type="hidden" name="stage" value="START"><p><label>Recovery code <input name="code" type="password" maxlength="43" required></label></p><button type="submit">Verify recovery code</button></form>{% endif %}
+</main></body></html>

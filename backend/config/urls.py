@@ -9,7 +9,10 @@ from accounts.invitation_views import activate_organization_admin, organization_
 
 from accounts.staff_invitation_views import activate_staff, staff_activated
 
+from accounts.privileged_credentials import recover_organization_admin
+
 urlpatterns = [
+    path("organization-admin/recover/", recover_organization_admin, name="organization-admin-recover"),
     path("staff/activate/", activate_staff, name="staff-activate"),
     path("staff/activated/", staff_activated, name="staff-activated"),
     path("organization-admin/activate/", activate_organization_admin, name="organization-admin-activate"),

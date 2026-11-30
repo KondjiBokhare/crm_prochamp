@@ -60,7 +60,9 @@ class PlatformAdminSite(AdminSite):
     def get_urls(self):
         from django.urls import path
         from .privileged_incidents import incident_view
-        return [path("incidents/", self.admin_view(incident_view(self)), name="privileged_incidents")] + super().get_urls()
+        from .privileged_credentials import credentials_view
+        return [path("incidents/", self.admin_view(incident_view(self)), name="privileged_incidents"),
+                path("credential-recovery/", self.admin_view(credentials_view(self)), name="privileged_credentials")] + super().get_urls()
 
     def has_permission(self, request):
         return is_platform_identity(request.user, self.expected_role) and valid_platform_session(request, self.mfa_session_key)
