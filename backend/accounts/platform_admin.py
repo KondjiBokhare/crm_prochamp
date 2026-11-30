@@ -54,7 +54,13 @@ class PlatformAdminSite(AdminSite):
     site_title = "TechGear Platform"
     index_title = "Organization provisioning"
     site_url = None
+    index_template = "accounts/platform_admin_index.html"
     enable_nav_sidebar = False
+
+    def get_urls(self):
+        from django.urls import path
+        from .privileged_incidents import incident_view
+        return [path("incidents/", self.admin_view(incident_view(self)), name="privileged_incidents")] + super().get_urls()
 
     def has_permission(self, request):
         return is_platform_identity(request.user, self.expected_role) and valid_platform_session(request, self.mfa_session_key)

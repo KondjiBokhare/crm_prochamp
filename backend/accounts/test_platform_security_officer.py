@@ -47,7 +47,7 @@ class PlatformSecurityOfficerTests(TestCase):
         self.assertEqual(self.login().status_code, 302)
         response = self.client.get(reverse('platform_security:index'))
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, 'Privileged incident review and recovery decisions are not enabled yet.')
+        self.assertContains(response, 'Review privileged account containment incidents. Credential replacement and unlocking are not enabled yet.')
         self.assertEqual(response.context['app_list'], [])
         self.assertIn(SECURITY_SESSION_KEY, self.client.session)
         self.assertNotIn(SESSION_KEY, self.client.session)

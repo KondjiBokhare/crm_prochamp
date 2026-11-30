@@ -366,6 +366,11 @@ class StaffUserDetailView(generics.RetrieveUpdateAPIView):
         if denied is not None:
             return denied
         with transaction.atomic():
+            actor = User.objects.select_for_update().get(pk=request.user.pk)
+            if (not actor.is_active or actor.security_locked_at or actor.role != User.Role.ADMIN
+                    or actor.organization_id != request.user.organization_id or actor.is_superuser
+                    or "userManagement" not in (actor.crm_permissions or [])):
+                raise PermissionDenied("Administrative authority changed.")
             return super().update(request, *args, **kwargs)
 
     def perform_update(self, serializer):

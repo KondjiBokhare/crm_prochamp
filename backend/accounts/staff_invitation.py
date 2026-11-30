@@ -20,7 +20,7 @@ STAFF_PERMISSIONS = set(PAGE_PERMISSION_KEYS) - {'userManagement', 'storefrontSe
 
 
 def authorized_issuer(user, organization_id):
-    return (user.is_active and not user.is_superuser and not user.is_staff
+    return (user.is_active and not user.security_locked_at and not user.is_superuser and not user.is_staff
             and user.role == User.Role.ADMIN and user.organization_id == organization_id
             and isinstance(user.crm_permissions, list) and 'userManagement' in user.crm_permissions)
 
@@ -35,6 +35,9 @@ def issue_staff_invitation(*, actor, email, name, role, permissions):
     try:
         with transaction.atomic():
             org = Organization.objects.select_for_update().get(pk=actor.organization_id)
+            actor = User.objects.select_for_update().get(pk=actor.pk)
+            if not authorized_issuer(actor, org.pk):
+                raise ValidationError("Invitation issuer is no longer authorized.")
             now = timezone.now()
             if User.objects.filter(email__iexact=email).exists():
                 raise ValidationError('This email is unavailable for a new staff account.')

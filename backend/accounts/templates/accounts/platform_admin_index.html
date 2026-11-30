@@ -1,0 +1,5 @@
+{% extends "admin/index.html" %}
+{% block content %}
+<div class="module"><h2>Account security</h2><p><a href="{% url 'platform_admin:privileged_incidents' %}">Privileged account incidents — emergency containment</a></p></div>
+{{ block.super }}
+{% endblock %}

@@ -329,3 +329,23 @@ class AccountSecurityLock(models.Model):
     authenticator_reset_at = models.DateTimeField(null=True, blank=True)
     revision = models.PositiveIntegerField(default=1)
     history = models.JSONField(default=list, editable=False)
+
+
+class PrivilegedAccountIncident(models.Model):
+    """Platform containment record. Review is not permission to unlock or reset."""
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='privileged_incidents')
+    organization = models.ForeignKey(Organization, on_delete=models.PROTECT)
+    locked_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='+')
+    locked_at = models.DateTimeField(auto_now_add=True)
+    reason = models.CharField(max_length=500)
+    status = models.CharField(max_length=24, default='PENDING_REVIEW')
+    reviewed_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name='+')
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    review_note = models.CharField(max_length=500, blank=True)
+    revoked_invitations = models.PositiveIntegerField(default=0)
+    expired_recoveries = models.PositiveIntegerField(default=0)
+    alert_sent = models.BooleanField(default=False)
+    resolved_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['user'], condition=models.Q(resolved_at__isnull=True), name='one_open_privileged_incident')]
