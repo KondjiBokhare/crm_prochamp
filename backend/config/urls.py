@@ -6,7 +6,11 @@ from .views import health_check
 
 from accounts.invitation_views import activate_organization_admin, organization_admin_activated
 
+from accounts.staff_invitation_views import activate_staff, staff_activated
+
 urlpatterns = [
+    path("staff/activate/", activate_staff, name="staff-activate"),
+    path("staff/activated/", staff_activated, name="staff-activated"),
     path("organization-admin/activate/", activate_organization_admin, name="organization-admin-activate"),
     path("organization-admin/activated/", organization_admin_activated, name="organization-admin-activated"),
     path("health/", health_check, name="health-check"),

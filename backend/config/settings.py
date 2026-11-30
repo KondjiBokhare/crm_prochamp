@@ -58,6 +58,7 @@ if render_hostname:
 
 # Opt-in until the platform panel is deployed behind a private access gateway.
 PLATFORM_ADMIN_ENABLED = os.getenv("PLATFORM_ADMIN_ENABLED", "false").lower() in {"true", "1", "yes"}
+STAFF_INVITATION_URL = os.getenv("STAFF_INVITATION_URL", "")
 ORGANIZATION_INVITATION_URL = os.getenv("ORGANIZATION_INVITATION_URL", "")
 
 STOREFRONT_ORGANIZATION_ID = os.getenv(
@@ -183,6 +184,7 @@ REST_FRAMEWORK = {
         "anon": "120/minute",
         "user": "300/minute",
         "auth-login": "10/minute",
+        "staff-invite": "25/hour",
         "auth-register": "5/minute",
         "auth-email-verify": "5/minute",
     },

@@ -252,64 +252,17 @@ export async function listApiOrganizations(authenticatedRequest) {
   }));
 }
 
-export async function createApiStaffUser(
-  input = {},
-  authenticatedRequest
-) {
+export async function inviteApiStaffUser(input = {}, authenticatedRequest) {
   assertAuthenticatedRequest(authenticatedRequest);
-
-  const name = String(input.name || "").trim();
-  const email = String(input.email || "").trim().toLowerCase();
-  const password = String(input.password || "");
-  const organization = Number(input.organizationId);
-
-  const role =
-    FRONTEND_TO_BACKEND_ROLE[
-      String(input.role || "").toUpperCase()
-    ];
-
-  if (!name) {
-    throw new Error("Staff name is required.");
-  }
-
-  if (!/^\S+@\S+\.\S+$/.test(email)) {
-    throw new Error("Enter a valid email address.");
-  }
-
-  if (password.length < 8) {
-    throw new Error("Password must contain at least 8 characters.");
-  }
-
-  if (!role) {
-    throw new Error("Choose a valid staff role.");
-  }
-
-  if (!Number.isInteger(organization) || organization < 1) {
-    throw new Error("Select a valid organization.");
-  }
-
-  const permissions = Array.isArray(input.permissions)
-    ? [...new Set(input.permissions.filter(
-        (item) => typeof item === "string"
-      ))]
-    : [];
-
-  const created = await authenticatedRequest(
-    "/api/auth/staff/",
-    {
-      method: "POST",
-      body: {
-        name,
-        email,
-        password,
-        role,
-        organization,
-        permissions,
-      },
-    }
-  );
-
-  return mapStaffUser(created);
+  return authenticatedRequest("/api/auth/staff-invitations/", {
+    method: "POST",
+    body: {
+      name: String(input.name || "").trim(),
+      email: String(input.email || "").trim().toLowerCase(),
+      role: FRONTEND_TO_BACKEND_ROLE[String(input.role || "").toUpperCase()],
+      permissions: Array.isArray(input.permissions) ? [...new Set(input.permissions)] : [],
+    },
+  });
 }
 
 export async function updateApiStaffUser(

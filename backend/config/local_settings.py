@@ -20,6 +20,7 @@ EMAIL_PROVIDER = "smtp"
 EMAIL_BACKEND = "django.core.mail.backends.filebased.EmailBackend"
 EMAIL_FILE_PATH = BASE_DIR / "local_mail"
 ORGANIZATION_INVITATION_URL = "http://127.0.0.1:8000/organization-admin/activate/"
+STAFF_INVITATION_URL = "http://127.0.0.1:8000/staff/activate/"
 PLATFORM_ADMIN_ENABLED = True
 STOREFRONT_ORGANIZATION_ID = None
 MEDIA_ROOT = BASE_DIR / "media" / "phase1-local"

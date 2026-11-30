@@ -232,45 +232,12 @@ class OrganizationCreateView(generics.ListCreateAPIView):
 # STAFF LISTING AND CREATION
 # ============================================================
 
-class StaffUserListCreateView(generics.ListCreateAPIView):
-    """
-    List staff accounts and create staff accounts.
-
-    Super Admin:
-        - Can list staff across all organizations.
-        - Can create staff accounts.
-
-    Organization Admin:
-        - Can list staff only within their own organization.
-        - Cannot create staff accounts.
-    """
-
+class StaffUserListCreateView(generics.ListAPIView):
+    """List staff; all routine account creation uses invitations."""
     serializer_class = StaffUserSerializer
     crm_page_permission = "userManagement"
-
-    queryset = (
-        User.objects
-        .filter(is_superuser=False)
-        .exclude(role__in=[User.Role.CUSTOMER, User.Role.PLATFORM_ADMIN])
-        .order_by("email")
-    )
-
-    def get_permissions(self):
-        if self.request.method == "POST":
-            permission_classes = [
-                IsAuthenticated,
-                IsSuperAdmin,
-            ]
-        else:
-            permission_classes = [
-                IsAuthenticated,
-                IsSuperAdminOrOrganizationAdminWithCRMPagePermission,
-            ]
-
-        return [
-            permission_class()
-            for permission_class in permission_classes
-        ]
+    permission_classes = [IsAuthenticated, IsSuperAdminOrOrganizationAdminWithCRMPagePermission]
+    queryset = User.objects.filter(is_superuser=False).exclude(role__in=[User.Role.CUSTOMER, User.Role.PLATFORM_ADMIN]).order_by("email")
 
     def get_queryset(self):
         queryset = super().get_queryset()
@@ -290,27 +257,6 @@ class StaffUserListCreateView(generics.ListCreateAPIView):
             )
 
         return queryset.none()
-
-    def perform_create(self, serializer):
-        # POST permission checks ensure only Super Admin reaches here.
-        user = serializer.save()
-
-        if user.organization_id:
-            entity_type = (
-                "OrganizationAdmin"
-                if user.role == User.Role.ADMIN
-                else "User"
-            )
-
-            record_tenant_management_audit(
-                self.request,
-                user.organization,
-                "CREATE",
-                entity_type,
-                user.pk,
-                f"Created {user.role.lower()} account '{user.email}'.",
-            )
-
 
 # ============================================================
 # STAFF DETAILS AND PERMISSION ASSIGNMENT

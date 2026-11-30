@@ -14,7 +14,10 @@ from .views import (
     verify_email,
 )
 
+from .staff_invitation_views import StaffInvitationView
+
 urlpatterns = [
+    path("staff-invitations/", StaffInvitationView.as_view(), name="staff-invitations"),
     path("register/", RegisterView.as_view(), name="register"),
     path("login/", custom_login, name="custom-login"),
     path("refresh/", custom_refresh, name="custom-refresh"),

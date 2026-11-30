@@ -1,0 +1,6 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="same-origin"><title>TechGear staff activation</title></head>
+<body><main><h1>TechGear staff account</h1>
+{% if activated %}<p>Your account is activated. Sign in using your invited email and new password.</p><a href="{{ login_url }}">Continue to login</a>
+{% else %}<p>Enter the code from your invitation email and choose a password of at least 14 characters.</p><form method="post">{% csrf_token %}{{ form.as_p }}<button type="submit">Activate account</button></form>{% endif %}
+</main></body></html>

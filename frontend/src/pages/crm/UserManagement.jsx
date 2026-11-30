@@ -12,8 +12,7 @@ import { useAuth } from "../../context/AuthContext";
 
 import {
   listApiStaffUsers,
-  listApiOrganizations,
-  createApiStaffUser,
+  inviteApiStaffUser,
   updateApiStaffUser,
 } from "../../services/crmOperationsApiService";
 
@@ -42,8 +41,6 @@ const blankForm = () => ({
   name: "",
   email: "",
   role: "SALES",
-  password: "",
-  organizationId: "",
   permissions: [],
 });
 
@@ -56,7 +53,6 @@ function UserManagement() {
     !isSuperAdmin && currentUser?.role === "ADMIN";
 
   const [users, setUsers] = useState([]);
-  const [organizations, setOrganizations] = useState([]);
 
   const [query, setQuery] = useState("");
   const [roleFilter, setRoleFilter] = useState("All");
@@ -68,8 +64,6 @@ function UserManagement() {
   const [form, setForm] = useState(blankForm);
 
   const [loading, setLoading] = useState(true);
-  const [organizationsLoading, setOrganizationsLoading] =
-    useState(false);
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -99,49 +93,6 @@ function UserManagement() {
   useEffect(() => {
     refresh();
   }, [refresh]);
-
-  // Only Super Admin can list organizations.
-  useEffect(() => {
-    if (!isSuperAdmin) {
-      setOrganizations([]);
-      return;
-    }
-
-    let active = true;
-
-    async function loadOrganizations() {
-      setOrganizationsLoading(true);
-
-      try {
-        const records = await listApiOrganizations(
-          authenticatedRequest
-        );
-
-        if (active) {
-          setOrganizations(
-            Array.isArray(records) ? records : []
-          );
-        }
-      } catch (err) {
-        if (active) {
-          setError(
-            err.message ||
-              "Could not load organizations."
-          );
-        }
-      } finally {
-        if (active) {
-          setOrganizationsLoading(false);
-        }
-      }
-    }
-
-    loadOrganizations();
-
-    return () => {
-      active = false;
-    };
-  }, [isSuperAdmin, authenticatedRequest]);
 
   const visibleUsers = useMemo(() => {
     const search = query.trim().toLowerCase();
@@ -184,7 +135,7 @@ function UserManagement() {
   ).length;
 
   function openCreate() {
-    if (!isSuperAdmin) return;
+    if (!isOrganizationAdmin) return;
 
     setEditing(null);
     setForm(blankForm());
@@ -267,11 +218,8 @@ function UserManagement() {
           `Permissions updated for ${editing.name}.`
         );
       } else {
-        // Only Super Admin can create staff.
-        if (!isSuperAdmin) {
-          throw new Error(
-            "Only Super Admin can create staff accounts."
-          );
+        if (!isOrganizationAdmin) {
+          throw new Error("Only organization administrators can invite staff.");
         }
 
         if (!form.name.trim()) {
@@ -282,21 +230,11 @@ function UserManagement() {
           throw new Error("Enter a valid work email.");
         }
 
-        if (form.password.length < 8) {
-          throw new Error(
-            "Password must contain at least 8 characters."
-          );
-        }
-
-        if (!form.organizationId) {
-          throw new Error("Select an organization.");
-        }
-
-        if (!CRM_ROLES.includes(form.role)) {
+        if (form.role === "ADMIN" || !CRM_ROLES.includes(form.role)) {
           throw new Error("Select a valid staff role.");
         }
 
-        await createApiStaffUser(
+        await inviteApiStaffUser(
           {
             ...form,
             name: form.name.trim(),
@@ -305,7 +243,7 @@ function UserManagement() {
           authenticatedRequest
         );
 
-        setNotice("Staff account created successfully.");
+        setNotice("Invitation sent. Staff will appear after activating their account.");
       }
 
       setShowEditor(false);
@@ -323,7 +261,7 @@ function UserManagement() {
 
   const editorTitle = editing
     ? `Assign permissions: ${editing.name}`
-    : "Create staff account";
+    : "Invite staff member";
 
   return (
     <div className="crm-page">
@@ -331,18 +269,18 @@ function UserManagement() {
         title="Users & Permissions"
         description={
           isSuperAdmin
-            ? "Create staff accounts and assign their organization and page access."
-            : "Manage page permissions for staff in your organization."
+            ? "View staff accounts across organizations."
+            : "Invite staff and manage their page permissions within your organization."
         }
         action={
-          isSuperAdmin ? (
+          isOrganizationAdmin ? (
             <button
               type="button"
               className="crm-button crm-button-primary"
               onClick={openCreate}
             >
               <UserPlus size={16} />
-              Add staff user
+              Invite staff
             </button>
           ) : null
         }
@@ -423,7 +361,7 @@ function UserManagement() {
             >
               <option value="All">All roles</option>
 
-              {CRM_ROLES.map((role) => (
+              {CRM_ROLES.filter((role) => role !== "ADMIN").map((role) => (
                 <option key={role} value={role}>
                   {ROLE_LABELS[role] || role}
                 </option>
@@ -561,7 +499,7 @@ function UserManagement() {
           description={
             editing
               ? "Select only the CRM pages this staff member is allowed to access."
-              : "Create a staff account and explicitly choose its page permissions."
+              : "Invite a staff member and explicitly choose their page permissions."
           }
           onClose={() => {
             if (!busy) {
@@ -620,7 +558,7 @@ function UserManagement() {
                         updateField("role", event.target.value)
                       }
                     >
-                      {CRM_ROLES.map((role) => (
+                      {CRM_ROLES.filter((role) => role !== "ADMIN").map((role) => (
                         <option key={role} value={role}>
                           {ROLE_LABELS[role] || role}
                         </option>
@@ -628,56 +566,10 @@ function UserManagement() {
                     </select>
                   </label>
 
-                  <label className="crm-form-field">
-                    Initial password *
-
-                    <input
-                      type="password"
-                      value={form.password}
-                      onChange={(event) =>
-                        updateField("password", event.target.value)
-                      }
-                      minLength={8}
-                      required
-                      autoComplete="new-password"
-                    />
-                  </label>
-
-                  <label className="crm-form-field">
-                    Organization *
-
-                    <select
-                      value={form.organizationId}
-                      onChange={(event) =>
-                        updateField(
-                          "organizationId",
-                          event.target.value
-                        )
-                      }
-                      required
-                      disabled={organizationsLoading}
-                    >
-                      <option value="">
-                        {organizationsLoading
-                          ? "Loading organizations..."
-                          : "Select organization"}
-                      </option>
-
-                      {organizations.map((organization) => (
-                        <option
-                          key={organization.id}
-                          value={organization.id}
-                        >
-                          {organization.name}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
                 </div>
 
                 <div className="crm-demo-notice">
-                  The staff identity and organization are assigned
-                  during creation. They cannot be edited here later.
+                  Staff will receive an activation code and choose their own password. Their organization is assigned automatically.
                 </div>
               </>
             )}
@@ -740,18 +632,13 @@ function UserManagement() {
               <button
                 type="submit"
                 className="crm-button crm-button-primary"
-                disabled={
-                  busy ||
-                  (!editing &&
-                    (organizationsLoading ||
-                      organizations.length === 0))
-                }
+                disabled={busy}
               >
                 {busy
                   ? "Saving..."
                   : editing
                     ? "Save permissions"
-                    : "Create staff account"}
+                    : "Invite staff member"}
               </button>
             </div>
           </form>

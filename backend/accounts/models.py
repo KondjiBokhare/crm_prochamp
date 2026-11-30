@@ -202,3 +202,23 @@ class OrganizationAdminInvitation(models.Model):
 
     def __str__(self):
         return f'{self.organization} — {self.email}'
+
+
+class StaffInvitation(models.Model):
+    """Organization-scoped invitation; only a digest of the activation code is stored."""
+    organization = models.ForeignKey(Organization, on_delete=models.PROTECT, related_name='staff_invitations')
+    email = models.EmailField()
+    name = models.CharField(max_length=150)
+    role = models.CharField(max_length=20, choices=User.Role.choices)
+    permissions = models.JSONField(default=list, blank=True)
+    token_digest = models.CharField(max_length=64, unique=True, editable=False)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='issued_staff_invitations')
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField()
+    accepted_at = models.DateTimeField(null=True, blank=True)
+    revoked_at = models.DateTimeField(null=True, blank=True)
+    accepted_user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name='accepted_staff_invitations')
+
+    class Meta:
+        ordering = ['-created_at']
+        constraints = [models.UniqueConstraint(fields=['organization', 'email'], condition=models.Q(accepted_at__isnull=True, revoked_at__isnull=True), name='one_pending_staff_invite')]
