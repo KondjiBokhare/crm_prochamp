@@ -1,0 +1,7 @@
+"""Only for the pre-quota regression suite; quota behavior has dedicated tests."""
+import sys
+from .local_settings import *  # noqa: F403,F401
+
+if len(sys.argv) < 2 or sys.argv[1] != 'test':
+    raise RuntimeError('Regression test settings can only run the Django test command.')
+ACTION_QUOTA_ENABLED = False

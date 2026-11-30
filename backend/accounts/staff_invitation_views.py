@@ -20,6 +20,9 @@ from .staff_invitation import STAFF_ROLES, STAFF_PERMISSIONS, issue_staff_invita
 from .views import record_tenant_management_audit
 
 
+from .action_quotas import StaffActionQuotaThrottle
+
+
 class StaffInvitationSerializer(serializers.Serializer):
     name = serializers.CharField(max_length=150)
     email = serializers.EmailField()
@@ -35,7 +38,7 @@ class StaffInvitationSerializer(serializers.Serializer):
 class StaffInvitationView(APIView):
     permission_classes = [IsAuthenticated, IsOrganizationAdminWithCRMPagePermission]
     crm_page_permission = 'userManagement'
-    throttle_classes = [ScopedRateThrottle]
+    throttle_classes = [ScopedRateThrottle, StaffActionQuotaThrottle]
     throttle_scope = 'staff-invite'
 
     def post(self, request):

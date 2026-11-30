@@ -15,8 +15,10 @@ from .views import (
 )
 
 from .staff_invitation_views import StaffInvitationView
+from .action_quota_views import MyActionQuotaView
 
 urlpatterns = [
+    path("action-quota/", MyActionQuotaView.as_view(), name="my-action-quota"),
     path("staff-invitations/", StaffInvitationView.as_view(), name="staff-invitations"),
     path("register/", RegisterView.as_view(), name="register"),
     path("login/", custom_login, name="custom-login"),

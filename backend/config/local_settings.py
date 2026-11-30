@@ -27,3 +27,7 @@ MEDIA_ROOT = BASE_DIR / "media" / "phase1-local"
 SESSION_COOKIE_SECURE = False
 CSRF_COOKIE_SECURE = False
 SECURE_SSL_REDIRECT = False
+
+# Separate local quota store; never inherit a remote production URL.
+ACTION_QUOTA_REDIS_URL = os.getenv("LOCAL_ACTION_QUOTA_REDIS_URL", "redis://127.0.0.1:6380/0")
+ACTION_QUOTA_KEY_PREFIX = "techgear:local:action-quota:v1"

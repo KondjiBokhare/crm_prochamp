@@ -179,6 +179,7 @@ REST_FRAMEWORK = {
     "DEFAULT_THROTTLE_CLASSES": [
         "rest_framework.throttling.AnonRateThrottle",
         "rest_framework.throttling.UserRateThrottle",
+        "accounts.action_quotas.StaffActionQuotaThrottle",
     ],
     "DEFAULT_THROTTLE_RATES": {
         "anon": "120/minute",
@@ -356,6 +357,14 @@ CACHES = {
 
 
 # --------------------------------------------------
+# Staff write quotas use a dedicated non-evicting Redis service.
+# No automatic fallback to an evictable cache.
+ACTION_QUOTA_ENABLED = True
+ACTION_QUOTA_REDIS_URL = os.getenv("ACTION_QUOTA_REDIS_URL", "")
+ACTION_QUOTA_KEY_PREFIX = "techgear:action-quota:v1"
+ACTION_QUOTA_TOTAL_LIMIT = 25
+ACTION_QUOTA_ACTION_LIMITS = {}
+
 # HTTPS configuration for Render
 # --------------------------------------------------
 
