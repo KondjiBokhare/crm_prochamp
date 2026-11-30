@@ -66,3 +66,61 @@ class PlatformOrganizationAdmin(ModelAdmin):
 
 platform_site = PlatformAdminSite(name="platform_admin")
 platform_site.register(Organization, PlatformOrganizationAdmin)
+
+
+class PlatformInvitationAdmin(ModelAdmin):
+    list_display = ('organization', 'email', 'created_at', 'expires_at', 'accepted_at', 'revoked_at')
+    fields = ('organization', 'email', 'created_by', 'created_at', 'expires_at', 'accepted_at', 'revoked_at', 'accepted_user')
+    readonly_fields = fields
+    actions = None
+    view_on_site = False
+
+    def has_module_permission(self, request):
+        return is_platform_admin(request.user)
+
+    def has_view_permission(self, request, obj=None):
+        return is_platform_admin(request.user)
+
+    def has_add_permission(self, request):
+        return is_platform_admin(request.user)
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    def add_view(self, request, form_url='', extra_context=None):
+        from django.contrib import messages
+        from django.core.exceptions import PermissionDenied
+        from django.shortcuts import redirect, render
+        from django.urls import reverse
+        from django.utils import timezone
+        from .invitation_forms import OrganizationInvitationForm
+        from .organization_invitation import issue_invitation, deliver_invitation
+
+        if not self.has_add_permission(request):
+            raise PermissionDenied
+        form = OrganizationInvitationForm(request.POST if request.method == 'POST' else None)
+        if request.method == 'POST' and form.is_valid():
+            try:
+                invitation, code = issue_invitation(actor=request.user, **form.cleaned_data)
+            except ValidationError as exc:
+                form.add_error(None, exc)
+            else:
+                self.log_addition(request, invitation, 'Issued organization admin invitation.')
+                try:
+                    deliver_invitation(invitation, code)
+                except Exception:
+                    # Never log email contents, activation code or provider secrets.
+                    type(invitation).objects.filter(pk=invitation.pk, accepted_at__isnull=True).update(revoked_at=timezone.now())
+                    messages.error(request, 'Email delivery failed. Invitation revoked; you may retry.')
+                else:
+                    messages.success(request, 'Invitation sent. The recipient must activate their own account.')
+                return redirect(reverse('platform_admin:accounts_organizationadmininvitation_changelist'))
+        context = {**self.admin_site.each_context(request), 'title': 'Invite organization administrator', 'form': form, 'opts': self.model._meta}
+        return render(request, 'accounts/organization_invitation_form.html', context)
+
+
+from .models import OrganizationAdminInvitation
+platform_site.register(OrganizationAdminInvitation, PlatformInvitationAdmin)

@@ -29,3 +29,9 @@ Baseline: `c0c45ad`. Development branch: `feature/secure-crm-architecture`.
 
 ## Deployment blocker
 Do not enable platform panel on public production yet. MFA, private network access, root API removal, organization admin invitation workflow and complete RBAC/tenant isolation are pending. The existing root API behavior and organization-admin CRM rights are intentionally unchanged in this isolated patch. Do not apply migrations to production until backup and integration testing.
+
+## Organization admin onboarding update
+- Previous platform separation: user-reported `check`, migration consistency, six targeted tests, local migrations, panel login and organization creation passed.
+- New initial admin invitation service and restricted Django panel module; invite email contains one-time 24-hour code, database stores only its digest. Activation creates a new organization-scoped ADMIN with `userManagement` only; no Django staff or superuser flag. Existing account promotion and second initial admin are blocked. Email failure revokes the invitation.
+- Local settings renamed to `config.local_settings`, with previous SQLite file preserved. Local email delivered into ignored `backend/local_mail/`; never commit or share the activation code. Real delivery and activation URL need production configuration later.
+- New migration `0005_organization_admin_invitation` and invitation security tests prepared; runtime verification pending. No production deployment; mandatory MFA, permission hardening, quota controls, active invite revocation UI, recovery/replacement workflow and PostgreSQL concurrency checks remain pending.

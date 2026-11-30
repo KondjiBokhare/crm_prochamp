@@ -58,6 +58,7 @@ if render_hostname:
 
 # Opt-in until the platform panel is deployed behind a private access gateway.
 PLATFORM_ADMIN_ENABLED = os.getenv("PLATFORM_ADMIN_ENABLED", "false").lower() in {"true", "1", "yes"}
+ORGANIZATION_INVITATION_URL = os.getenv("ORGANIZATION_INVITATION_URL", "")
 
 STOREFRONT_ORGANIZATION_ID = os.getenv(
     "STOREFRONT_ORGANIZATION_ID"

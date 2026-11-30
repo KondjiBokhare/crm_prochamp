@@ -179,3 +179,26 @@ class RefreshToken(models.Model):
 
     def __str__(self):
         return f"Refresh token for user {self.user_id}"
+
+
+class OrganizationAdminInvitation(models.Model):
+    """Initial organization admin provisioning; raw invitation codes are never stored."""
+
+    organization = models.ForeignKey(Organization, on_delete=models.PROTECT, related_name='admin_invitations')
+    email = models.EmailField()
+    token_digest = models.CharField(max_length=64, unique=True, editable=False)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='issued_admin_invitations')
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField()
+    accepted_at = models.DateTimeField(null=True, blank=True)
+    revoked_at = models.DateTimeField(null=True, blank=True)
+    accepted_user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name='accepted_admin_invitations')
+
+    class Meta:
+        ordering = ['-created_at']
+        verbose_name = 'Organization admin invitation'
+        verbose_name_plural = 'Organization admin invitations'
+        constraints = [models.UniqueConstraint(fields=['organization'], condition=models.Q(accepted_at__isnull=True, revoked_at__isnull=True), name='one_pending_org_admin_invite')]
+
+    def __str__(self):
+        return f'{self.organization} — {self.email}'

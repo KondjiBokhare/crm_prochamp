@@ -34,7 +34,7 @@ class PlatformAdminTests(TestCase):
         response = self.client.get(reverse("platform_admin:index"))
         self.assertEqual(response.status_code, 200)
         models = response.context["app_list"][0]["models"]
-        self.assertEqual([model["object_name"] for model in models], ["Organization"])
+        self.assertEqual({model["object_name"] for model in models}, {"Organization", "OrganizationAdminInvitation"})
         response = self.client.post(reverse("platform_admin:accounts_organization_add"),
                                     {"name": "New tenant"})
         self.assertEqual(response.status_code, 302)

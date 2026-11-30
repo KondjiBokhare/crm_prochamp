@@ -4,7 +4,11 @@ from django.urls import include, path
 from crm.urls import storefront_account_urlpatterns, storefront_public_urlpatterns
 from .views import health_check
 
+from accounts.invitation_views import activate_organization_admin, organization_admin_activated
+
 urlpatterns = [
+    path("organization-admin/activate/", activate_organization_admin, name="organization-admin-activate"),
+    path("organization-admin/activated/", organization_admin_activated, name="organization-admin-activated"),
     path("health/", health_check, name="health-check"),
     path("admin/", admin.site.urls),
     path("platform-admin/", platform_site.urls),
