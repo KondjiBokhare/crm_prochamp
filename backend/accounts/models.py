@@ -158,12 +158,14 @@ class TotpDevice(models.Model):
     last_counter = models.BigIntegerField(default=-1)
     failure_count = models.PositiveSmallIntegerField(default=0)
     failure_window_started = models.DateTimeField(null=True, blank=True)
+    enrollment_email_sent_at = models.DateTimeField(null=True, blank=True)
 
 
 class MfaLoginChallenge(models.Model):
     user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="mfa_login_challenge")
     token_digest = models.CharField(max_length=64, unique=True, editable=False)
     password_digest = models.CharField(max_length=64, editable=False)
+    enrollment_email_digest = models.CharField(max_length=64, blank=True, default="", editable=False)
     expires_at = models.DateTimeField()
 
 

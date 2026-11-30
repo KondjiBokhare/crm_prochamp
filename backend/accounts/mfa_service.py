@@ -15,6 +15,7 @@ from django.utils.crypto import constant_time_compare, salted_hmac
 from rest_framework.response import Response
 
 from .models import AuthSession, MfaLoginChallenge, TotpDevice, User
+from .mfa_enrollment import new_email_code, email_code_digest, deliver_enrollment_code
 
 
 def mfa_required(user):
@@ -28,7 +29,7 @@ def digest(value):
 
 
 def password_digest(user):
-    return salted_hmac('techgear.mfa.password', user.password, algorithm='sha256').hexdigest()
+    return salted_hmac('techgear.mfa.password', f'{user.email}:{user.password}', algorithm='sha256').hexdigest()
 
 
 def cipher():
@@ -49,6 +50,24 @@ def limited(device, now):
     return bool(device.failure_window_started and now < device.failure_window_started + timedelta(minutes=15) and device.failure_count >= 5)
 
 
+def enrollment_payload(user, device, box):
+    secret = box.decrypt(device.encrypted_secret.encode()).decode()
+    uri = pyotp.TOTP(secret).provisioning_uri(name=user.email, issuer_name='TechGear')
+    image = qrcode.make(uri)
+    buffer = io.BytesIO()
+    image.save(buffer, format='PNG')
+    return {'mfa_required': True, 'enrollment_required': True, 'expires_in': 300,
+            'setup_key': secret, 'qr_code': 'data:image/png;base64,' + base64.b64encode(buffer.getvalue()).decode()}
+
+
+def failed_code(device, now):
+    if not device.failure_window_started or now >= device.failure_window_started + timedelta(minutes=15):
+        device.failure_window_started, device.failure_count = now, 0
+    device.failure_count += 1
+    device.save(update_fields=['failure_count', 'failure_window_started'])
+    return reply({'detail': 'Invalid or previously used verification code.'}, 401)
+
+
 @transaction.atomic
 def start_login_challenge(user):
     # Lock the account to serialize challenge issuance and verification in PostgreSQL.
@@ -64,17 +83,24 @@ def start_login_challenge(user):
         if not device:
             device = TotpDevice.objects.create(user=locked, encrypted_secret=box.encrypt(pyotp.random_base32().encode()).decode())
         enrollment = device.confirmed_at is None
-        result = {'mfa_required': True, 'enrollment_required': enrollment, 'expires_in': 300}
-        if enrollment:
-            secret = box.decrypt(device.encrypted_secret.encode()).decode()
-            uri = pyotp.TOTP(secret).provisioning_uri(name=locked.email, issuer_name='TechGear')
-            image = qrcode.make(uri)
-            buffer = io.BytesIO()
-            image.save(buffer, format='PNG')
-            result.update({'setup_key': secret, 'qr_code': 'data:image/png;base64,' + base64.b64encode(buffer.getvalue()).decode()})
         raw = secrets.token_urlsafe(32)
-        MfaLoginChallenge.objects.update_or_create(user=locked, defaults={'token_digest': digest(raw), 'password_digest': password_digest(locked), 'expires_at': now + timedelta(minutes=5)})
-        result['challenge'] = raw
+        token_digest = digest(raw)
+        result = {'mfa_required': True, 'enrollment_required': False, 'expires_in': 300, 'challenge': raw}
+        email_digest = ''
+        if enrollment:
+            if device.enrollment_email_sent_at and now < device.enrollment_email_sent_at + timedelta(seconds=60):
+                response = reply({'detail': 'Wait one minute before requesting another enrollment email.'}, 429)
+                response['Retry-After'] = str(max(1, 60 - int((now - device.enrollment_email_sent_at).total_seconds())))
+                return response
+            code = new_email_code()
+            email_digest = email_code_digest(locked, token_digest, code)
+            device.enrollment_email_sent_at = now
+            device.save(update_fields=['enrollment_email_sent_at'])
+            result['email_verification_required'] = True
+        MfaLoginChallenge.objects.update_or_create(user=locked, defaults={'token_digest': token_digest, 'password_digest': password_digest(locked), 'expires_at': now + timedelta(minutes=5), 'enrollment_email_digest': email_digest})
+        if enrollment and not deliver_enrollment_code(locked, code):
+            MfaLoginChallenge.objects.filter(user=locked, token_digest=token_digest).delete()
+            return unavailable()
         return reply(result, 202)
     except (ValueError, InvalidToken):
         return unavailable()
@@ -100,6 +126,27 @@ def complete_login_challenge(raw, code, request):
         return reply({'detail': 'Invalid or expired challenge. Sign in again.'}, 401)
     if limited(device, now):
         return reply({'detail': 'Too many verification attempts. Try again in 15 minutes.'}, 429)
+    if challenge.enrollment_email_digest:
+        if device.confirmed_at is not None:
+            return reply({'detail': 'Invalid or expired challenge. Sign in again.'}, 401)
+        if not (isinstance(code, str) and len(code) == 6 and code.isascii() and code.isdigit()
+                and constant_time_compare(challenge.enrollment_email_digest, email_code_digest(user, token_digest, code))):
+            return failed_code(device, now)
+        try:
+            box = cipher()
+            # Rotate any prior unconfirmed seed; only this mailbox-proven challenge can see the new seed.
+            device.encrypted_secret = box.encrypt(pyotp.random_base32().encode()).decode()
+            result = enrollment_payload(user, device, box)
+        except (ValueError, InvalidToken):
+            return unavailable()
+        device.save(update_fields=['encrypted_secret'])
+        new_raw = secrets.token_urlsafe(32)
+        challenge.token_digest = digest(new_raw)
+        challenge.enrollment_email_digest = ''
+        challenge.expires_at = now + timedelta(minutes=5)
+        challenge.save(update_fields=['token_digest', 'enrollment_email_digest', 'expires_at'])
+        result['challenge'] = new_raw
+        return reply(result, 202)
     try:
         totp = pyotp.TOTP(cipher().decrypt(device.encrypted_secret.encode()).decode())
     except (ValueError, InvalidToken):
@@ -113,11 +160,7 @@ def complete_login_challenge(raw, code, request):
                 valid = step
                 break
     if valid is None:
-        if not device.failure_window_started or now >= device.failure_window_started + timedelta(minutes=15):
-            device.failure_window_started, device.failure_count = now, 0
-        device.failure_count += 1
-        device.save(update_fields=['failure_count', 'failure_window_started'])
-        return reply({'detail': 'Invalid or previously used authenticator code.'}, 401)
+        return failed_code(device, now)
     if device.confirmed_at is None:
         device.confirmed_at = now
         AuthSession.objects.filter(user=user, mfa_verified_at__isnull=True, revoked_at__isnull=True).update(revoked_at=now)
