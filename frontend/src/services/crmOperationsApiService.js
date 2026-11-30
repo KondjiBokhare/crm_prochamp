@@ -221,6 +221,8 @@ function mapStaffUser(record = {}) {
     active: record.is_active !== false,
 
     approvalAuthorities: record.approval_authorities || {},
+    actionQuotaLimit: record.action_quota_limit ?? null,
+    actionQuotaCeiling: record.action_quota_ceiling ?? 25,
 
     // Use actual permissions saved in PostgreSQL.
     permissions: Array.isArray(record.permissions)
@@ -289,7 +291,7 @@ export async function updateApiStaffUser(
     `/api/auth/staff/${encodeURIComponent(id)}/`,
     {
       method: "PATCH",
-      body: { permissions, ...(input.approvalAuthorities === undefined ? {} : { approval_authorities: input.approvalAuthorities }) },
+      body: { permissions, ...(input.approvalAuthorities === undefined ? {} : { approval_authorities: input.approvalAuthorities }), ...(input.actionQuotaLimit === undefined ? {} : { action_quota_limit: input.actionQuotaLimit }) },
     }
   );
 

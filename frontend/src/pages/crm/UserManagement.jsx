@@ -44,6 +44,7 @@ const blankForm = () => ({
   role: "SALES",
   permissions: [],
   approvalAuthorities: {},
+  actionQuotaLimit: "",
 });
 
 function UserManagement() {
@@ -162,6 +163,7 @@ function UserManagement() {
       ...blankForm(),
       role: record.role,
       approvalAuthorities: record.approvalAuthorities || {},
+      actionQuotaLimit: record.actionQuotaLimit == null ? "" : String(record.actionQuotaLimit),
       permissions: Array.isArray(record.permissions)
         ? record.permissions.filter(
             (key) =>
@@ -227,6 +229,7 @@ function UserManagement() {
           {
             permissions: form.permissions,
             approvalAuthorities: form.approvalAuthorities,
+            actionQuotaLimit: form.actionQuotaLimit === "" ? null : Number(form.actionQuotaLimit),
           },
           authenticatedRequest
         );
@@ -631,6 +634,15 @@ function UserManagement() {
               </div>
             </SectionCard>
 
+            {editing && (
+              <SectionCard title="Hourly action limit" subtitle="One combined rolling 60-minute budget across controlled staff writes. Blank uses the platform limit.">
+                <label className="crm-form-field">
+                  Maximum actions per hour (platform maximum: {editing.actionQuotaCeiling})
+                  <input type="number" min="1" max={editing.actionQuotaCeiling} step="1" value={form.actionQuotaLimit} placeholder={String(editing.actionQuotaCeiling)} onChange={(event) => updateField("actionQuotaLimit", event.target.value)} />
+                </label>
+                <p>Changing the limit does not reset actions already used. Individual action caps still apply.</p>
+              </SectionCard>
+            )}
             {editing && (
               <SectionCard title="Approval authorities" subtitle="Assign one independent stage per module. Page access and department eligibility are required. Workflow enforcement will be added separately.">
                 {Object.entries(APPROVAL_MODULE_ROLES).filter(([module, roles]) => roles.includes(form.role) && form.permissions.includes(module)).map(([module]) => (

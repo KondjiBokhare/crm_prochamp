@@ -16,5 +16,5 @@ class MyActionQuotaView(APIView):
             raise PermissionDenied('Staff quota is available to staff accounts only.')
         if not settings.ACTION_QUOTA_ENABLED:
             raise QuotaUnavailable()
-        result = quota_snapshot(request.user.pk)
+        result = quota_snapshot(request.user.pk, user_limit=request.user.action_quota_limit)
         return Response({key: result[key] for key in ('limit', 'used', 'remaining', 'window_seconds')})

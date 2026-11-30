@@ -64,21 +64,24 @@ def redis_client(url):
     return Redis.from_url(url, socket_connect_timeout=2, socket_timeout=2)
 
 
-def _limits(action):
-    total = settings.ACTION_QUOTA_TOTAL_LIMIT
-    action_limit = settings.ACTION_QUOTA_ACTION_LIMITS.get(action, total)
-    if type(total) is not int or type(action_limit) is not int or not 1 <= action_limit <= total <= 1000:
+def _limits(action, user_limit=None):
+    ceiling = settings.ACTION_QUOTA_TOTAL_LIMIT
+    action_limit = settings.ACTION_QUOTA_ACTION_LIMITS.get(action, ceiling)
+    if type(ceiling) is not int or type(action_limit) is not int or not 1 <= action_limit <= ceiling <= 1000:
         raise QuotaUnavailable()
-    return total, action_limit
+    if user_limit is not None and (type(user_limit) is not int or not 1 <= user_limit <= 1000):
+        raise QuotaUnavailable()
+    total = ceiling if user_limit is None else min(ceiling, user_limit)
+    return total, min(action_limit, total)
 
 
-def quota_snapshot(user_id, action='overview', *, cost=0):
+def quota_snapshot(user_id, action='overview', *, cost=0, user_limit=None):
     """Reserve a positive integer number of attempts, or inspect with cost=0.
 
     The global user key deliberately does not include tenant/role/session so changing
     them cannot reset the user's combined quota. Both keys share a Redis hash tag.
     """
-    total, action_limit = _limits(action)
+    total, action_limit = _limits(action, user_limit)
     if type(cost) is not int or cost < 0 or cost > min(total, action_limit):
         raise ValueError('Invalid action quota cost.')
     url = settings.ACTION_QUOTA_REDIS_URL
@@ -130,7 +133,7 @@ class StaffActionQuotaThrottle(BaseThrottle):
         action = request_action(request)
         if not action:
             return True
-        result = quota_snapshot(request.user.pk, action, cost=1)
+        result = quota_snapshot(request.user.pk, action, cost=1, user_limit=request.user.action_quota_limit)
         if not result['allowed']:
             logger.info('Staff quota exhausted user_id=%s action=%s', request.user.pk, action)
             raise Throttled(wait=max(1, result['retry_after']), detail='Hourly staff action quota reached.')

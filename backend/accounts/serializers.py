@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError as DjangoValidationError
@@ -474,6 +475,17 @@ class StaffUserSerializer(serializers.ModelSerializer):
         child=serializers.ChoiceField(choices=STAGES), required=False,
     )
 
+    action_quota_limit = serializers.IntegerField(required=False, allow_null=True, min_value=1, max_value=1000)
+    action_quota_ceiling = serializers.SerializerMethodField()
+
+    def get_action_quota_ceiling(self, obj):
+        return settings.ACTION_QUOTA_TOTAL_LIMIT
+
+    def validate_action_quota_limit(self, value):
+        if value is not None and value > settings.ACTION_QUOTA_TOTAL_LIMIT:
+            raise serializers.ValidationError("Limit cannot exceed the platform ceiling.")
+        return value
+
     active = serializers.BooleanField(
         source="is_active",
         write_only=True,
@@ -490,6 +502,8 @@ class StaffUserSerializer(serializers.ModelSerializer):
             "organization",
             "permissions",
             "approval_authorities",
+            "action_quota_limit",
+            "action_quota_ceiling",
             "is_active",
             "active",
             "date_joined",

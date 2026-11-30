@@ -93,3 +93,49 @@ class ActionQuotaTests(APITestCase):
         quota_snapshot(self.admin.pk, 'other', cost=25)
         response = self.client.post('/api/auth/staff-invitations/', {'name': 'New staff', 'email': 'new@example.com', 'role': 'OPERATIONS', 'permissions': []}, format='json')
         self.assertEqual(response.status_code, 429, response.data)
+
+    def test_admin_can_lower_staff_limit_without_resetting_usage(self):
+        self.assertTrue(quota_snapshot(self.staff.pk, 'earlier', cost=7)['allowed'])
+        response = self.client.patch(self.path, {'action_quota_limit': 5}, format='json')
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data['action_quota_limit'], 5)
+        self.staff.refresh_from_db()
+        self.client.force_authenticate(self.staff)
+        summary = self.client.get('/api/auth/action-quota/').data
+        self.assertEqual((summary['limit'], summary['used'], summary['remaining']), (5, 7, 0))
+        self.assertFalse(quota_snapshot(self.staff.pk, 'new', cost=1, user_limit=self.staff.action_quota_limit)['allowed'])
+        self.client.force_authenticate(self.admin)
+        response = self.client.patch(self.path, {'action_quota_limit': None}, format='json')
+        self.assertEqual(response.status_code, 200, response.data)
+        self.staff.refresh_from_db()
+        self.client.force_authenticate(self.staff)
+        summary = self.client.get('/api/auth/action-quota/').data
+        self.assertEqual((summary['limit'], summary['used'], summary['remaining']), (25, 7, 18))
+
+    def test_limit_validation_and_admin_boundaries(self):
+        for value in (0, -1, 26, 2.5, 'invalid'):
+            response = self.client.patch(self.path, {'action_quota_limit': value}, format='json')
+            self.assertEqual(response.status_code, 400, response.data)
+        other = Organization.objects.create(name='Other quota tenant')
+        foreign = User.objects.create_user(email='foreign-quota@example.com', role='OPERATIONS', organization=other)
+        response = self.client.patch(f'/api/auth/staff/{foreign.pk}/', {'action_quota_limit': 10}, format='json')
+        self.assertEqual(response.status_code, 404)
+        response = self.client.patch(f'/api/auth/staff/{self.admin.pk}/', {'action_quota_limit': 10}, format='json')
+        self.assertIn(response.status_code, (400, 403))
+        self.client.force_authenticate(self.staff)
+        response = self.client.patch(self.path, {'action_quota_limit': 10}, format='json')
+        self.assertEqual(response.status_code, 403)
+        self.staff.refresh_from_db()
+        self.assertIsNone(self.staff.action_quota_limit)
+
+    def test_configured_limit_is_enforced_on_real_crm_write(self):
+        self.staff.action_quota_limit = 2
+        self.staff.save(update_fields=['action_quota_limit'])
+        self.client.force_authenticate(self.staff)
+        # Invalid product submissions still consume a controlled attempt.
+        for _ in range(2):
+            response = self.client.post('/api/crm/products/', {}, format='json')
+            self.assertEqual(response.status_code, 400, response.data)
+        response = self.client.post('/api/crm/products/', {}, format='json')
+        self.assertEqual(response.status_code, 429, response.data)
+        self.assertEqual(self.client.get('/api/auth/action-quota/').data['remaining'], 0)

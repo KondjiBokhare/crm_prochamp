@@ -69,7 +69,8 @@
 .crm-sidebar-footer div span { margin-top: 3px; color: #8893a3; font-size: 11px; }
 
 .crm-content { flex: 1 1 auto; min-width: 0; padding: 32px; overflow-x: clip; }
-.crm-workspace-toolbar { display: flex; justify-content: flex-end; min-height: 34px; margin: -12px 0 8px; }
+.crm-workspace-toolbar { display: flex; justify-content: flex-end; align-items: center; gap: 12px; flex-wrap: wrap; min-height: 34px; margin: -12px 0 8px; }
+.crm-action-quota { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 0.85rem; }
 .crm-notification-center { position: relative; display: flex; align-items: center; gap: 9px; }
 .crm-notification-button { position: relative; display: grid; place-items: center; width: 38px; height: 38px; border: 1px solid #dfe5ee; border-radius: 10px; background: #fff; color: #34445d; cursor: pointer; }
 .crm-notification-button span { position: absolute; top: -5px; right: -6px; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 10px; background: #e23b3b; color: #fff; font-size: 10px; line-height: 18px; text-align: center; }

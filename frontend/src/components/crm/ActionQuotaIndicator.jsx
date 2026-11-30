@@ -1,0 +1,46 @@
+import { useEffect, useState } from "react";
+import { useAuth } from "../../context/AuthContext";
+
+export default function ActionQuotaIndicator() {
+  const { user, isAuthenticated, authenticatedRequest } = useAuth();
+  const actor = isAuthenticated && user?.id && user.role !== "CUSTOMER" ? String(user.id) : null;
+  const [snapshot, setSnapshot] = useState(null);
+  const [refreshKey, setRefreshKey] = useState(0);
+
+  useEffect(() => {
+    if (!actor) return undefined;
+    let active = true;
+    let pending = false;
+    async function load() {
+      if (pending) return;
+      pending = true;
+      try {
+        const data = await authenticatedRequest("/api/auth/action-quota/");
+        if (active) setSnapshot({ actor, data });
+      } catch {
+        if (active) setSnapshot({ actor, error: true });
+      } finally {
+        pending = false;
+      }
+    }
+    load();
+    const timer = window.setInterval(load, 15000);
+    window.addEventListener("focus", load);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      window.removeEventListener("focus", load);
+    };
+  }, [actor, authenticatedRequest, refreshKey]);
+
+  if (!actor) return null;
+  const current = snapshot?.actor === actor ? snapshot : null;
+  const data = current?.data;
+  return (
+    <div className="crm-action-quota" role="status" aria-live="polite">
+      <span>{data ? `Hourly actions: ${data.used}/${data.limit} · ${data.remaining} remaining` : current?.error ? "Action quota unavailable" : "Checking action quota…"}</span>
+      {data?.remaining === 0 && <strong>Limit reached</strong>}
+      <button type="button" className="crm-button crm-button-secondary" onClick={() => setRefreshKey((key) => key + 1)}>Refresh quota</button>
+    </div>
+  );
+}

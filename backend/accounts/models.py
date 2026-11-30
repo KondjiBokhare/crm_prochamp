@@ -118,6 +118,8 @@ class User(AbstractUser):
     )
 
     approval_authorities = models.JSONField(default=dict, blank=True)
+    # Null inherits the platform ceiling; tenant admins may only lower it.
+    action_quota_limit = models.PositiveSmallIntegerField(null=True, blank=True)
 
     USERNAME_FIELD = "email"
     REQUIRED_FIELDS = []

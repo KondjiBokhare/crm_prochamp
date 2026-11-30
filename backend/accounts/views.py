@@ -367,11 +367,11 @@ class StaffUserDetailView(generics.RetrieveUpdateAPIView):
                 )
 
             # Organization Admins can update permissions only.
-            if not changed_fields or not changed_fields <= {"crm_permissions", "approval_authorities"}:
+            if not changed_fields or not changed_fields <= {"crm_permissions", "approval_authorities", "action_quota_limit"}:
                 raise ValidationError({
                     "detail": (
                         "Organization Admins can only update "
-                        "staff CRM permissions."
+                        "staff CRM permissions and action quotas."
                     )
                 })
 
@@ -388,6 +388,7 @@ class StaffUserDetailView(generics.RetrieveUpdateAPIView):
             pages = serializer.validated_data.get("crm_permissions", target.crm_permissions)
             if "userManagement" in pages:
                 raise ValidationError({"permissions": "Staff cannot be granted administrative access."})
+            previous_quota = target.action_quota_limit
             before = effective_authorities(target)
             grants = serializer.validated_data.get("approval_authorities", effective_authorities(target, permissions=pages))
             try:
@@ -403,7 +404,7 @@ class StaffUserDetailView(generics.RetrieveUpdateAPIView):
                     "UPDATE",
                     "User",
                     user.pk,
-                    f"Updated CRM permissions and approval authorities for user {user.pk}: {before} -> {grants}.",
+                    f"Updated CRM permissions and approval authorities for user {user.pk}: {before} -> {grants}. Hourly quota override: {previous_quota} -> {user.action_quota_limit}.",
                 )
 
 
