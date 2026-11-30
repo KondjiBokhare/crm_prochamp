@@ -47,7 +47,7 @@ def notify(item_id, unlocked=False):
 
 def display(item):
     return {key: getattr(item, key) for key in ('id','user_id','status','locked_at','lock_reason','locked_by_id',
-        'requested_at','requested_by_id','request_note','decided_at','decided_by_id','decision_note','unlocked_at','alert_sent','unlock_alert_sent','revision','history') } | {'email': item.user.email}
+        'requested_at','requested_by_id','request_note','decided_at','decided_by_id','decision_note','unlocked_at','alert_sent','unlock_alert_sent','revision','history','requires_authenticator_reset','authenticator_reset_at') } | {'email': item.user.email}
 
 
 class SecurityLockQueueView(APIView):
@@ -74,18 +74,18 @@ class SecurityLockDecisionView(APIView):
         if not authority or not verified_session(request, actor):
             raise PermissionDenied('Verified security authority required.')
         action, note = request.data.get('decision'), request.data.get('note')
-        allowed = ('LOCK','REQUEST_UNLOCK') if authority == 'REVIEWER' else ('APPROVE_UNLOCK','REJECT_UNLOCK')
+        allowed = ('LOCK','LOCK_FOR_RECOVERY','REQUEST_UNLOCK') if authority == 'REVIEWER' else ('APPROVE_UNLOCK','REJECT_UNLOCK')
         if action not in allowed or not isinstance(note, str) or not 1 <= len(note.strip()) <= 500:
             raise ValidationError('A valid decision and a reason (1–500 characters) are required.')
         candidate = targets(actor).filter(pk=pk).first()
         if not candidate:
             raise NotFound()
         incident = AccountSecurityLock.objects.filter(user=candidate, organization_id=actor.organization_id, unlocked_at__isnull=True).order_by('-id').first()
-        if action != 'LOCK' and not incident:
+        if action not in ('LOCK','LOCK_FOR_RECOVERY') and not incident:
             raise NotFound()
         if authority == 'APPROVER' and (incident.status != 'PENDING_UNLOCK' or incident.requested_by_id in (None, actor.pk, pk)):
             raise NotFound()
-        if action != 'LOCK' and (request.data.get('incident_id') != incident.pk or request.data.get('revision') != incident.revision):
+        if action not in ('LOCK','LOCK_FOR_RECOVERY') and (request.data.get('incident_id') != incident.pk or request.data.get('revision') != incident.revision):
             return reply({'detail':'Security incident changed. Refresh the queue.'},409)
         denied = require_action_mfa(request, 'security_lock_decision', force=True)
         if denied is not None:
@@ -102,7 +102,7 @@ class SecurityLockDecisionView(APIView):
                 raise NotFound()
             now = timezone.now()
             active = AccountSecurityLock.objects.select_for_update().filter(user=target, organization_id=actor.organization_id, unlocked_at__isnull=True).order_by('-id').first()
-            if action == 'LOCK':
+            if action in ('LOCK','LOCK_FOR_RECOVERY'):
                 if target.security_locked_at or active:
                     return reply({'detail':'Account already locked.'},409)
                 target.security_locked_at = now
@@ -111,11 +111,13 @@ class SecurityLockDecisionView(APIView):
                 RefreshToken.objects.filter(user=target, revoked_at__isnull=True).update(revoked_at=now)
                 MfaLoginChallenge.objects.filter(user=target).delete()
                 AccountRecoveryRequest.objects.filter(user=target, status__in=['PENDING_EMAIL','PENDING_REVIEW','PENDING_APPROVAL','APPROVED']).update(status='EXPIRED', email_digest='', replacement_secret='', replacement_expires_at=None)
-                active = AccountSecurityLock.objects.create(user=target, organization_id=actor.organization_id, locked_by=actor, lock_reason=note.strip())
+                active = AccountSecurityLock.objects.create(user=target, organization_id=actor.organization_id, locked_by=actor, lock_reason=note.strip(), requires_authenticator_reset=action == 'LOCK_FOR_RECOVERY')
                 transaction.on_commit(lambda item_id=active.pk: notify(item_id))
             elif not active or not target.security_locked_at or active.pk != incident.pk or active.revision != incident.revision:
                 return reply({'detail':'Security incident changed.'},409)
             elif action == 'REQUEST_UNLOCK':
+                if active.requires_authenticator_reset and not active.authenticator_reset_at:
+                    return reply({'detail':'Authenticator replacement required before unlock.'},409)
                 if active.status not in ('LOCKED','UNLOCK_REJECTED'):
                     return reply({'detail':'Unlock already awaiting approval.'},409)
                 active.status, active.requested_by, active.requested_at, active.request_note = 'PENDING_UNLOCK', actor, now, note.strip()
@@ -130,6 +132,11 @@ class SecurityLockDecisionView(APIView):
                 # Rejection closes the unlock attempt but preserves the lock. A new request
                 # must be submitted by an admin; rejected evidence remains in the event log.
                 if action == 'APPROVE_UNLOCK':
+                    if active.requires_authenticator_reset and not active.authenticator_reset_at:
+                        return reply({'detail':'Authenticator replacement required before unlock.'},409)
+                    # Retire every restricted password and recovery challenge on unlock.
+                    MfaLoginChallenge.objects.filter(user=target).delete()
+                    AccountRecoveryRequest.objects.filter(user=target, security_incident=active, status__in=['PENDING_EMAIL','PENDING_REVIEW','PENDING_APPROVAL','APPROVED']).update(status='EXPIRED', email_digest='', replacement_secret='', replacement_expires_at=None)
                     active.status, active.unlocked_at = 'UNLOCKED', now
                     target.security_locked_at = None
                     target.save(update_fields=['security_locked_at'])
@@ -138,7 +145,7 @@ class SecurityLockDecisionView(APIView):
                     active.status = 'UNLOCK_REJECTED'
                 active.save(update_fields=['status','unlocked_at','decided_by','decided_at','decision_note'])
             active.history = [*active.history, {'action': action, 'actor_id': actor.pk, 'at': now.isoformat(), 'note': note.strip()}]
-            if action != 'LOCK':
+            if action not in ('LOCK','LOCK_FOR_RECOVERY'):
                 active.revision += 1
             active.save(update_fields=['history','revision'])
             logger.warning('Account security decision incident_id=%s actor_id=%s target_id=%s action=%s',active.pk, actor.pk, target.pk, action)

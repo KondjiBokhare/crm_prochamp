@@ -101,10 +101,10 @@ export async function authBlobRequest(path, { accessToken, signal } = {}) {
   return response.blob();
 }
 
-export async function loginWithDjango(email, password) {
+export async function loginWithDjango(email, password, lockedRecovery = false) {
   const payload = await authJsonRequest("/api/auth/login/", {
     method: "POST",
-    body: { email: String(email || "").trim().toLowerCase(), password },
+    body: { email: String(email || "").trim().toLowerCase(), password, locked_recovery: lockedRecovery === true },
   });
 
   if (payload?.mfa_required && (payload?.challenge || payload?.recovery_request_submitted || payload?.recovery_completed)) return payload;

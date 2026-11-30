@@ -41,6 +41,7 @@ export default function AccountRecovery() {
       {queue?.requests.map(item => <div key={item.id} style={{padding: "16px 0", borderBottom: "1px solid #ddd"}}>
         <strong>{item.email}</strong> · {item.role} <StatusBadge status={item.status} />
         <p>Reference: {item.id} · {item.method}</p>
+        {item.security_incident_id && <p>Security lock incident #{item.security_incident_id} — authenticator replacement before separate unlock</p>}
         <p>Mailbox verified: {new Date(item.verified_at).toLocaleString()} · Expires: {new Date(item.expires_at).toLocaleString()}</p>
         {item.review_note && <p>Review: {item.review_note}</p>}{item.decision_note && <p>Decision: {item.decision_note}</p>}
         {item.status === expected && <button type="button" disabled={busy} onClick={() => {setSelected(item); setNote(""); setOtp("");}}>Open request</button>}

@@ -304,6 +304,7 @@ class AccountRecoveryRequest(models.Model):
     replacement_sent_at = models.DateTimeField(null=True, blank=True)
     replacement_expires_at = models.DateTimeField(null=True, blank=True)
     completed_at = models.DateTimeField(null=True, blank=True)
+    security_incident = models.ForeignKey('AccountSecurityLock', on_delete=models.PROTECT, null=True, blank=True, related_name='recovery_requests', editable=False)
 
 
 class AccountSecurityLock(models.Model):
@@ -323,5 +324,7 @@ class AccountSecurityLock(models.Model):
     status = models.CharField(max_length=20, default='LOCKED')
     alert_sent = models.BooleanField(default=False)
     unlock_alert_sent = models.BooleanField(default=False)
+    requires_authenticator_reset = models.BooleanField(default=False)
+    authenticator_reset_at = models.DateTimeField(null=True, blank=True)
     revision = models.PositiveIntegerField(default=1)
     history = models.JSONField(default=list, editable=False)

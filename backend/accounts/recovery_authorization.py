@@ -7,7 +7,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 from rest_framework.exceptions import PermissionDenied, NotFound, ValidationError
 from django.db.models import Q
-from .account_recovery import eligible
+from .account_recovery import eligible, request_eligible
 from .action_mfa import require_action_mfa
 from .mfa_service import password_digest, reply
 from .models import AccountRecoveryRequest as Recovery, AuthSession, TotpDevice, User
@@ -47,7 +47,7 @@ def display(item):
         'status': 'EXPIRED' if item.expires_at <= timezone.now() and item.status in ('PENDING_REVIEW','PENDING_APPROVAL','APPROVED') else item.status,
         'verified_at': item.verified_at, 'expires_at': item.expires_at, 'reviewed_by': item.reviewed_by_id,
         'reviewed_at': item.reviewed_at, 'review_note': item.review_note, 'decided_by': item.decided_by_id,
-        'completed_at': item.completed_at, 'decided_at': item.decided_at, 'decision_note': item.decision_note}
+        'security_incident_id': item.security_incident_id, 'completed_at': item.completed_at, 'decided_at': item.decided_at, 'decision_note': item.decision_note}
 
 
 class RecoveryQueueView(APIView):
@@ -100,7 +100,7 @@ class RecoveryDecisionView(APIView):
             now = timezone.now()
             if item.status != expected or item.expires_at <= now:
                 return reply({'detail': 'This request is no longer awaiting your decision.'}, 409)
-            if (not eligible(target) or target.pk == actor.pk or target.organization_id != actor.organization_id
+            if (not request_eligible(target, item) or target.pk == actor.pk or target.organization_id != actor.organization_id
                 or not constant_time_compare(item.password_digest, password_digest(target))):
                 return reply({'detail': 'Account details changed. Submit a new recovery request.'}, 409)
             if authority == 'REVIEWER':

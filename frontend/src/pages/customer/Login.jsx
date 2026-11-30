@@ -82,7 +82,9 @@ function Login() {
         // One Django login endpoint for EVERY account.
         authenticatedUser = await loginWithBackend(
           email,
-          password
+          password,
+          null,
+          formData.get("locked_recovery") === "on"
         );
       } else {
         // Local demo mode.
@@ -248,6 +250,7 @@ function Login() {
             </label>
           </div>
 
+          {isApiAuthEnabled && <label className="remember-option" style={{display:"flex", marginBottom:12}}><input name="locked_recovery" type="checkbox" /> Recover a security-locked staff account (no CRM access)</label>}
           <button
             type="submit"
             className="auth-primary-button"

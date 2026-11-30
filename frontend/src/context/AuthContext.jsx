@@ -193,7 +193,7 @@ export function AuthProvider({ children }) {
     return nextUser;
   }, []);
 
-  const loginWithBackend = useCallback(async (email, password, verification = null) => {
+  const loginWithBackend = useCallback(async (email, password, verification = null, lockedRecovery = false) => {
     if (!isApiAuthEnabled) {
       throw new Error("Real Django authentication is disabled. Set VITE_AUTH_MODE=api and restart Vite.");
     }
@@ -201,7 +201,7 @@ export function AuthProvider({ children }) {
     setRecoveryNotice(null);
     const tokens = verification
       ? await verifyDjangoMfa(verification.challenge, verification.code, verification)
-      : await loginWithDjango(email, password);
+      : await loginWithDjango(email, password, lockedRecovery);
     if (tokens.mfa_required) return tokens;
     saveApiTokens(tokens);
 

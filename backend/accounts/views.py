@@ -467,6 +467,10 @@ def custom_login(request):
     if user.role == User.Role.PLATFORM_ADMIN:
         return Response({"detail": "Invalid email or password."}, status=status.HTTP_401_UNAUTHORIZED)
 
+    if request.data.get('locked_recovery') is True:
+        from .mfa_service import start_locked_recovery_challenge
+        return start_locked_recovery_challenge(user)
+
     if user.security_locked_at:
         return Response({"detail": "Account security lock active. Contact your security administrator."}, status=403)
 

@@ -10,10 +10,10 @@ from django.db import transaction
 from django.utils import timezone
 from django.utils.crypto import constant_time_compare
 
-from .account_recovery import eligible, mailbox_digest, deliver_recovery_email
+from .account_recovery import eligible, active_incident, request_eligible, mailbox_digest, deliver_recovery_email
 from .mfa_enrollment import new_email_code
 from .mfa_service import cipher, digest, enrollment_payload, failed_code, limited, password_digest, reply, unavailable
-from .models import AccountRecoveryRequest as Recovery, AuthSession, MfaLoginChallenge, TotpDevice, User
+from .models import AccountRecoveryRequest as Recovery, AccountSecurityLock, AuthSession, MfaLoginChallenge, RefreshToken, TotpDevice, User
 from .recovery_authorization import recovery_authority
 
 logger = logging.getLogger(__name__)
@@ -24,8 +24,11 @@ def invalid():
 
 
 def approved_recovery_available(user, now):
-    return eligible(user) and user.role != User.Role.ADMIN and Recovery.objects.filter(
-        user=user, organization_id=user.organization_id, status='APPROVED', expires_at__gt=now,
+    incident = active_incident(user)
+    if user.role == User.Role.ADMIN or not (eligible(user) or incident):
+        return False
+    return Recovery.objects.filter(user=user, organization_id=user.organization_id,
+        security_incident=incident, status='APPROVED', expires_at__gt=now,
         password_digest=password_digest(user)).exists()
 
 
@@ -42,7 +45,7 @@ def lock_approved(candidate):
     approver = users.get(candidate.decided_by_id)
     item = Recovery.objects.select_for_update().filter(pk=candidate.pk, status='APPROVED').first()
     now = timezone.now()
-    if (not item or not user or not reviewer or not approver or not eligible(user) or user.role == User.Role.ADMIN
+    if (not item or not user or not reviewer or not approver or not request_eligible(user, item) or user.role == User.Role.ADMIN
         or item.user_id != user.pk or item.reviewed_by_id != reviewer.pk or item.decided_by_id != approver.pk
         or not item.verified_at or not item.reviewed_at or not item.decided_at or item.expires_at <= now
         or item.organization_id != user.organization_id or reviewer.organization_id != user.organization_id
@@ -148,12 +151,21 @@ def complete_replacement(raw, code, *, email_stage=False):
     device.save(update_fields=['encrypted_secret','confirmed_at','last_counter','failure_count','failure_window_started'])
     device.recovery_codes.all().delete()
     AuthSession.objects.filter(user=user, revoked_at__isnull=True).update(revoked_at=now)
+    RefreshToken.objects.filter(user=user, revoked_at__isnull=True).update(revoked_at=now)
     MfaLoginChallenge.objects.filter(user=user).delete()
     Recovery.objects.filter(user=user, status__in=['PENDING_EMAIL','PENDING_REVIEW','PENDING_APPROVAL','APPROVED']).exclude(pk=item.pk).update(
         status='EXPIRED', email_digest='', replacement_secret='', replacement_expires_at=None)
     item.status, item.completed_at = 'COMPLETED', now
     item.replacement_secret, item.email_digest, item.replacement_expires_at = '', '', None
     item.save(update_fields=['status','completed_at','replacement_secret','email_digest','replacement_expires_at'])
+    if item.security_incident_id:
+        incident = AccountSecurityLock.objects.select_for_update().get(pk=item.security_incident_id)
+        incident.authenticator_reset_at = now
+        incident.status = 'LOCKED'
+        incident.revision += 1
+        incident.history = [*incident.history, {'action': 'AUTHENTICATOR_REPLACED', 'actor_id': user.pk,
+            'at': now.isoformat(), 'note': 'New authenticator verified; independent unlock still required.'}]
+        incident.save(update_fields=['authenticator_reset_at','status','revision','history'])
     logger.info('Approved recovery completed request_id=%s user_id=%s', item.pk, user.pk)
     # No JWT here. Normal fresh password + new TOTP login issues a new batch of backup codes.
-    return reply({'mfa_required': True, 'recovery_completed': True}, 202)
+    return reply({'mfa_required': True, 'recovery_completed': True, 'account_remains_locked': bool(item.security_incident_id)}, 202)

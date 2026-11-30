@@ -115,6 +115,27 @@ def start_login_challenge(user):
 
 
 @transaction.atomic
+def start_locked_recovery_challenge(user):
+    from .account_recovery import active_incident
+    from .recovery_reset import approved_recovery_available
+    locked = User.objects.select_for_update().get(pk=user.pk)
+    if locked.password != user.password or not active_incident(locked):
+        return reply({'detail': 'Locked-account recovery is unavailable. Contact your security administrator.'}, 403)
+    device = TotpDevice.objects.filter(user=locked, confirmed_at__isnull=False).first()
+    now = timezone.now()
+    if not device:
+        return reply({'detail': 'Contact your security administrator.'}, 403)
+    if limited(device, now):
+        return reply({'detail': 'Too many verification attempts. Try again later.'}, 429)
+    raw = secrets.token_urlsafe(32)
+    MfaLoginChallenge.objects.update_or_create(user=locked, defaults={'token_digest': digest(raw),
+        'password_digest': password_digest(locked), 'expires_at': now + timedelta(minutes=5), 'enrollment_email_digest': ''})
+    return reply({'mfa_required': True, 'locked_recovery_only': True, 'challenge': raw, 'expires_in': 300,
+        'recovery_available': device.recovery_codes.filter(used_at__isnull=True).exists(),
+        'assisted_recovery_available': True, 'approved_recovery_available': approved_recovery_available(locked, now)}, 202)
+
+
+@transaction.atomic
 def complete_login_challenge(raw, code, request, *, recovery=False, regenerate=False, assisted=False):
     if not isinstance(raw, str) or len(raw) > 128 or not raw:
         return reply({'detail': 'Invalid or expired challenge. Sign in again.'}, 401)
@@ -123,7 +144,9 @@ def complete_login_challenge(raw, code, request, *, recovery=False, regenerate=F
     if not user_id:
         return reply({'detail': 'Invalid or expired challenge. Sign in again.'}, 401)
     user = User.objects.select_for_update().filter(pk=user_id).first()
-    if not user or not user.is_active or user.security_locked_at or user.role == User.Role.PLATFORM_ADMIN:
+    if not user or not user.is_active or user.role == User.Role.PLATFORM_ADMIN:
+        return reply({'detail': 'Invalid or expired challenge. Sign in again.'}, 401)
+    if user.security_locked_at and (not (recovery or assisted) or regenerate):
         return reply({'detail': 'Invalid or expired challenge. Sign in again.'}, 401)
     challenge = MfaLoginChallenge.objects.filter(user=user, token_digest=token_digest).first()
     now = timezone.now()

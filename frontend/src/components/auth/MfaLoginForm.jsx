@@ -6,7 +6,7 @@ export default function MfaLoginForm({ challenge, onVerify, onCancel }) {
   const [error, setError] = useState("");
   const [recovery, setRecovery] = useState(false);
   const [regenerate, setRegenerate] = useState(false);
-  const [assisted, setAssisted] = useState(false);
+  const [assisted, setAssisted] = useState(challenge.locked_recovery_only === true);
   const registered = !challenge.email_verification_required && !challenge.enrollment_required && !challenge.recovery_email_required && !challenge.recovery_request_submitted && !challenge.replacement_email_required && !challenge.recovery_completed;
   const valid = assisted || (recovery ? /^[A-F0-9]{24}$/.test(code.replace(/-/g, "")) : /^\d{6}$/.test(code));
   const submit = async (event) => {
@@ -28,7 +28,7 @@ export default function MfaLoginForm({ challenge, onVerify, onCancel }) {
   if (challenge.recovery_completed) return (
     <section className="crm-auth-form" role="status">
       <h3>Authenticator replaced</h3>
-      <p>Old sessions and backup codes have been revoked. Sign in with your password and a fresh code from your new authenticator to receive new backup codes.</p>
+      <p>{challenge.account_remains_locked ? "Your authenticator has been replaced. Old sessions and backup codes were revoked. Your account remains locked until the administrator requests and an independent Security Officer approves unlock." : "Old sessions and backup codes have been revoked. Sign in with your password and a fresh code from your new authenticator to receive new backup codes."}</p>
       <button type="button" className="crm-button" onClick={onCancel}>Back to sign-in</button>
     </section>
   );
@@ -56,11 +56,11 @@ export default function MfaLoginForm({ challenge, onVerify, onCancel }) {
           <input id="mfa-code" value={code} onChange={event => setCode(recovery ? event.target.value.toUpperCase().replace(/[^A-F0-9-]/g, "").slice(0, 27) : event.target.value.replace(/[^0-9]/g, "").slice(0, 6))} inputMode={recovery ? "text" : "numeric"} autoComplete={recovery ? "off" : "one-time-code"} maxLength={recovery ? 27 : 6} required autoFocus disabled={busy} spellCheck={false} />
         </div>
       </div>}
-      {registered && !recovery && !assisted && <label><input type="checkbox" checked={regenerate} onChange={event => setRegenerate(event.target.checked)} disabled={busy} /> Generate new recovery codes (replaces all previous codes)</label>}
+      {registered && !challenge.locked_recovery_only && !recovery && !assisted && <label><input type="checkbox" checked={regenerate} onChange={event => setRegenerate(event.target.checked)} disabled={busy} /> Generate new recovery codes (replaces all previous codes)</label>}
       <button className="auth-primary-button" type="submit" disabled={busy || !valid}>{busy ? "Verifying…" : challenge.replacement_email_required ? "Verify email and continue" : challenge.replacement_totp_required ? "Replace authenticator" : challenge.recovery_email_required ? "Submit recovery request" : assisted || recovery ? "Send recovery email" : challenge.email_verification_required ? "Verify email and continue" : "Verify and sign in"}</button>
       {registered && challenge.approved_recovery_available && <button type="button" className="crm-button" disabled={busy} onClick={startReplacement}>Complete approved account recovery</button>}
-      {registered && !assisted && challenge.recovery_available && <button type="button" className="crm-button" disabled={busy} onClick={() => { setRecovery(!recovery); setCode(""); setError(""); setRegenerate(false); }}>{recovery ? "Use authenticator instead" : "Use a recovery code instead"}</button>}
-      {registered && challenge.assisted_recovery_available && <button type="button" className="crm-button" disabled={busy} onClick={() => { setAssisted(!assisted); setRecovery(false); setCode(""); setError(""); setRegenerate(false); }}>{assisted ? "Use authenticator instead" : "I lost my phone and recovery codes"}</button>}
+      {registered && (challenge.locked_recovery_only || !assisted) && challenge.recovery_available && <button type="button" className="crm-button" disabled={busy} onClick={() => { setRecovery(!recovery); setAssisted(challenge.locked_recovery_only === true && recovery); setCode(""); setError(""); setRegenerate(false); }}>{recovery ? (challenge.locked_recovery_only ? "Request assisted recovery instead" : "Use authenticator instead") : "Use a recovery code instead"}</button>}
+      {registered && !challenge.locked_recovery_only && challenge.assisted_recovery_available && <button type="button" className="crm-button" disabled={busy} onClick={() => { setAssisted(!assisted); setRecovery(false); setCode(""); setError(""); setRegenerate(false); }}>{assisted ? "Use authenticator instead" : "I lost my phone and recovery codes"}</button>}
       <button type="button" className="crm-button" onClick={onCancel} disabled={busy}>Back to password sign-in</button>
     </form>
   );
