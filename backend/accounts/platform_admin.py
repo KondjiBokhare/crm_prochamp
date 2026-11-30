@@ -16,30 +16,38 @@ from .platform_mfa import (SESSION_KEY, SESSION_SECONDS, verify_platform_totp,
 from .models import Organization, User
 
 
-def is_platform_admin(user):
+def is_platform_identity(user, expected_role):
     return bool(
         settings.PLATFORM_ADMIN_ENABLED
         and user.is_authenticated and user.is_active and user.is_staff
-        and not user.is_superuser and user.role == User.Role.PLATFORM_ADMIN
+        and not user.is_superuser and user.role == expected_role
+        and expected_role in (User.Role.PLATFORM_ADMIN, User.Role.PLATFORM_SECURITY_OFFICER)
         and user.organization_id is None and not user.security_locked_at
     )
 
 
+def is_platform_admin(user):
+    return is_platform_identity(user, User.Role.PLATFORM_ADMIN)
+
+
 class PlatformLoginForm(AdminAuthenticationForm):
+    expected_role = User.Role.PLATFORM_ADMIN
     otp = forms.CharField(label="Authenticator code", max_length=6,
                           widget=forms.PasswordInput(attrs={'autocomplete': 'one-time-code', 'inputmode': 'numeric'}))
 
     def confirm_login_allowed(self, user):
         super().confirm_login_allowed(user)
-        if not is_platform_admin(user):
+        if not is_platform_identity(user, self.expected_role):
             raise ValidationError("Invalid credentials for this site.", code="invalid_login")
-        proof = verify_platform_totp(user, self.cleaned_data.get('otp', ''))
+        proof = verify_platform_totp(user, self.cleaned_data.get('otp', ''), self.expected_role)
         if not proof:
             raise ValidationError("Invalid credentials or authenticator code. Contact the platform operator if needed.", code="invalid_login")
         self.request.platform_mfa_proof = proof
 
 
 class PlatformAdminSite(AdminSite):
+    expected_role = User.Role.PLATFORM_ADMIN
+    mfa_session_key = SESSION_KEY
     login_form = PlatformLoginForm
     login_template = "accounts/platform_login.html"
     site_header = "TechGear Platform Administration"
@@ -49,7 +57,7 @@ class PlatformAdminSite(AdminSite):
     enable_nav_sidebar = False
 
     def has_permission(self, request):
-        return is_platform_admin(request.user) and valid_platform_session(request)
+        return is_platform_identity(request.user, self.expected_role) and valid_platform_session(request, self.mfa_session_key)
 
     @method_decorator(sensitive_post_parameters("password", "otp"))
     @method_decorator(csrf_protect)
@@ -58,10 +66,10 @@ class PlatformAdminSite(AdminSite):
             raise Http404
         response = super().login(request, extra_context=extra_context)
         proof = getattr(request, 'platform_mfa_proof', None)
-        if request.method == 'POST' and response.status_code == 302 and proof and is_platform_admin(request.user):
-            revoke_platform_session(request)
+        if request.method == 'POST' and response.status_code == 302 and proof and is_platform_identity(request.user, self.expected_role):
+            revoke_platform_session(request, self.mfa_session_key)
             request.session.cycle_key()
-            request.session[SESSION_KEY] = proof
+            request.session[self.mfa_session_key] = proof
             request.session.set_expiry(SESSION_SECONDS)
         response['Cache-Control'] = 'no-store'
         return response
@@ -69,7 +77,7 @@ class PlatformAdminSite(AdminSite):
     @method_decorator(require_POST)
     @method_decorator(csrf_protect)
     def logout(self, request, extra_context=None):
-        revoke_platform_session(request)
+        revoke_platform_session(request, self.mfa_session_key)
         return super().logout(request, extra_context=extra_context)
 
 

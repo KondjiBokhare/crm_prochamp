@@ -86,6 +86,7 @@ class User(AbstractUser):
     class Role(models.TextChoices):
         ADMIN = "ADMIN", "Admin"
         PLATFORM_ADMIN = "PLATFORM_ADMIN", "Platform Admin"
+        PLATFORM_SECURITY_OFFICER = "PLATFORM_SECURITY_OFFICER", "Platform Security Officer"
         CUSTOMER = "CUSTOMER", "Customer"
         SALES = "SALES", "Sales"
         MARKETING = "MARKETING", "Marketing"
@@ -101,7 +102,7 @@ class User(AbstractUser):
     email = models.EmailField(unique=True)
 
     role = models.CharField(
-        max_length=20,
+        max_length=32,
         choices=Role.choices,
         default=Role.CUSTOMER,
     )
@@ -255,7 +256,7 @@ class StaffInvitation(models.Model):
     organization = models.ForeignKey(Organization, on_delete=models.PROTECT, related_name='staff_invitations')
     email = models.EmailField()
     name = models.CharField(max_length=150)
-    role = models.CharField(max_length=20, choices=User.Role.choices)
+    role = models.CharField(max_length=20, choices=[(value, label) for value, label in User.Role.choices if value != User.Role.PLATFORM_SECURITY_OFFICER])
     permissions = models.JSONField(default=list, blank=True)
     token_digest = models.CharField(max_length=64, unique=True, editable=False)
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='issued_staff_invitations')

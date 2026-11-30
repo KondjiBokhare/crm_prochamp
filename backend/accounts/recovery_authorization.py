@@ -35,7 +35,7 @@ def verified_session(request, actor):
 def scoped(actor, authority):
     rows = Recovery.objects.filter(organization_id=actor.organization_id, user__organization_id=actor.organization_id,
         user__is_active=True, user__is_superuser=False, user__is_staff=False, verified_at__isnull=False
-    ).exclude(user__role__in=[User.Role.ADMIN, User.Role.CUSTOMER, User.Role.PLATFORM_ADMIN]).exclude(user=actor)
+    ).exclude(user__role__in=[User.Role.ADMIN, User.Role.CUSTOMER, User.Role.PLATFORM_ADMIN, User.Role.PLATFORM_SECURITY_OFFICER]).exclude(user=actor)
     if authority == 'REVIEWER':
         return rows.filter(Q(status='PENDING_REVIEW', expires_at__gt=timezone.now()) | Q(reviewed_by=actor))
     return rows.exclude(reviewed_by=actor).filter(reviewed_at__isnull=False, reviewed_by__isnull=False).filter(

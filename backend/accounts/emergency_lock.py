@@ -20,7 +20,7 @@ def targets(actor):
     # Tenant administrators cannot disable independent security approvers or privileged accounts.
     return User.objects.filter(organization_id=actor.organization_id, is_active=True,
         is_superuser=False, is_staff=False, security_recovery_approver=False).exclude(
-        role__in=[User.Role.ADMIN, User.Role.CUSTOMER, User.Role.PLATFORM_ADMIN]).exclude(pk=actor.pk)
+        role__in=[User.Role.ADMIN, User.Role.CUSTOMER, User.Role.PLATFORM_ADMIN, User.Role.PLATFORM_SECURITY_OFFICER]).exclude(pk=actor.pk)
 
 
 def notify(item_id, unlocked=False):

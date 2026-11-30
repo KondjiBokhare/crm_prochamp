@@ -23,14 +23,14 @@ logger = logging.getLogger(__name__)
 
 def eligible(user):
     return bool(user.is_active and not user.security_locked_at and user.organization_id and not user.is_superuser
-                and not user.is_staff and user.role not in (User.Role.CUSTOMER, User.Role.PLATFORM_ADMIN))
+                and not user.is_staff and user.role not in (User.Role.CUSTOMER, User.Role.PLATFORM_ADMIN, User.Role.PLATFORM_SECURITY_OFFICER))
 
 
 def active_incident(user):
     """Only ordinary locked staff may use restricted recovery, not privileged actors."""
     if (not user.is_active or not user.security_locked_at or not user.organization_id
         or user.is_superuser or user.is_staff or user.security_recovery_approver
-        or user.role in (User.Role.ADMIN, User.Role.CUSTOMER, User.Role.PLATFORM_ADMIN)):
+        or user.role in (User.Role.ADMIN, User.Role.CUSTOMER, User.Role.PLATFORM_ADMIN, User.Role.PLATFORM_SECURITY_OFFICER)):
         return None
     return AccountSecurityLock.objects.filter(user=user, organization_id=user.organization_id,
         unlocked_at__isnull=True, authenticator_reset_at__isnull=True).order_by('-id').first()

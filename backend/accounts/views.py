@@ -254,7 +254,7 @@ class StaffUserListCreateView(generics.ListAPIView):
     serializer_class = StaffUserSerializer
     crm_page_permission = "userManagement"
     permission_classes = [IsAuthenticated, IsSuperAdminOrOrganizationAdminWithCRMPagePermission]
-    queryset = User.objects.filter(is_superuser=False).exclude(role__in=[User.Role.CUSTOMER, User.Role.PLATFORM_ADMIN]).order_by("email")
+    queryset = User.objects.filter(is_superuser=False).exclude(role__in=[User.Role.CUSTOMER, User.Role.PLATFORM_ADMIN, User.Role.PLATFORM_SECURITY_OFFICER]).order_by("email")
 
     def get_queryset(self):
         queryset = super().get_queryset()
@@ -314,7 +314,7 @@ class StaffUserDetailView(generics.RetrieveUpdateAPIView):
     queryset = (
         User.objects
         .filter(is_superuser=False)
-        .exclude(role__in=[User.Role.CUSTOMER, User.Role.PLATFORM_ADMIN])
+        .exclude(role__in=[User.Role.CUSTOMER, User.Role.PLATFORM_ADMIN, User.Role.PLATFORM_SECURITY_OFFICER])
     )
 
     def get_permissions(self):
@@ -464,7 +464,7 @@ def custom_login(request):
             status=status.HTTP_401_UNAUTHORIZED,
         )
 
-    if user.role == User.Role.PLATFORM_ADMIN:
+    if user.role in (User.Role.PLATFORM_ADMIN, User.Role.PLATFORM_SECURITY_OFFICER):
         return Response({"detail": "Invalid email or password."}, status=status.HTTP_401_UNAUTHORIZED)
 
     if request.data.get('locked_recovery') is True:
@@ -566,7 +566,7 @@ def custom_refresh(request):
 
         user = stored_token.user
 
-        if user.role == User.Role.PLATFORM_ADMIN:
+        if user.role in (User.Role.PLATFORM_ADMIN, User.Role.PLATFORM_SECURITY_OFFICER):
             return Response({"detail": "Invalid refresh token."}, status=status.HTTP_401_UNAUTHORIZED)
 
         if not user.is_active or user.security_locked_at:

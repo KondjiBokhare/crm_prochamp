@@ -342,7 +342,7 @@ class IsActiveOrganizationEmployee(BasePermission):
             user
             and user.is_authenticated
             and user.is_active
-            and user.role not in {CUSTOMER_ROLE, "PLATFORM_ADMIN", ADMIN_ROLE}
+            and user.role not in {CUSTOMER_ROLE, "PLATFORM_ADMIN", "PLATFORM_SECURITY_OFFICER", ADMIN_ROLE}
             and not user.is_superuser
             and user.organization_id is not None
         )
@@ -368,7 +368,7 @@ class HasCRMPagePermission(BasePermission):
             not user
             or not user.is_authenticated
             or not user.is_active
-            or user.role in {CUSTOMER_ROLE, "PLATFORM_ADMIN"}
+            or user.role in {CUSTOMER_ROLE, "PLATFORM_ADMIN", "PLATFORM_SECURITY_OFFICER"}
             or user.organization_id is None
         ):
             return False

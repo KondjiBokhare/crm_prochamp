@@ -10,11 +10,11 @@ from django.utils.crypto import constant_time_compare
 
 from accounts.mfa_service import cipher
 from accounts.models import AuthSession, TotpDevice, User
-from accounts.platform_admin import is_platform_admin
+from accounts.platform_admin import is_platform_identity
 
 
 class Command(BaseCommand):
-    help = 'Enroll a platform administrator authenticator once. No reset or bypass.'
+    help = 'Enroll an eligible platform administrator or security officer once. No reset or bypass.'
 
     def add_arguments(self, parser):
         parser.add_argument('--email', required=True)
@@ -23,7 +23,7 @@ class Command(BaseCommand):
         if not sys.stdin.isatty() or not sys.stdout.isatty():
             raise CommandError('Use a private interactive terminal; do not redirect or record output.')
         user = User.objects.filter(email__iexact=options['email'].strip()).first()
-        if not user or not is_platform_admin(user) or TotpDevice.objects.filter(user=user).exists():
+        if not user or not is_platform_identity(user, user.role) or TotpDevice.objects.filter(user=user).exists():
             raise CommandError('Account is ineligible or already enrolled. No reset is available here.')
         if not user.check_password(getpass('Platform account password: ')):
             raise CommandError('Invalid password.')
@@ -45,7 +45,7 @@ class Command(BaseCommand):
             raise CommandError('Incorrect code; no device was saved. Remove that authenticator entry and retry.')
         with transaction.atomic():
             actor = User.objects.select_for_update().get(pk=user.pk)
-            if not is_platform_admin(actor) or actor.password != user.password or TotpDevice.objects.filter(user=actor).exists():
+            if not is_platform_identity(actor, user.role) or actor.password != user.password or TotpDevice.objects.filter(user=actor).exists():
                 raise CommandError('Account changed; enrollment cancelled.')
             TotpDevice.objects.create(user=actor, encrypted_secret=box.encrypt(secret.encode()).decode(),
                                       confirmed_at=now, last_counter=valid)

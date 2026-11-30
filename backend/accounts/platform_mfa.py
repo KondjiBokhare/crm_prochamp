@@ -14,15 +14,16 @@ from .models import AuthSession, TotpDevice, User
 
 logger = logging.getLogger(__name__)
 SESSION_KEY = 'platform_mfa_session'
+SECURITY_SESSION_KEY = 'platform_security_mfa_session'
 SESSION_SECONDS = 1800
 
 
 @transaction.atomic
-def verify_platform_totp(user, code):
+def verify_platform_totp(user, code, expected_role=User.Role.PLATFORM_ADMIN):
     """Consume a fresh TOTP and create a server-side proof; no JWT issued."""
-    from .platform_admin import is_platform_admin
+    from .platform_admin import is_platform_identity
     actor = User.objects.select_for_update().filter(pk=user.pk).first()
-    if not actor or not is_platform_admin(actor) or actor.password != user.password:
+    if not actor or not is_platform_identity(actor, expected_role) or actor.password != user.password:
         return None
     now = timezone.now()
     device = TotpDevice.objects.filter(user=actor, confirmed_at__isnull=False).first()
@@ -52,22 +53,22 @@ def verify_platform_totp(user, code):
     return str(session.pk)
 
 
-def platform_session_id(request):
+def platform_session_id(request, session_key=SESSION_KEY):
     try:
-        return uuid.UUID(str(request.session.get(SESSION_KEY, '')))
+        return uuid.UUID(str(request.session.get(session_key, '')))
     except (TypeError, ValueError):
         return None
 
 
-def valid_platform_session(request):
-    sid = platform_session_id(request)
+def valid_platform_session(request, session_key=SESSION_KEY):
+    sid = platform_session_id(request, session_key)
     return bool(sid and AuthSession.objects.filter(pk=sid, user=request.user,
                 revoked_at__isnull=True, mfa_verified_at__isnull=False,
                 expires_at__gt=timezone.now()).exists())
 
 
-def revoke_platform_session(request):
-    sid = platform_session_id(request)
+def revoke_platform_session(request, session_key=SESSION_KEY):
+    sid = platform_session_id(request, session_key)
     if sid and request.user.is_authenticated:
         AuthSession.objects.filter(pk=sid, user=request.user, revoked_at__isnull=True).update(revoked_at=timezone.now())
-    request.session.pop(SESSION_KEY, None)
+    request.session.pop(session_key, None)

@@ -13,7 +13,7 @@ User = get_user_model()
 STAFF_ROLE_CHOICES = [
     (value, label)
     for value, label in User.Role.choices
-    if value not in {User.Role.CUSTOMER, User.Role.PLATFORM_ADMIN}
+    if value not in {User.Role.CUSTOMER, User.Role.PLATFORM_ADMIN, User.Role.PLATFORM_SECURITY_OFFICER}
 ]
 
 def split_display_name(value):
