@@ -65,11 +65,15 @@ class CustomJWTAuthentication(BaseAuthentication):
                 "This account is inactive."
             )
 
-        if not payload.get("sid") or not AuthSession.objects.filter(
+        session = AuthSession.objects.filter(
             pk=payload["sid"], user=user, revoked_at__isnull=True,
             expires_at__gt=timezone.now(),
-        ).exists():
+        ).first() if payload.get("sid") else None
+        if session is None:
             raise AuthenticationFailed("Session expired or revoked. Please sign in again.")
+        from .mfa_service import mfa_required
+        if mfa_required(user) and not session.mfa_verified_at:
+            raise AuthenticationFailed("MFA sign-in required.")
 
         return (user, payload)
 

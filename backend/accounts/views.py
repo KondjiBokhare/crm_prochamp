@@ -102,10 +102,10 @@ def parse_refresh_token(raw_token):
 
 
 @transaction.atomic
-def issue_session_tokens(user, session=None):
+def issue_session_tokens(user, session=None, *, mfa_verified=False):
     """Create a persisted session, or rotate tokens inside a locked session."""
     if session is None:
-        session = AuthSession.objects.create(user=user, expires_at=timezone.now() + REFRESH_TOKEN_LIFETIME)
+        session = AuthSession.objects.create(user=user, expires_at=timezone.now() + REFRESH_TOKEN_LIFETIME, mfa_verified_at=timezone.now() if mfa_verified else None)
     access = create_access_token(user, session)
     refresh = create_refresh_token(user, session)
     persist_refresh_token(user, refresh)
@@ -474,6 +474,10 @@ def custom_login(request):
             status=status.HTTP_403_FORBIDDEN,
         )
 
+    from .mfa_service import mfa_required, start_login_challenge
+    if mfa_required(user):
+        return start_login_challenge(user)
+
     access_token, refresh_token = issue_session_tokens(user)
     record_successful_login(user, request)
 
@@ -555,6 +559,10 @@ def custom_refresh(request):
                 {"detail": "This account is inactive."},
                 status=status.HTTP_403_FORBIDDEN,
             )
+
+        from .mfa_service import mfa_required
+        if mfa_required(user) and not session.mfa_verified_at:
+            return Response({"detail": "MFA sign-in required."}, status=status.HTTP_401_UNAUTHORIZED)
 
         # Revoke the old token so it cannot be reused.
         stored_token.revoked_at = timezone.now()

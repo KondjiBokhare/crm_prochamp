@@ -13,6 +13,7 @@ import {
 import { useState } from "react";
 
 import AuthLayout from "../../components/auth/AuthLayout";
+import MfaLoginForm from "../../components/auth/MfaLoginForm";
 
 function Login() {
   const navigate = useNavigate();
@@ -24,6 +25,7 @@ function Login() {
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [mfa, setMfa] = useState(null);
 
   const getPostLoginPath = (authenticatedUser, requestedPath) => {
     const role = String(authenticatedUser?.role || "")
@@ -114,6 +116,11 @@ function Login() {
         }
       }
 
+      if (authenticatedUser?.mfa_required) {
+        setMfa(authenticatedUser);
+        event.target.reset();
+        return;
+      }
       if (!authenticatedUser?.role) {
         throw new Error(
           "The server did not return a valid account role."
@@ -154,7 +161,15 @@ function Login() {
           </p>
         </div>
 
-        <form onSubmit={handleSubmit}>
+        {mfa ? <MfaLoginForm
+          challenge={mfa}
+          onCancel={() => { setMfa(null); setError(""); }}
+          onVerify={async (code) => {
+            const authenticatedUser = await loginWithBackend("", "", { challenge: mfa.challenge, code });
+            setMfa(null);
+            navigate(getPostLoginPath(authenticatedUser, location.state?.from), { replace: true });
+          }}
+        /> : <form onSubmit={handleSubmit}>
           {error && (
             <div className="crm-error-banner" role="alert">
               {error}
@@ -238,7 +253,7 @@ function Login() {
           >
             {loading ? "Signing in…" : "Sign In"}
           </button>
-        </form>
+        </form>}
 
         <p className="auth-switch">
           Don't have an account?{" "}

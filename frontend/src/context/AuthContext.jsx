@@ -19,6 +19,7 @@ import {
   getDjangoCurrentUser,
   isApiAuthEnabled,
   loginWithDjango,
+  verifyDjangoMfa,
   normaliseBackendUser,
   refreshDjangoToken,
   safelyReadSessionStorage,
@@ -190,12 +191,15 @@ export function AuthProvider({ children }) {
     return nextUser;
   }, []);
 
-  const loginWithBackend = useCallback(async (email, password) => {
+  const loginWithBackend = useCallback(async (email, password, verification = null) => {
     if (!isApiAuthEnabled) {
       throw new Error("Real Django authentication is disabled. Set VITE_AUTH_MODE=api and restart Vite.");
     }
     setAuthError("");
-    const tokens = await loginWithDjango(email, password);
+    const tokens = verification
+      ? await verifyDjangoMfa(verification.challenge, verification.code)
+      : await loginWithDjango(email, password);
+    if (tokens.mfa_required) return tokens;
     saveApiTokens(tokens);
 
     try {
@@ -227,6 +231,7 @@ try {
     }
     setAuthError("");
     const tokens = await loginWithDjango(email, password);
+    if (tokens.mfa_required) throw new Error("Use the shared sign-in page to complete authenticator verification.");
     saveApiTokens(tokens);
     try {
       const rawUser = await getDjangoCurrentUser(tokens.access);

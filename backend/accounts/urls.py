@@ -16,12 +16,14 @@ from .views import (
 
 from .staff_invitation_views import StaffInvitationView
 from .action_quota_views import MyActionQuotaView
+from .mfa_views import verify_mfa_login
 
 urlpatterns = [
     path("action-quota/", MyActionQuotaView.as_view(), name="my-action-quota"),
     path("staff-invitations/", StaffInvitationView.as_view(), name="staff-invitations"),
     path("register/", RegisterView.as_view(), name="register"),
     path("login/", custom_login, name="custom-login"),
+    path("mfa/verify/", verify_mfa_login, name="verify-mfa-login"),
     path("refresh/", custom_refresh, name="custom-refresh"),
     path("logout/", custom_logout, name="custom-logout"),
     path("verify-email/", verify_email, name="verify-email"),

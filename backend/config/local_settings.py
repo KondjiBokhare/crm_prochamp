@@ -31,3 +31,9 @@ SECURE_SSL_REDIRECT = False
 # Separate local quota store; never inherit a remote production URL.
 ACTION_QUOTA_REDIS_URL = os.getenv("LOCAL_ACTION_QUOTA_REDIS_URL", "redis://127.0.0.1:6380/0")
 ACTION_QUOTA_KEY_PREFIX = "techgear:local:action-quota:v1"
+
+# Local-only deterministic encryption key; never use it in production.
+import base64
+import hashlib
+MFA_ENCRYPTION_KEY = base64.urlsafe_b64encode(hashlib.sha256(b"techgear-local-totp-only").digest()).decode()
+STAFF_TOTP_REQUIRED = True

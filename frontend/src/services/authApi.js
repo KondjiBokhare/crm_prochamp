@@ -106,9 +106,16 @@ export async function loginWithDjango(email, password) {
     body: { email: String(email || "").trim().toLowerCase(), password },
   });
 
+  if (payload?.mfa_required && payload?.challenge) return payload;
   if (!payload?.access || !payload?.refresh) {
     throw new Error("Django login succeeded but did not return both access and refresh tokens.");
   }
+  return payload;
+}
+
+export async function verifyDjangoMfa(challenge, code) {
+  const payload = await authJsonRequest("/api/auth/mfa/verify/", { method: "POST", body: { challenge, code } });
+  if (!payload?.access || !payload?.refresh) throw new Error("Authenticator verification did not return a session.");
   return payload;
 }
 

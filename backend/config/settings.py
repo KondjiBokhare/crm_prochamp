@@ -38,6 +38,8 @@ if not SECRET_KEY:
     raise RuntimeError("DJANGO_SECRET_KEY must be configured")
 
 JWT_SIGNING_KEY = os.getenv("JWT_SIGNING_KEY")
+STAFF_TOTP_REQUIRED = os.getenv("STAFF_TOTP_REQUIRED", "false").lower() in {"true", "1", "yes"}
+MFA_ENCRYPTION_KEY = os.getenv("MFA_ENCRYPTION_KEY", "")
 
 DEBUG = os.getenv("DEBUG", "False").lower() in {
     "true",
