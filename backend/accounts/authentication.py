@@ -60,7 +60,7 @@ class CustomJWTAuthentication(BaseAuthentication):
         if user.role == User.Role.PLATFORM_ADMIN:
             raise AuthenticationFailed("Invalid or expired access token.")
 
-        if not user.is_active:
+        if not user.is_active or user.security_locked_at:
             raise AuthenticationFailed(
                 "This account is inactive."
             )

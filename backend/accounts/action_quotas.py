@@ -104,7 +104,7 @@ def quota_snapshot(user_id, action='overview', *, cost=0, user_limit=None):
 
 # Notification read-state is UI housekeeping, not a staff business write.
 EXCLUDED_ROUTES = {'notification-read', 'notification-read-all'}
-AUTH_WRITE_ROUTES = {'staff-invitations', 'staff-detail', 'organization-list-create', 'recovery-decision'}
+AUTH_WRITE_ROUTES = {'staff-invitations', 'staff-detail', 'organization-list-create', 'recovery-decision', 'security-lock-decision'}
 
 
 def request_action(request):

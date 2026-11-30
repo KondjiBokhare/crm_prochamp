@@ -22,7 +22,7 @@ logger = logging.getLogger(__name__)
 
 
 def eligible(user):
-    return bool(user.is_active and user.organization_id and not user.is_superuser
+    return bool(user.is_active and not user.security_locked_at and user.organization_id and not user.is_superuser
                 and not user.is_staff and user.role not in (User.Role.CUSTOMER, User.Role.PLATFORM_ADMIN))
 
 

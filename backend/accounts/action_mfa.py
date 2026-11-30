@@ -27,7 +27,7 @@ def require_action_mfa(request, action, *, force=False):
     actor = User.objects.select_for_update().filter(pk=request.user.pk, is_active=True).first()
     payload = request.auth if isinstance(request.auth, dict) else {}
     now = timezone.now()
-    if not actor or actor.organization_id != request.user.organization_id or actor.role != request.user.role:
+    if not actor or actor.security_locked_at or actor.organization_id != request.user.organization_id or actor.role != request.user.role:
         return reply({'detail': 'Sign in again.', 'code': 'step_up_required'}, 403)
     session = AuthSession.objects.filter(pk=payload['sid'], user=actor, revoked_at__isnull=True,
         expires_at__gt=now, mfa_verified_at__isnull=False).first() if payload.get('sid') else None

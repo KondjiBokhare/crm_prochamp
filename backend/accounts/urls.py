@@ -20,7 +20,11 @@ from .mfa_views import verify_mfa_login
 
 from .recovery_authorization import RecoveryQueueView, RecoveryDecisionView
 
+from .emergency_lock import SecurityLockQueueView, SecurityLockDecisionView
+
 urlpatterns = [
+    path("security-locks/", SecurityLockQueueView.as_view(), name="security-lock-queue"),
+    path("security-locks/<int:pk>/decision/", SecurityLockDecisionView.as_view(), name="security-lock-decision"),
     path("recovery-requests/", RecoveryQueueView.as_view(), name="recovery-queue"),
     path("recovery-requests/<uuid:pk>/decision/", RecoveryDecisionView.as_view(), name="recovery-decision"),
     path("action-quota/", MyActionQuotaView.as_view(), name="my-action-quota"),

@@ -22,7 +22,7 @@ class Command(BaseCommand):
         if not user:
             raise CommandError('No matching account in this organization.')
         grant = not options['revoke']
-        if grant and (user.role != User.Role.MANAGEMENT or not user.is_active or user.is_superuser or user.is_staff
+        if grant and (user.role != User.Role.MANAGEMENT or not user.is_active or user.security_locked_at or user.is_superuser or user.is_staff
                       or not TotpDevice.objects.filter(user=user, confirmed_at__isnull=False).exists()):
             raise CommandError('Grant requires an active, authenticator-enrolled MANAGEMENT employee without Django privileges.')
         user.security_recovery_approver = grant

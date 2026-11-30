@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Navigate } from "react-router-dom";
+import AccountSecurityLocks from "../../components/crm/AccountSecurityLocks";
 import { useAuth } from "../../context/AuthContext";
 import { PageHeader, SectionCard, EmptyState, StatusBadge } from "../../components/crm/CrmUI";
 
@@ -55,5 +56,6 @@ export default function AccountRecovery() {
       <button type="button" disabled={busy || !note.trim() || otp.length !== 6} onClick={()=>decide("REJECT")}>Reject</button>{" "}
       <button type="button" disabled={busy} onClick={()=>{setSelected(null);setOtp("");setNote("");}}>Cancel</button>
     </SectionCard>}
+    <AccountSecurityLocks authenticatedRequest={authenticatedRequest} />
   </>;
 }

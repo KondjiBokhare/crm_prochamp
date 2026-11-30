@@ -119,6 +119,7 @@ class User(AbstractUser):
     blank=True,
     )
 
+    security_locked_at = models.DateTimeField(null=True, blank=True, editable=False)
     security_recovery_approver = models.BooleanField(default=False, editable=False)
     approval_authorities = models.JSONField(default=dict, blank=True)
     # Null inherits the platform ceiling; tenant admins may only lower it.
@@ -303,3 +304,24 @@ class AccountRecoveryRequest(models.Model):
     replacement_sent_at = models.DateTimeField(null=True, blank=True)
     replacement_expires_at = models.DateTimeField(null=True, blank=True)
     completed_at = models.DateTimeField(null=True, blank=True)
+
+
+class AccountSecurityLock(models.Model):
+    """One security incident; closed records remain available for audit."""
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='security_locks')
+    organization = models.ForeignKey(Organization, on_delete=models.PROTECT)
+    locked_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='+')
+    locked_at = models.DateTimeField(auto_now_add=True)
+    lock_reason = models.CharField(max_length=500)
+    requested_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name='+')
+    requested_at = models.DateTimeField(null=True, blank=True)
+    request_note = models.CharField(max_length=500, blank=True)
+    decided_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name='+')
+    decided_at = models.DateTimeField(null=True, blank=True)
+    decision_note = models.CharField(max_length=500, blank=True)
+    unlocked_at = models.DateTimeField(null=True, blank=True)
+    status = models.CharField(max_length=20, default='LOCKED')
+    alert_sent = models.BooleanField(default=False)
+    unlock_alert_sent = models.BooleanField(default=False)
+    revision = models.PositiveIntegerField(default=1)
+    history = models.JSONField(default=list, editable=False)

@@ -467,6 +467,9 @@ def custom_login(request):
     if user.role == User.Role.PLATFORM_ADMIN:
         return Response({"detail": "Invalid email or password."}, status=status.HTTP_401_UNAUTHORIZED)
 
+    if user.security_locked_at:
+        return Response({"detail": "Account security lock active. Contact your security administrator."}, status=403)
+
     if not user.is_active:
         detail = (
             "Please verify your email before signing in."
@@ -482,8 +485,12 @@ def custom_login(request):
     if mfa_required(user):
         return start_login_challenge(user)
 
-    access_token, refresh_token = issue_session_tokens(user)
-    record_successful_login(user, request)
+    with transaction.atomic():
+        locked = User.objects.select_for_update().get(pk=user.pk)
+        if not locked.is_active or locked.security_locked_at or locked.password != user.password or locked.role != user.role:
+            return Response({"detail": "Sign in again."}, status=403)
+        access_token, refresh_token = issue_session_tokens(locked)
+        record_successful_login(locked, request)
 
     return Response(
         build_auth_response(
@@ -558,7 +565,7 @@ def custom_refresh(request):
         if user.role == User.Role.PLATFORM_ADMIN:
             return Response({"detail": "Invalid refresh token."}, status=status.HTTP_401_UNAUTHORIZED)
 
-        if not user.is_active:
+        if not user.is_active or user.security_locked_at:
             return Response(
                 {"detail": "This account is inactive."},
                 status=status.HTTP_403_FORBIDDEN,
