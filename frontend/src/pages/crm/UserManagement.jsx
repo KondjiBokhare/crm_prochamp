@@ -65,6 +65,7 @@ function UserManagement() {
   const [editing, setEditing] = useState(null);
 
   const [form, setForm] = useState(blankForm);
+  const [actionOtp, setActionOtp] = useState("");
 
   const [loading, setLoading] = useState(true);
 
@@ -141,6 +142,7 @@ function UserManagement() {
     if (!isOrganizationAdmin) return;
 
     setEditing(null);
+    setActionOtp("");
     setForm(blankForm());
     setError("");
     setNotice("");
@@ -158,6 +160,7 @@ function UserManagement() {
     }
 
     setEditing(record);
+    setActionOtp("");
 
     setForm({
       ...blankForm(),
@@ -227,6 +230,7 @@ function UserManagement() {
         await updateApiStaffUser(
           editing.id,
           {
+            actionOtp,
             permissions: form.permissions,
             approvalAuthorities: form.approvalAuthorities,
             actionQuotaLimit: form.actionQuotaLimit === "" ? null : Number(form.actionQuotaLimit),
@@ -257,6 +261,7 @@ function UserManagement() {
         await inviteApiStaffUser(
           {
             ...form,
+            actionOtp,
             name: form.name.trim(),
             email: form.email.trim().toLowerCase(),
           },
@@ -275,6 +280,7 @@ function UserManagement() {
         err.message || "Could not save staff changes."
       );
     } finally {
+      setActionOtp("");
       setBusy(false);
     }
   }
@@ -529,6 +535,7 @@ function UserManagement() {
             if (!busy) {
               setShowEditor(false);
               setEditing(null);
+              setActionOtp("");
               setError("");
             }
           }}
@@ -662,6 +669,11 @@ function UserManagement() {
               enforce these permissions for API requests.
             </div>
 
+            <label className="crm-form-field">
+              Fresh authenticator code *
+              <input type="password" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required disabled={busy} value={actionOtp} onChange={(event) => setActionOtp(event.target.value.replace(/[^0-9]/g, "").slice(0, 6))} />
+              <small>Use a new six-digit code, not the code used to sign in or a recovery code. Each code works only once.</small>
+            </label>
             <div className="crm-form-actions">
               <button
                 type="button"
@@ -670,6 +682,7 @@ function UserManagement() {
                 onClick={() => {
                   setShowEditor(false);
                   setEditing(null);
+                  setActionOtp("");
                   setError("");
                 }}
               >

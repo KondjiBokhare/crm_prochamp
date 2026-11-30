@@ -46,6 +46,10 @@ class StaffInvitationView(APIView):
             return Response({'detail': 'Staff invitations are not configured.'}, status=503)
         serializer = StaffInvitationSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
+        from .action_mfa import require_action_mfa
+        denied = require_action_mfa(request, "staff_invitation")
+        if denied is not None:
+            return denied
         try:
             invitation, code = issue_staff_invitation(actor=request.user, **serializer.validated_data)
         except DjangoValidationError as exc:

@@ -39,6 +39,7 @@ if not SECRET_KEY:
 
 JWT_SIGNING_KEY = os.getenv("JWT_SIGNING_KEY")
 STAFF_TOTP_REQUIRED = os.getenv("STAFF_TOTP_REQUIRED", "false").lower() in {"true", "1", "yes"}
+ACTION_STEP_UP_REQUIRED = os.getenv("ACTION_STEP_UP_REQUIRED", "true" if STAFF_TOTP_REQUIRED else "false").lower() in {"true", "1", "yes"}
 MFA_ENCRYPTION_KEY = os.getenv("MFA_ENCRYPTION_KEY", "")
 
 DEBUG = os.getenv("DEBUG", "False").lower() in {
@@ -318,6 +319,9 @@ AUTH_USER_MODEL = "accounts.User"
 # --------------------------------------------------
 # CORS and CSRF
 # --------------------------------------------------
+
+from corsheaders.defaults import default_headers
+CORS_ALLOW_HEADERS = (*default_headers, "x-action-otp")
 
 CORS_ALLOWED_ORIGINS = [
     "http://localhost:5173",

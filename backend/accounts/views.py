@@ -360,9 +360,13 @@ class StaffUserDetailView(generics.RetrieveUpdateAPIView):
         # Other users receive no records.
         return queryset.none()
 
-    @transaction.atomic
     def update(self, request, *args, **kwargs):
-        return super().update(request, *args, **kwargs)
+        from .action_mfa import require_action_mfa
+        denied = require_action_mfa(request, "staff_access_update")
+        if denied is not None:
+            return denied
+        with transaction.atomic():
+            return super().update(request, *args, **kwargs)
 
     def perform_update(self, serializer):
             actor = self.request.user

@@ -261,6 +261,7 @@ export async function inviteApiStaffUser(input = {}, authenticatedRequest) {
   assertAuthenticatedRequest(authenticatedRequest);
   return authenticatedRequest("/api/auth/staff-invitations/", {
     method: "POST",
+    actionOtp: input.actionOtp,
     body: {
       name: String(input.name || "").trim(),
       email: String(input.email || "").trim().toLowerCase(),
@@ -291,6 +292,7 @@ export async function updateApiStaffUser(
     `/api/auth/staff/${encodeURIComponent(id)}/`,
     {
       method: "PATCH",
+      actionOtp: input.actionOtp,
       body: { permissions, ...(input.approvalAuthorities === undefined ? {} : { approval_authorities: input.approvalAuthorities }), ...(input.actionQuotaLimit === undefined ? {} : { action_quota_limit: input.actionQuotaLimit }) },
     }
   );

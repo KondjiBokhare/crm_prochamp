@@ -37,3 +37,5 @@ import base64
 import hashlib
 MFA_ENCRYPTION_KEY = base64.urlsafe_b64encode(hashlib.sha256(b"techgear-local-totp-only").digest()).decode()
 STAFF_TOTP_REQUIRED = True
+
+ACTION_STEP_UP_REQUIRED = True

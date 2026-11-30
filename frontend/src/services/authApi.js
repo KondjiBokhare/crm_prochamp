@@ -42,12 +42,13 @@ function messageFromPayload(payload, fallback) {
   return fallback;
 }
 
-export async function authJsonRequest(path, { method = "GET", body, accessToken, signal } = {}) {
+export async function authJsonRequest(path, { method = "GET", body, accessToken, signal, actionOtp } = {}) {
   const headers = { Accept: "application/json" };
   const isMultipart = typeof FormData !== "undefined" && body instanceof FormData;
   // Let the browser set multipart boundaries for image uploads; JSON remains the default.
   if (body !== undefined && !isMultipart) headers["Content-Type"] = "application/json";
   if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
+  if (actionOtp) headers["X-Action-OTP"] = actionOtp;
 
   let response;
   try {
