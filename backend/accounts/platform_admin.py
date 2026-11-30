@@ -62,7 +62,9 @@ class PlatformAdminSite(AdminSite):
         from .privileged_incidents import incident_view
         from .privileged_credentials import credentials_view
         from .privileged_unlock import unlock_view
-        return [path("incidents/", self.admin_view(incident_view(self)), name="privileged_incidents"),
+        from .incident_investigation import investigation_view
+        return [path("investigation/", self.admin_view(investigation_view(self)), name="incident_investigation"),
+                path("incidents/", self.admin_view(incident_view(self)), name="privileged_incidents"),
                 path("credential-recovery/", self.admin_view(credentials_view(self)), name="privileged_credentials"),
                 path("account-unlock/", self.admin_view(unlock_view(self)), name="privileged_unlock")] + super().get_urls()
 

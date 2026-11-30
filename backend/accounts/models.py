@@ -384,3 +384,16 @@ class PrivilegedUnlockRequest(models.Model):
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=['recovery'], condition=models.Q(status='PENDING_APPROVAL'), name='one_pending_privileged_unlock')]
+
+
+class StaffAccessChange(models.Model):
+    """Structured evidence for successful access edits, not a rollback instruction."""
+    organization = models.ForeignKey(Organization, on_delete=models.PROTECT)
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='+')
+    target = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='+')
+    before = models.JSONField()
+    after = models.JSONField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        indexes = [models.Index(fields=['organization', 'actor', 'created_at'], name='staff_access_org_actor_idx')]

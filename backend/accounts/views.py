@@ -412,6 +412,9 @@ class StaffUserDetailView(generics.RetrieveUpdateAPIView):
             pages = serializer.validated_data.get("crm_permissions", target.crm_permissions)
             if "userManagement" in pages:
                 raise ValidationError({"permissions": "Staff cannot be granted administrative access."})
+            from .incident_investigation import access_snapshot
+            from .models import StaffAccessChange
+            previous_access = access_snapshot(target)
             previous_quota = target.action_quota_limit
             before = effective_authorities(target)
             grants = serializer.validated_data.get("approval_authorities", effective_authorities(target, permissions=pages))
@@ -422,6 +425,10 @@ class StaffUserDetailView(generics.RetrieveUpdateAPIView):
             user = serializer.save(approval_authorities=grants)
 
             if user.organization_id:
+                current_access = access_snapshot(user)
+                if current_access != previous_access:
+                    StaffAccessChange.objects.create(organization_id=user.organization_id,
+                        actor_id=actor.pk, target_id=user.pk, before=previous_access, after=current_access)
                 record_tenant_management_audit(
                     self.request,
                     user.organization,
