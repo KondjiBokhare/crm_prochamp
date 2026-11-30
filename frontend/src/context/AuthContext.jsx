@@ -6,6 +6,7 @@ import {
   useMemo,
   useState,
 } from "react";
+import RecoveryCodesDialog from "../components/auth/RecoveryCodesDialog";
 import { DEMO_USERS } from "../auth/demoUsers";
 import { normalizeRoleName } from "../auth/roles";
 import {
@@ -95,6 +96,7 @@ export function AuthProvider({ children }) {
     Boolean(isApiAuthEnabled && (safelyReadSessionStorage(API_ACCESS_TOKEN_KEY) || safelyReadSessionStorage(API_REFRESH_TOKEN_KEY)))
   );
   const [authError, setAuthError] = useState("");
+  const [recoveryNotice, setRecoveryNotice] = useState(null);
   useEffect(() => {
   if (import.meta.env.PROD || isApiAuthEnabled) {
     clearLegacyAuthStorage();
@@ -196,8 +198,9 @@ export function AuthProvider({ children }) {
       throw new Error("Real Django authentication is disabled. Set VITE_AUTH_MODE=api and restart Vite.");
     }
     setAuthError("");
+    setRecoveryNotice(null);
     const tokens = verification
-      ? await verifyDjangoMfa(verification.challenge, verification.code)
+      ? await verifyDjangoMfa(verification.challenge, verification.code, verification)
       : await loginWithDjango(email, password);
     if (tokens.mfa_required) return tokens;
     saveApiTokens(tokens);
@@ -215,6 +218,8 @@ try {
 }
       setAccessToken(tokens.access);
       setUser(normalised);
+      if (Array.isArray(tokens.recovery_codes)) setRecoveryNotice({ codes: tokens.recovery_codes });
+      else if (tokens.recovery_used) setRecoveryNotice({ remaining: tokens.recovery_remaining });
       setAuthError("");
       return normalised;
     } catch (error) {
@@ -281,6 +286,7 @@ try {
   }, [accessToken, user]);
 
   const logout = useCallback(() => {
+    setRecoveryNotice(null);
     const refresh = safelyReadSessionStorage(API_REFRESH_TOKEN_KEY);
     setUser(null);
     setAccessToken(null);
@@ -417,7 +423,7 @@ try {
     [user, login, loginWithBackend, loginWithCustomerBackend, registerCustomerWithBackend, refreshCurrentUser, logout, hasRole, isInitializing, authError, accessToken, authenticatedRequest, authenticatedBlobRequest, isStorefrontAuthEnabled],
   );
 
-  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+  return <AuthContext.Provider value={value}>{children}{user && recoveryNotice && <RecoveryCodesDialog notice={recoveryNotice} onClose={() => setRecoveryNotice(null)} />}</AuthContext.Provider>;
 }
 
 export function useAuth() {

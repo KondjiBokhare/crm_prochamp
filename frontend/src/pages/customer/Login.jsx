@@ -165,8 +165,8 @@ function Login() {
           key={mfa.challenge}
           challenge={mfa}
           onCancel={() => { setMfa(null); setError(""); }}
-          onVerify={async (code) => {
-            const authenticatedUser = await loginWithBackend("", "", { challenge: mfa.challenge, code });
+          onVerify={async (code, options) => {
+            const authenticatedUser = await loginWithBackend("", "", { challenge: mfa.challenge, code, ...options });
             if (authenticatedUser?.mfa_required) { setMfa(authenticatedUser); return; }
             setMfa(null);
             navigate(getPostLoginPath(authenticatedUser, location.state?.from), { replace: true });

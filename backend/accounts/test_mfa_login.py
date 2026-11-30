@@ -7,7 +7,7 @@ from unittest.mock import patch
 from django.test import override_settings
 from django.utils import timezone
 from rest_framework.test import APITestCase
-from .models import AuthSession, MfaLoginChallenge, TotpDevice, User
+from .models import AuthSession, MfaLoginChallenge, MfaRecoveryCode, TotpDevice, User
 
 
 @override_settings(STAFF_TOTP_REQUIRED=True, ACTION_QUOTA_ENABLED=False, EMAIL_PROVIDER="smtp", EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend")
@@ -19,8 +19,8 @@ class MfaLoginTests(APITestCase):
     def login(self):
         return self.client.post('/api/auth/login/', {'email': self.user.email, 'password': 'StrongTest@123'}, format='json')
 
-    def verify(self, data, code):
-        return self.client.post('/api/auth/mfa/verify/', {'challenge': data['challenge'], 'code': code}, format='json')
+    def verify(self, data, code, **options):
+        return self.client.post('/api/auth/mfa/verify/', {'challenge': data['challenge'], 'code': code, **options}, format='json')
 
     def email_code(self):
         return re.search(r"setup code is: (\d{6})", mail.outbox[-1].body).group(1)
@@ -153,3 +153,78 @@ class MfaLoginTests(APITestCase):
         self.user.email = 'changed@example.com'
         self.user.save(update_fields=['email'])
         self.assertEqual(self.verify(first, pyotp.TOTP(first['setup_key']).now()).status_code, 401)
+
+    def fresh_totp(self, secret):
+        device = TotpDevice.objects.get(user=self.user)
+        totp = pyotp.TOTP(secret)
+        return totp.generate_otp(max(int(timezone.now().timestamp()) // totp.interval, device.last_counter + 1))
+
+    def test_recovery_batch_is_hashed_and_only_returned_once(self):
+        start, pair, _ = self.enroll()
+        codes = pair['recovery_codes']
+        self.assertEqual(len(codes), 10)
+        self.assertEqual(len(set(codes)), 10)
+        self.assertEqual(MfaRecoveryCode.objects.count(), 10)
+        for raw in codes:
+            self.assertRegex(raw, r'^[A-F0-9]{6}(?:-[A-F0-9]{6}){3}$')
+            self.assertFalse(MfaRecoveryCode.objects.filter(code_digest=raw.replace('-', '')).exists())
+        self.assertEqual(pair['user']['email'], self.user.email)
+        next_login = self.login()
+        self.assertTrue(next_login.data['recovery_available'])
+        self.assertNotIn('recovery_codes', next_login.data)
+        done = self.verify(next_login.data, self.fresh_totp(start['setup_key']))
+        self.assertEqual(done.status_code, 200, done.data)
+        self.assertNotIn('recovery_codes', done.data)
+        refreshed = self.client.post('/api/auth/refresh/', {'refresh': done.data['refresh']}, format='json')
+        self.assertEqual(refreshed.status_code, 200, refreshed.data)
+        self.assertNotIn('recovery_codes', refreshed.data)
+
+    def test_recovery_code_consumption_replay_and_session(self):
+        _, pair, _ = self.enroll()
+        code = pair['recovery_codes'][0]
+        response = self.verify(self.login().data, code, recovery=True)
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data['recovery_remaining'], 9)
+        self.assertTrue(response.data['recovery_used'])
+        self.assertNotIn('recovery_codes', response.data)
+        self.assertEqual(response['Cache-Control'], 'no-store')
+        self.assertEqual(MfaRecoveryCode.objects.filter(used_at__isnull=False).count(), 1)
+        self.assertEqual(self.client.get('/api/auth/me/', HTTP_AUTHORIZATION='Bearer ' + response.data['access']).status_code, 200)
+        self.assertEqual(self.verify(self.login().data, code, recovery=True).status_code, 401)
+        self.assertEqual(MfaRecoveryCode.objects.filter(used_at__isnull=False).count(), 1)
+
+    def test_replacement_requires_totp_and_invalidates_old_codes(self):
+        start, pair, _ = self.enroll()
+        old = pair['recovery_codes']
+        challenge = self.login().data
+        self.assertEqual(self.verify(challenge, old[0], recovery=True, regenerate=True).status_code, 401)
+        self.assertEqual(MfaRecoveryCode.objects.filter(used_at__isnull=True).count(), 10)
+        done = self.verify(challenge, self.fresh_totp(start['setup_key']), regenerate=True)
+        self.assertEqual(done.status_code, 200, done.data)
+        self.assertEqual(len(done.data['recovery_codes']), 10)
+        self.assertTrue(set(old).isdisjoint(done.data['recovery_codes']))
+        self.assertEqual(self.verify(self.login().data, old[0], recovery=True).status_code, 401)
+        self.assertEqual(self.verify(self.login().data, done.data['recovery_codes'][0], recovery=True).status_code, 200)
+
+    def test_recovery_cannot_bypass_initial_enrollment(self):
+        first = self.login().data
+        self.assertEqual(self.verify(first, self.email_code(), recovery=True).status_code, 401)
+        start = self.verify(first, self.email_code()).data
+        self.assertEqual(self.verify(start, pyotp.TOTP(start['setup_key']).now(), recovery=True).status_code, 401)
+        self.assertFalse(AuthSession.objects.filter(user=self.user).exists())
+        self.assertFalse(MfaRecoveryCode.objects.exists())
+
+    def test_recovery_code_is_account_bound_and_uses_failure_budget(self):
+        _, pair, _ = self.enroll()
+        other = User.objects.create_user(email='other-mfa@example.com', password='StrongTest@123', role='SALES')
+        from .mfa_service import cipher
+        from .mfa_recovery import issue_recovery_codes
+        device = TotpDevice.objects.create(user=other, encrypted_secret=cipher().encrypt(pyotp.random_base32().encode()).decode(), confirmed_at=timezone.now())
+        issue_recovery_codes(device)
+        other_login = self.client.post('/api/auth/login/', {'email': other.email, 'password': 'StrongTest@123'}, format='json')
+        self.assertEqual(other_login.status_code, 202)
+        for _ in range(5):
+            self.assertEqual(self.verify(other_login.data, pair['recovery_codes'][0], recovery=True).status_code, 401)
+        self.assertEqual(self.verify(other_login.data, pair['recovery_codes'][0], recovery=True).status_code, 429)
+        self.assertFalse(device.recovery_codes.filter(used_at__isnull=False).exists())
+        self.assertFalse(AuthSession.objects.filter(user=other).exists())

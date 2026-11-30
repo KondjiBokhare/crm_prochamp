@@ -161,6 +161,14 @@ class TotpDevice(models.Model):
     enrollment_email_sent_at = models.DateTimeField(null=True, blank=True)
 
 
+class MfaRecoveryCode(models.Model):
+    """One-time backup credential bound to a confirmed authenticator device."""
+    device = models.ForeignKey(TotpDevice, on_delete=models.CASCADE, related_name="recovery_codes")
+    code_digest = models.CharField(max_length=64, unique=True, editable=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+    used_at = models.DateTimeField(null=True, blank=True)
+
+
 class MfaLoginChallenge(models.Model):
     user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="mfa_login_challenge")
     token_digest = models.CharField(max_length=64, unique=True, editable=False)
