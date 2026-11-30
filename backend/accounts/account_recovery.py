@@ -53,7 +53,7 @@ def begin_recovery(user, device, challenge, code, now, *, assisted=False):
     if not eligible(user):
         return reply({'detail': 'Contact your authorized security administrator for recovery.'}, 403)
     requests = AccountRecoveryRequest.objects.filter(user=user)
-    requests.filter(status__in=['PENDING_EMAIL', 'PENDING_REVIEW', 'PENDING_APPROVAL', 'APPROVED'], expires_at__lte=now).update(status='EXPIRED', email_digest='')
+    requests.filter(status__in=['PENDING_EMAIL', 'PENDING_REVIEW', 'PENDING_APPROVAL', 'APPROVED'], expires_at__lte=now).update(status='EXPIRED', email_digest='', replacement_secret='', replacement_expires_at=None)
     if requests.filter(status__in=['PENDING_REVIEW', 'PENDING_APPROVAL', 'APPROVED'], expires_at__gt=now).exists():
         return reply({'detail': 'A recovery request is already awaiting security review.'}, 409)
     if requests.filter(created_at__gt=now-timedelta(seconds=60)).exists():
@@ -69,7 +69,7 @@ def begin_recovery(user, device, challenge, code, now, *, assisted=False):
     with transaction.atomic():
         if not assisted and not consume_recovery_code(device, code, now):
             return failed_code(device, now)
-        requests.filter(status='PENDING_EMAIL').update(status='EXPIRED', email_digest='')
+        requests.filter(status='PENDING_EMAIL').update(status='EXPIRED', email_digest='', replacement_secret='', replacement_expires_at=None)
         item = AccountRecoveryRequest.objects.create(user=user, organization_id=user.organization_id,
             method='ASSISTED' if assisted else 'BACKUP_CODE', token_digest=hashed,
             email_digest=mailbox_digest(user, hashed, email_code), password_digest=password_digest(user),

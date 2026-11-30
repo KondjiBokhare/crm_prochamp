@@ -276,6 +276,7 @@ class AccountRecoveryRequest(models.Model):
         PENDING_REVIEW = 'PENDING_REVIEW', 'Pending independent review'
         PENDING_APPROVAL = 'PENDING_APPROVAL', 'Pending final security approval'
         APPROVED = 'APPROVED', 'Approved for recovery'
+        COMPLETED = 'COMPLETED', 'Recovery completed'
         REJECTED = 'REJECTED', 'Rejected'
         EXPIRED = 'EXPIRED', 'Expired'
 
@@ -297,3 +298,8 @@ class AccountRecoveryRequest(models.Model):
     decided_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name='decided_recovery_requests')
     decided_at = models.DateTimeField(null=True, blank=True)
     decision_note = models.CharField(max_length=500, blank=True, default='')
+
+    replacement_secret = models.TextField(blank=True, default='', editable=False)
+    replacement_sent_at = models.DateTimeField(null=True, blank=True)
+    replacement_expires_at = models.DateTimeField(null=True, blank=True)
+    completed_at = models.DateTimeField(null=True, blank=True)

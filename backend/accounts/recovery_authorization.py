@@ -47,7 +47,7 @@ def display(item):
         'status': 'EXPIRED' if item.expires_at <= timezone.now() and item.status in ('PENDING_REVIEW','PENDING_APPROVAL','APPROVED') else item.status,
         'verified_at': item.verified_at, 'expires_at': item.expires_at, 'reviewed_by': item.reviewed_by_id,
         'reviewed_at': item.reviewed_at, 'review_note': item.review_note, 'decided_by': item.decided_by_id,
-        'decided_at': item.decided_at, 'decision_note': item.decision_note}
+        'completed_at': item.completed_at, 'decided_at': item.decided_at, 'decision_note': item.decision_note}
 
 
 class RecoveryQueueView(APIView):

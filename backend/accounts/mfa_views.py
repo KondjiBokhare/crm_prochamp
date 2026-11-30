@@ -9,6 +9,12 @@ from .mfa_service import complete_login_challenge
 @permission_classes([AllowAny])
 @throttle_classes([ScopedRateThrottle])
 def verify_mfa_login(request):
+    from .recovery_reset import begin_replacement, complete_replacement
+    if request.data.get('replacement_start') is True:
+        return begin_replacement(request.data.get('challenge'))
+    if request.data.get('replacement_email') is True or request.data.get('replacement_totp') is True:
+        return complete_replacement(request.data.get('challenge'), request.data.get('code'),
+                                    email_stage=request.data.get('replacement_email') is True)
     if request.data.get('recovery_email') is True:
         from .account_recovery import verify_recovery_email
         return verify_recovery_email(request.data.get('challenge'), request.data.get('code'))

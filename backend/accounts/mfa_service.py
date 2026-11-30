@@ -92,6 +92,8 @@ def start_login_challenge(user):
         raw = secrets.token_urlsafe(32)
         token_digest = digest(raw)
         result = {'mfa_required': True, 'enrollment_required': False, 'expires_in': 300, 'challenge': raw, 'recovery_available': not enrollment and device.recovery_codes.filter(used_at__isnull=True).exists() and recovery_eligible(locked), 'assisted_recovery_available': not enrollment and recovery_eligible(locked)}
+        from .recovery_reset import approved_recovery_available
+        result['approved_recovery_available'] = not enrollment and approved_recovery_available(locked, now)
         email_digest = ''
         if enrollment:
             if device.enrollment_email_sent_at and now < device.enrollment_email_sent_at + timedelta(seconds=60):

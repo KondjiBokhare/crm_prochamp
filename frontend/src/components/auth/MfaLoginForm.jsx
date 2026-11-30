@@ -7,17 +7,31 @@ export default function MfaLoginForm({ challenge, onVerify, onCancel }) {
   const [recovery, setRecovery] = useState(false);
   const [regenerate, setRegenerate] = useState(false);
   const [assisted, setAssisted] = useState(false);
-  const registered = !challenge.email_verification_required && !challenge.enrollment_required && !challenge.recovery_email_required && !challenge.recovery_request_submitted;
+  const registered = !challenge.email_verification_required && !challenge.enrollment_required && !challenge.recovery_email_required && !challenge.recovery_request_submitted && !challenge.replacement_email_required && !challenge.recovery_completed;
   const valid = assisted || (recovery ? /^[A-F0-9]{24}$/.test(code.replace(/-/g, "")) : /^\d{6}$/.test(code));
   const submit = async (event) => {
     event.preventDefault();
     if (busy || !valid) return;
     setBusy(true);
     setError("");
-    try { await onVerify(code, { recovery, assisted, recovery_email: challenge.recovery_email_required === true, regenerate: registered && !recovery && !assisted && regenerate }); }
+    try { await onVerify(code, { recovery, assisted, recovery_email: challenge.recovery_email_required === true, replacement_email: challenge.replacement_email_required === true, replacement_totp: challenge.replacement_totp_required === true, regenerate: registered && !recovery && !assisted && regenerate }); }
     catch (err) { setError(err.message || "Verification failed. Sign in again if your challenge expired."); setCode(""); }
     finally { setBusy(false); }
   };
+  const startReplacement = async () => {
+    if (busy) return;
+    setBusy(true); setError("");
+    try { await onVerify("", { replacement_start: true }); }
+    catch (err) { setError(err.message || "Could not start approved recovery."); }
+    finally { setBusy(false); }
+  };
+  if (challenge.recovery_completed) return (
+    <section className="crm-auth-form" role="status">
+      <h3>Authenticator replaced</h3>
+      <p>Old sessions and backup codes have been revoked. Sign in with your password and a fresh code from your new authenticator to receive new backup codes.</p>
+      <button type="button" className="crm-button" onClick={onCancel}>Back to sign-in</button>
+    </section>
+  );
   if (challenge.recovery_request_submitted) return (
     <section className="crm-auth-form" role="status">
       <h3>Recovery request submitted</h3>
@@ -28,22 +42,23 @@ export default function MfaLoginForm({ challenge, onVerify, onCancel }) {
   );
   return (
     <form onSubmit={submit} className="crm-auth-form" autoComplete="off">
-      <h3>{challenge.recovery_email_required ? "Verify recovery email" : assisted ? "Request account recovery" : challenge.email_verification_required ? "Verify your registered email" : challenge.enrollment_required ? "Set up your authenticator" : recovery ? "Use a recovery code" : "Verify your authenticator"}</h3>
+      <h3>{challenge.replacement_email_required ? "Verify approved recovery email" : challenge.replacement_totp_required ? "Register your new authenticator" : challenge.recovery_email_required ? "Verify recovery email" : assisted ? "Request account recovery" : challenge.email_verification_required ? "Verify your registered email" : challenge.enrollment_required ? "Set up your authenticator" : recovery ? "Use a recovery code" : "Verify your authenticator"}</h3>
       {challenge.enrollment_required && <div>
         <p>Scan this QR code using an authenticator app, or enter the setup key manually. Do not share it.</p>
         <img src={challenge.qr_code} width="200" height="200" alt="Authenticator enrollment QR code" style={{ display: "block", margin: "12px auto", maxWidth: "100%" }} />
         <p>Setup key: <code style={{ overflowWrap: "anywhere" }}>{challenge.setup_key}</code></p>
       </div>}
-      <p>{challenge.recovery_email_required ? "Enter the six-digit recovery verification code sent to your registered email. This will submit a request for independent review, not sign you in." : assisted ? "Continue to verify your registered email and request help from your security administrator. No account access will be granted." : challenge.email_verification_required ? "Enter the six-digit setup code sent to your registered email. The code expires after five minutes." : recovery ? "Enter one unused backup code to request recovery. It will be consumed when the recovery email is sent." : "Enter the current six-digit authenticator code. This sign-in challenge expires after five minutes."}</p>
+      <p>{challenge.replacement_email_required ? "Enter the new six-digit code sent to your registered email. This authorizes setup, not CRM access." : challenge.replacement_totp_required ? "Scan the new QR code and verify a code from the new authenticator. Old credentials are revoked only when this succeeds." : challenge.recovery_email_required ? "Enter the six-digit recovery verification code sent to your registered email. This will submit a request for independent review, not sign you in." : assisted ? "Continue to verify your registered email and request help from your security administrator. No account access will be granted." : challenge.email_verification_required ? "Enter the six-digit setup code sent to your registered email. The code expires after five minutes." : recovery ? "Enter one unused backup code to request recovery. It will be consumed when the recovery email is sent." : "Enter the current six-digit authenticator code. This sign-in challenge expires after five minutes."}</p>
       {error && <div className="crm-error-banner" role="alert">{error}</div>}
       {!assisted && <div className="auth-field">
-        <label htmlFor="mfa-code">{(challenge.email_verification_required || challenge.recovery_email_required) ? "Email verification code" : recovery ? "Recovery code" : "Authenticator code"}</label>
+        <label htmlFor="mfa-code">{(challenge.email_verification_required || challenge.recovery_email_required || challenge.replacement_email_required) ? "Email verification code" : recovery ? "Recovery code" : "Authenticator code"}</label>
         <div className="auth-input-wrapper">
           <input id="mfa-code" value={code} onChange={event => setCode(recovery ? event.target.value.toUpperCase().replace(/[^A-F0-9-]/g, "").slice(0, 27) : event.target.value.replace(/[^0-9]/g, "").slice(0, 6))} inputMode={recovery ? "text" : "numeric"} autoComplete={recovery ? "off" : "one-time-code"} maxLength={recovery ? 27 : 6} required autoFocus disabled={busy} spellCheck={false} />
         </div>
       </div>}
       {registered && !recovery && !assisted && <label><input type="checkbox" checked={regenerate} onChange={event => setRegenerate(event.target.checked)} disabled={busy} /> Generate new recovery codes (replaces all previous codes)</label>}
-      <button className="auth-primary-button" type="submit" disabled={busy || !valid}>{busy ? "Verifying…" : challenge.recovery_email_required ? "Submit recovery request" : assisted || recovery ? "Send recovery email" : challenge.email_verification_required ? "Verify email and continue" : "Verify and sign in"}</button>
+      <button className="auth-primary-button" type="submit" disabled={busy || !valid}>{busy ? "Verifying…" : challenge.replacement_email_required ? "Verify email and continue" : challenge.replacement_totp_required ? "Replace authenticator" : challenge.recovery_email_required ? "Submit recovery request" : assisted || recovery ? "Send recovery email" : challenge.email_verification_required ? "Verify email and continue" : "Verify and sign in"}</button>
+      {registered && challenge.approved_recovery_available && <button type="button" className="crm-button" disabled={busy} onClick={startReplacement}>Complete approved account recovery</button>}
       {registered && !assisted && challenge.recovery_available && <button type="button" className="crm-button" disabled={busy} onClick={() => { setRecovery(!recovery); setCode(""); setError(""); setRegenerate(false); }}>{recovery ? "Use authenticator instead" : "Use a recovery code instead"}</button>}
       {registered && challenge.assisted_recovery_available && <button type="button" className="crm-button" disabled={busy} onClick={() => { setAssisted(!assisted); setRecovery(false); setCode(""); setError(""); setRegenerate(false); }}>{assisted ? "Use authenticator instead" : "I lost my phone and recovery codes"}</button>}
       <button type="button" className="crm-button" onClick={onCancel} disabled={busy}>Back to password sign-in</button>
