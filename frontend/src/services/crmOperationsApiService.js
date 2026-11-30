@@ -220,6 +220,8 @@ function mapStaffUser(record = {}) {
 
     active: record.is_active !== false,
 
+    approvalAuthorities: record.approval_authorities || {},
+
     // Use actual permissions saved in PostgreSQL.
     permissions: Array.isArray(record.permissions)
       ? record.permissions.filter(
@@ -287,7 +289,7 @@ export async function updateApiStaffUser(
     `/api/auth/staff/${encodeURIComponent(id)}/`,
     {
       method: "PATCH",
-      body: { permissions },
+      body: { permissions, ...(input.approvalAuthorities === undefined ? {} : { approval_authorities: input.approvalAuthorities }) },
     }
   );
 

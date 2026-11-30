@@ -16,6 +16,7 @@ import {
   updateApiStaffUser,
 } from "../../services/crmOperationsApiService";
 
+import { APPROVAL_MODULE_ROLES, APPROVAL_STAGES } from "../../auth/approvalAuthorities.js";
 import { CRM_ROLES, ROLE_LABELS } from "../../auth/roles";
 import { PAGE_PERMISSION_LABELS } from "../../services/staffUserService";
 
@@ -42,6 +43,7 @@ const blankForm = () => ({
   email: "",
   role: "SALES",
   permissions: [],
+  approvalAuthorities: {},
 });
 
 function UserManagement() {
@@ -158,6 +160,8 @@ function UserManagement() {
 
     setForm({
       ...blankForm(),
+      role: record.role,
+      approvalAuthorities: record.approvalAuthorities || {},
       permissions: Array.isArray(record.permissions)
         ? record.permissions.filter(
             (key) =>
@@ -182,12 +186,24 @@ function UserManagement() {
     setForm((current) => ({
       ...current,
 
+      approvalAuthorities: checked ? current.approvalAuthorities : Object.fromEntries(
+        Object.entries(current.approvalAuthorities).filter(([module]) => module !== key)
+      ),
       permissions: checked
         ? [...new Set([...current.permissions, key])]
         : current.permissions.filter(
             (item) => item !== key
           ),
     }));
+  }
+
+  function setAuthority(module, stage) {
+    setForm((current) => {
+      const grants = { ...current.approvalAuthorities };
+      if (stage) grants[module] = stage;
+      else delete grants[module];
+      return { ...current, approvalAuthorities: grants };
+    });
   }
 
   async function save(event) {
@@ -210,6 +226,7 @@ function UserManagement() {
           editing.id,
           {
             permissions: form.permissions,
+            approvalAuthorities: form.approvalAuthorities,
           },
           authenticatedRequest
         );
@@ -409,6 +426,7 @@ function UserManagement() {
                   <th>Role</th>
                   <th>Organization ID</th>
                   <th>Page permissions</th>
+                  <th>Approval authorities</th>
                   <th>Status</th>
                   <th>Actions</th>
                 </tr>
@@ -457,6 +475,9 @@ function UserManagement() {
                       </td>
 
                       <td>
+                        {Object.keys(record.approvalAuthorities || {}).length} assigned
+                      </td>
+                      <td>
                         <StatusBadge
                           status={
                             record.active
@@ -476,7 +497,7 @@ function UserManagement() {
                             }
                           >
                             <ShieldCheck size={13} />
-                            Assign pages
+                            Assign access
                           </button>
                         ) : isSelf ? (
                           <span>Own account</span>
@@ -610,6 +631,20 @@ function UserManagement() {
               </div>
             </SectionCard>
 
+            {editing && (
+              <SectionCard title="Approval authorities" subtitle="Assign one independent stage per module. Page access and department eligibility are required. Workflow enforcement will be added separately.">
+                {Object.entries(APPROVAL_MODULE_ROLES).filter(([module, roles]) => roles.includes(form.role) && form.permissions.includes(module)).map(([module]) => (
+                  <label key={module} className="crm-form-field">
+                    {PAGE_PERMISSION_LABELS[module] || module}
+                    <select value={form.approvalAuthorities[module] || ""} onChange={(event) => setAuthority(module, event.target.value)}>
+                      <option value="">No authority</option>
+                      {APPROVAL_STAGES.map((stage) => <option key={stage} value={stage}>{stage}</option>)}
+                    </select>
+                  </label>
+                ))}
+                {!Object.entries(APPROVAL_MODULE_ROLES).some(([module, roles]) => roles.includes(form.role) && form.permissions.includes(module)) && <p>No eligible approval modules selected.</p>}
+              </SectionCard>
+            )}
             <div className="crm-demo-notice">
               Access is assigned per page. Django must independently
               enforce these permissions for API requests.

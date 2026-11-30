@@ -117,6 +117,8 @@ class User(AbstractUser):
     blank=True,
     )
 
+    approval_authorities = models.JSONField(default=dict, blank=True)
+
     USERNAME_FIELD = "email"
     REQUIRED_FIELDS = []
 

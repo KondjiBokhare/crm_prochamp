@@ -5,6 +5,7 @@ from django.db import transaction
 from rest_framework import serializers
 from .email_utils import send_verification_email
 from .models import Organization
+from .approval_authorities import effective_authorities, STAGES
 from .turnstile import verify_turnstile
 User = get_user_model()
 
@@ -143,6 +144,11 @@ class UserSerializer(serializers.ModelSerializer):
         read_only=True,
     )
 
+    approval_authorities = serializers.SerializerMethodField()
+
+    def get_approval_authorities(self, obj):
+        return effective_authorities(obj)
+
     organization_id = serializers.IntegerField(
         read_only=True,
         allow_null=True,
@@ -161,6 +167,7 @@ class UserSerializer(serializers.ModelSerializer):
             "first_name",
             "last_name",
             "permissions",
+            "approval_authorities",
             "organization_id",
         ]
 
@@ -464,6 +471,10 @@ class StaffUserSerializer(serializers.ModelSerializer):
         required=False,
     )
 
+    approval_authorities = serializers.DictField(
+        child=serializers.ChoiceField(choices=STAGES), required=False,
+    )
+
     active = serializers.BooleanField(
         source="is_active",
         write_only=True,
@@ -479,6 +490,7 @@ class StaffUserSerializer(serializers.ModelSerializer):
             "role",
             "organization",
             "permissions",
+            "approval_authorities",
             "is_active",
             "active",
             "date_joined",
@@ -494,6 +506,11 @@ class StaffUserSerializer(serializers.ModelSerializer):
             "first_name",
             "last_name",
         ]
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        data["approval_authorities"] = effective_authorities(instance)
+        return data
 
     def validate_email(self, value):
         value = User.objects.normalize_email(

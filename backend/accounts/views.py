@@ -6,6 +6,8 @@ from django.db import transaction
 from django.utils import timezone
 
 from django.core import signing
+from django.core.exceptions import ValidationError as DjangoValidationError
+from .approval_authorities import effective_authorities, validate_authorities
 
 from rest_framework import generics, status
 from rest_framework.decorators import api_view, permission_classes, throttle_classes
@@ -335,12 +337,17 @@ class StaffUserDetailView(generics.RetrieveUpdateAPIView):
             actor.role == User.Role.ADMIN
             and actor.organization_id is not None
         ):
-            return queryset.filter(
-                organization_id=actor.organization_id
-            )
+            scoped = queryset.filter(organization_id=actor.organization_id)
+            if self.request.method == "PATCH":
+                scoped = scoped.select_for_update()
+            return scoped
 
         # Other users receive no records.
         return queryset.none()
+
+    @transaction.atomic
+    def update(self, request, *args, **kwargs):
+        return super().update(request, *args, **kwargs)
 
     def perform_update(self, serializer):
             actor = self.request.user
@@ -360,7 +367,7 @@ class StaffUserDetailView(generics.RetrieveUpdateAPIView):
                 )
 
             # Organization Admins can update permissions only.
-            if changed_fields != {"crm_permissions"}:
+            if not changed_fields or not changed_fields <= {"crm_permissions", "approval_authorities"}:
                 raise ValidationError({
                     "detail": (
                         "Organization Admins can only update "
@@ -377,10 +384,17 @@ class StaffUserDetailView(generics.RetrieveUpdateAPIView):
             if serializer.instance.role == User.Role.ADMIN:
                 raise PermissionDenied("Organization Admin accounts are managed through platform provisioning.")
 
-            if "userManagement" in serializer.validated_data["crm_permissions"]:
+            target = serializer.instance
+            pages = serializer.validated_data.get("crm_permissions", target.crm_permissions)
+            if "userManagement" in pages:
                 raise ValidationError({"permissions": "Staff cannot be granted administrative access."})
-
-            user = serializer.save()
+            before = effective_authorities(target)
+            grants = serializer.validated_data.get("approval_authorities", effective_authorities(target, permissions=pages))
+            try:
+                grants = validate_authorities(target, grants, pages)
+            except DjangoValidationError as exc:
+                raise ValidationError({"approval_authorities": exc.messages}) from exc
+            user = serializer.save(approval_authorities=grants)
 
             if user.organization_id:
                 record_tenant_management_audit(
@@ -389,7 +403,7 @@ class StaffUserDetailView(generics.RetrieveUpdateAPIView):
                     "UPDATE",
                     "User",
                     user.pk,
-                    f"Updated CRM permissions for '{user.email}'.",
+                    f"Updated CRM permissions and approval authorities for user {user.pk}: {before} -> {grants}.",
                 )
 
 
