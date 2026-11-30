@@ -6,6 +6,8 @@ from rest_framework.authentication import (
 )
 from rest_framework.exceptions import AuthenticationFailed
 
+from django.utils import timezone
+from .models import AuthSession
 from .token_service import TokenError, decode_token
 
 
@@ -62,6 +64,12 @@ class CustomJWTAuthentication(BaseAuthentication):
             raise AuthenticationFailed(
                 "This account is inactive."
             )
+
+        if not payload.get("sid") or not AuthSession.objects.filter(
+            pk=payload["sid"], user=user, revoked_at__isnull=True,
+            expires_at__gt=timezone.now(),
+        ).exists():
+            raise AuthenticationFailed("Session expired or revoked. Please sign in again.")
 
         return (user, payload)
 

@@ -4,7 +4,7 @@ from django.urls import reverse
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase
-from accounts.token_service import create_access_token
+from accounts.views import issue_session_tokens
 
 from accounts.models import User, Organization
 from crm.models import (
@@ -81,7 +81,7 @@ class AuditLogAPITests(APITestCase):
         self.audit_url = "/api/crm/audit-logs/"
 
     def authenticate(self, user):
-        access_token = create_access_token(user)
+        access_token = issue_session_tokens(user)[0]
 
         self.client.credentials(
             HTTP_AUTHORIZATION=f"Bearer {access_token}"
@@ -398,7 +398,7 @@ class ProductAccessAPITests(APITestCase):
 
     def authenticate(self, user):
         self.client.credentials(
-            HTTP_AUTHORIZATION=f"Bearer {create_access_token(user)}"
+            HTTP_AUTHORIZATION=f"Bearer {issue_session_tokens(user)[0]}"
         )
 
     def payload(self, sku="MANAGED-001"):
@@ -554,7 +554,7 @@ class CRMIndividualPermissionAndNotificationTests(APITestCase):
         )
 
     def authenticate(self, user):
-        token = create_access_token(user)
+        token = issue_session_tokens(user)[0]
         self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {token}")
 
     @staticmethod
@@ -816,7 +816,7 @@ class ProductReviewAPITests(APITestCase):
         )
 
     def authenticate(self, user):
-        token = create_access_token(user)
+        token = issue_session_tokens(user)[0]
         self.client.credentials(
             HTTP_AUTHORIZATION=f"Bearer {token}"
         )

@@ -5,9 +5,7 @@ from rest_framework.test import APIClient
 
 from accounts.email_utils import make_email_verification_token
 from accounts.models import Organization, User
-from accounts.token_service import create_access_token
-from accounts.views import persist_refresh_token
-from accounts.token_service import create_refresh_token
+from accounts.views import issue_session_tokens
 
 
 @override_settings(
@@ -79,11 +77,10 @@ class PlatformAdminTests(TestCase):
         api = APIClient()
         response = api.post("/api/auth/login/", {"email": self.platform.email, "password": self.password}, format="json")
         self.assertEqual(response.status_code, 401)
-        api.credentials(HTTP_AUTHORIZATION=f"Bearer {create_access_token(self.platform)}")
+        access, refresh = issue_session_tokens(self.platform)
+        api.credentials(HTTP_AUTHORIZATION=f"Bearer {access}")
         self.assertEqual(api.get("/api/auth/me/").status_code, 401)
         api.credentials()
-        refresh = create_refresh_token(self.platform)
-        persist_refresh_token(self.platform, refresh)
         self.assertEqual(api.post("/api/auth/refresh/", {"refresh": refresh}, format="json").status_code, 401)
 
     def test_customer_verification_cannot_reactivate_privileged_account(self):

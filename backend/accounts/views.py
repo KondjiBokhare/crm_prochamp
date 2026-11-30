@@ -10,7 +10,7 @@ from django.core.exceptions import ValidationError as DjangoValidationError
 from .approval_authorities import effective_authorities, validate_authorities
 
 from rest_framework import generics, status
-from rest_framework.decorators import api_view, permission_classes, throttle_classes
+from rest_framework.decorators import api_view, authentication_classes, permission_classes, throttle_classes
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
@@ -18,7 +18,7 @@ from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
 from .email_utils import read_email_verification_token, send_verification_email
-from .models import Organization, RefreshToken
+from .models import Organization, RefreshToken, AuthSession
 from .permissions import (
     ACCOUNT_ROLE_ACCESS,
     IsSuperAdmin,
@@ -33,6 +33,7 @@ from .serializers import (
 )
 from .token_service import (
     TokenError,
+    REFRESH_TOKEN_LIFETIME,
     create_access_token,
     create_refresh_token,
     decode_token,
@@ -77,6 +78,7 @@ def persist_refresh_token(user, raw_token):
 
     RefreshToken.objects.create(
         user=user,
+        session_id=payload.get("sid"),
         jti=uuid.UUID(payload["jti"]),
         expires_at=datetime.fromtimestamp(
             payload["exp"],
@@ -94,7 +96,20 @@ def parse_refresh_token(raw_token):
         expected_type="refresh",
     )
 
-    return payload["sub"], uuid.UUID(payload["jti"])
+    if not payload.get("sid"):
+        raise TokenError("Legacy session. Please sign in again.")
+    return payload["sub"], uuid.UUID(payload["jti"]), uuid.UUID(payload["sid"])
+
+
+@transaction.atomic
+def issue_session_tokens(user, session=None):
+    """Create a persisted session, or rotate tokens inside a locked session."""
+    if session is None:
+        session = AuthSession.objects.create(user=user, expires_at=timezone.now() + REFRESH_TOKEN_LIFETIME)
+    access = create_access_token(user, session)
+    refresh = create_refresh_token(user, session)
+    persist_refresh_token(user, refresh)
+    return access, refresh
 
 
 # ============================================================
@@ -414,6 +429,7 @@ class StaffUserDetailView(generics.RetrieveUpdateAPIView):
 
 @api_view(["POST"])
 @permission_classes([AllowAny])
+@authentication_classes([])
 @throttle_classes([ScopedRateThrottle])
 def custom_login(request):
     """
@@ -458,10 +474,7 @@ def custom_login(request):
             status=status.HTTP_403_FORBIDDEN,
         )
 
-    access_token = create_access_token(user)
-    refresh_token = create_refresh_token(user)
-
-    persist_refresh_token(user, refresh_token)
+    access_token, refresh_token = issue_session_tokens(user)
     record_successful_login(user, request)
 
     return Response(
@@ -483,6 +496,7 @@ custom_login.cls.throttle_scope = "auth-login"
 
 @api_view(["POST"])
 @permission_classes([AllowAny])
+@authentication_classes([])
 @throttle_classes([ScopedRateThrottle])
 def custom_refresh(request):
     """Validate and rotate a refresh token."""
@@ -495,7 +509,7 @@ def custom_refresh(request):
         )
 
     try:
-        user_id, token_jti = parse_refresh_token(raw_token)
+        user_id, token_jti, session_id = parse_refresh_token(raw_token)
 
     except (TokenError, KeyError, TypeError, ValueError):
         return Response(
@@ -505,18 +519,23 @@ def custom_refresh(request):
 
     with transaction.atomic():
         try:
+            session = AuthSession.objects.select_for_update().get(
+                pk=session_id, user_id=user_id, revoked_at__isnull=True,
+                expires_at__gt=timezone.now(),
+            )
             stored_token = (
                 RefreshToken.objects
                 .select_for_update()
                 .get(
                     user_id=user_id,
+                    session=session,
                     jti=token_jti,
                     revoked_at__isnull=True,
                     expires_at__gt=timezone.now(),
                 )
             )
 
-        except (RefreshToken.DoesNotExist, ValueError):
+        except (AuthSession.DoesNotExist, RefreshToken.DoesNotExist, ValueError):
             return Response(
                 {
                     "detail": (
@@ -541,10 +560,7 @@ def custom_refresh(request):
         stored_token.revoked_at = timezone.now()
         stored_token.save(update_fields=["revoked_at"])
 
-        new_access_token = create_access_token(user)
-        new_refresh_token = create_refresh_token(user)
-
-        persist_refresh_token(user, new_refresh_token)
+        new_access_token, new_refresh_token = issue_session_tokens(user, session)
 
     return Response(
         build_auth_response(
@@ -565,8 +581,9 @@ custom_refresh.cls.throttle_scope = "auth-login"
 
 @api_view(["POST"])
 @permission_classes([AllowAny])
+@authentication_classes([])
 def custom_logout(request):
-    """Revoke a refresh token to prevent future reuse."""
+    """Revoke the entire session and all of its refresh tokens."""
     raw_token = request.data.get("refresh")
 
     if not isinstance(raw_token, str) or not raw_token:
@@ -576,7 +593,7 @@ def custom_logout(request):
         )
 
     try:
-        user_id, token_jti = parse_refresh_token(raw_token)
+        user_id, token_jti, session_id = parse_refresh_token(raw_token)
 
     except (TokenError, KeyError, TypeError, ValueError):
         return Response(
@@ -585,23 +602,16 @@ def custom_logout(request):
         )
 
     with transaction.atomic():
-        updated = RefreshToken.objects.filter(
-            user_id=user_id,
-            jti=token_jti,
-            revoked_at__isnull=True,
-        ).update(
-            revoked_at=timezone.now(),
-        )
-
-    if updated == 0:
-        return Response(
-            {
-                "detail": (
-                    "Refresh token is already revoked or unknown."
-                )
-            },
-            status=status.HTTP_400_BAD_REQUEST,
-        )
+        # Serialize logout against rotation. A previously rotated (but still
+        # signed and unexpired) refresh token can end its own session only.
+        session = AuthSession.objects.select_for_update().filter(pk=session_id, user_id=user_id).first()
+        if session is None or not RefreshToken.objects.filter(session=session, user_id=user_id, jti=token_jti).exists():
+            return Response({"detail": "Unknown session."}, status=status.HTTP_400_BAD_REQUEST)
+        if session.revoked_at is None:
+            now = timezone.now()
+            session.revoked_at = now
+            session.save(update_fields=["revoked_at"])
+            RefreshToken.objects.filter(session=session, revoked_at__isnull=True).update(revoked_at=now)
 
     return Response(
         {"detail": "Logout successful."},

@@ -137,13 +137,15 @@ export function AuthProvider({ children }) {
           access = refreshed?.access;
           const newRefresh = refreshed?.refresh || storedRefresh;
           if (!access) throw new Error("The refresh endpoint did not return an access token.");
+          const currentRefresh = safelyReadSessionStorage(API_REFRESH_TOKEN_KEY);
+          if (currentRefresh !== storedRefresh && currentRefresh !== newRefresh) return;
           safelyWriteSessionStorage(API_ACCESS_TOKEN_KEY, access);
           safelyWriteSessionStorage(API_REFRESH_TOKEN_KEY, newRefresh);
           rawUser = await getDjangoCurrentUser(access);
         }
 
         const normalised = normaliseBackendUser(rawUser);
-        if (!cancelled) {
+        if (!cancelled && safelyReadSessionStorage(API_ACCESS_TOKEN_KEY) === access) {
           setAccessToken(access);
           setUser(normalised);
           setAuthError("");
@@ -156,7 +158,7 @@ export function AuthProvider({ children }) {
             ? "Could not reconnect to Django to restore your session. Please sign in again when the backend is available."
             : "Your session could not be restored. Please sign in again.");
         }
-        clearApiTokens();
+        if (safelyReadSessionStorage(API_REFRESH_TOKEN_KEY) === storedRefresh) clearApiTokens();
       } finally {
         if (!cancelled) setIsInitializing(false);
       }
@@ -274,13 +276,22 @@ try {
   }, [accessToken, user]);
 
   const logout = useCallback(() => {
-  setUser(null);
-  setAccessToken(null);
-  setAuthError("");
-
-  clearApiTokens();
-  clearLegacyAuthStorage();
-}, []);
+    const refresh = safelyReadSessionStorage(API_REFRESH_TOKEN_KEY);
+    setUser(null);
+    setAccessToken(null);
+    setAuthError("");
+    clearApiTokens();
+    clearLegacyAuthStorage();
+    // Revoke the server session, not just the browser's token copies.
+    if (refresh && isApiAuthEnabled) {
+      return authJsonRequest("/api/auth/logout/", {
+        method: "POST", body: { refresh },
+      }).catch(() => {
+        setAuthError("Signed out locally, but server revocation could not be confirmed.");
+      });
+    }
+    return Promise.resolve();
+  }, []);
 
   const hasRole = useCallback((allowedRoles) => {
     if (!user?.role) return false;
@@ -319,6 +330,10 @@ try {
             { cause: error }
           );
         }
+        const currentRefresh = safelyReadSessionStorage(API_REFRESH_TOKEN_KEY);
+        if (currentRefresh !== refresh && currentRefresh !== refreshed.refresh) {
+          throw new Error("Session changed during token refresh.");
+        }
         token = refreshed.access;
         safelyWriteSessionStorage(API_ACCESS_TOKEN_KEY, token);
         safelyWriteSessionStorage(API_REFRESH_TOKEN_KEY, refreshed.refresh || refresh);
@@ -326,7 +341,7 @@ try {
         const result = await requestOnce(token);
         return result;
       } catch (refreshError) {
-        logout();
+        if (safelyReadSessionStorage(API_REFRESH_TOKEN_KEY) === refresh) logout();
         throw refreshError;
       }
     }
@@ -358,13 +373,17 @@ try {
               );
             }
         }
+        const currentRefresh = safelyReadSessionStorage(API_REFRESH_TOKEN_KEY);
+        if (currentRefresh !== refresh && currentRefresh !== refreshed.refresh) {
+          throw new Error("Session changed during token refresh.");
+        }
         token = refreshed.access;
         safelyWriteSessionStorage(API_ACCESS_TOKEN_KEY, token);
         safelyWriteSessionStorage(API_REFRESH_TOKEN_KEY, refreshed.refresh || refresh);
         setAccessToken(token);
         return await authBlobRequest(path, { ...options, accessToken: token });
       } catch (refreshError) {
-        logout();
+        if (safelyReadSessionStorage(API_REFRESH_TOKEN_KEY) === refresh) logout();
         throw refreshError;
       }
     }

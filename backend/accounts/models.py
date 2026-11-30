@@ -3,6 +3,8 @@
 # Django imports
 # ============================================================
 
+import uuid
+
 from django.conf import settings
 
 from django.contrib.auth.models import AbstractUser, BaseUserManager
@@ -139,6 +141,15 @@ class User(AbstractUser):
 # Refresh token model
 # ============================================================
 
+class AuthSession(models.Model):
+    """Server-side session shared by rotating JWT pairs."""
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="auth_sessions")
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField()
+    revoked_at = models.DateTimeField(null=True, blank=True)
+
+
 class RefreshToken(models.Model):
     """Store refresh-token identifiers and their revocation state."""
 
@@ -148,6 +159,7 @@ class RefreshToken(models.Model):
         related_name="refresh_tokens",
     )
 
+    session = models.ForeignKey(AuthSession, on_delete=models.CASCADE, null=True, blank=True, related_name="refresh_tokens")
     jti = models.UUIDField(unique=True)
     expires_at = models.DateTimeField()
 
