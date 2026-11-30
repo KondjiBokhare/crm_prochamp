@@ -266,3 +266,23 @@ class StaffInvitation(models.Model):
     class Meta:
         ordering = ['-created_at']
         constraints = [models.UniqueConstraint(fields=['organization', 'email'], condition=models.Q(accepted_at__isnull=True, revoked_at__isnull=True), name='one_pending_staff_invite')]
+
+
+class AccountRecoveryRequest(models.Model):
+    """Mailbox-verified intake only; never grants a CRM session."""
+    class Status(models.TextChoices):
+        PENDING_EMAIL = 'PENDING_EMAIL', 'Pending email verification'
+        PENDING_REVIEW = 'PENDING_REVIEW', 'Pending independent review'
+        EXPIRED = 'EXPIRED', 'Expired'
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='account_recovery_requests')
+    organization = models.ForeignKey(Organization, on_delete=models.PROTECT, related_name='account_recovery_requests')
+    method = models.CharField(max_length=16, choices=[('BACKUP_CODE', 'Backup code'), ('ASSISTED', 'Assisted recovery')])
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.PENDING_EMAIL)
+    token_digest = models.CharField(max_length=64, unique=True, editable=False)
+    email_digest = models.CharField(max_length=64, editable=False)
+    password_digest = models.CharField(max_length=64, editable=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField()
+    verified_at = models.DateTimeField(null=True, blank=True)

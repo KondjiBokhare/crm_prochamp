@@ -17,7 +17,7 @@ from rest_framework.response import Response
 
 from .models import AuthSession, MfaLoginChallenge, TotpDevice, User
 from .mfa_enrollment import new_email_code, email_code_digest, deliver_enrollment_code
-from .mfa_recovery import issue_recovery_codes, consume_recovery_code
+from .mfa_recovery import issue_recovery_codes
 
 
 logger = logging.getLogger(__name__)
@@ -75,6 +75,7 @@ def failed_code(device, now):
 
 @transaction.atomic
 def start_login_challenge(user):
+    from .account_recovery import eligible as recovery_eligible
     # Lock the account to serialize challenge issuance and verification in PostgreSQL.
     locked = User.objects.select_for_update().get(pk=user.pk)
     if not locked.is_active or locked.password != user.password or locked.role == User.Role.PLATFORM_ADMIN:
@@ -90,7 +91,7 @@ def start_login_challenge(user):
         enrollment = device.confirmed_at is None
         raw = secrets.token_urlsafe(32)
         token_digest = digest(raw)
-        result = {'mfa_required': True, 'enrollment_required': False, 'expires_in': 300, 'challenge': raw, 'recovery_available': not enrollment and device.recovery_codes.filter(used_at__isnull=True).exists()}
+        result = {'mfa_required': True, 'enrollment_required': False, 'expires_in': 300, 'challenge': raw, 'recovery_available': not enrollment and device.recovery_codes.filter(used_at__isnull=True).exists() and recovery_eligible(locked), 'assisted_recovery_available': not enrollment and recovery_eligible(locked)}
         email_digest = ''
         if enrollment:
             if device.enrollment_email_sent_at and now < device.enrollment_email_sent_at + timedelta(seconds=60):
@@ -112,7 +113,7 @@ def start_login_challenge(user):
 
 
 @transaction.atomic
-def complete_login_challenge(raw, code, request, *, recovery=False, regenerate=False):
+def complete_login_challenge(raw, code, request, *, recovery=False, regenerate=False, assisted=False):
     if not isinstance(raw, str) or len(raw) > 128 or not raw:
         return reply({'detail': 'Invalid or expired challenge. Sign in again.'}, 401)
     token_digest = digest(raw)
@@ -132,7 +133,7 @@ def complete_login_challenge(raw, code, request, *, recovery=False, regenerate=F
     if limited(device, now):
         return reply({'detail': 'Too many verification attempts. Try again in 15 minutes.'}, 429)
     if challenge.enrollment_email_digest:
-        if recovery or regenerate:
+        if recovery or regenerate or assisted:
             return failed_code(device, now)
         if device.confirmed_at is not None:
             return reply({'detail': 'Invalid or expired challenge. Sign in again.'}, 401)
@@ -154,20 +155,11 @@ def complete_login_challenge(raw, code, request, *, recovery=False, regenerate=F
         challenge.save(update_fields=['token_digest', 'enrollment_email_digest', 'expires_at'])
         result['challenge'] = new_raw
         return reply(result, 202)
-    if recovery:
-        if regenerate or not consume_recovery_code(device, code, now):
+    if recovery or assisted:
+        if regenerate or (recovery and assisted):
             return failed_code(device, now)
-        device.failure_count, device.failure_window_started = 0, None
-        device.save(update_fields=['failure_count', 'failure_window_started'])
-        challenge.delete()
-        from .views import build_auth_response, issue_session_tokens, record_successful_login
-        access, refresh = issue_session_tokens(user, mfa_verified=True)
-        record_successful_login(user, request)
-        result = build_auth_response(user, access, refresh)
-        logger.info('MFA recovery code used for user_id=%s', user.pk)
-        result['recovery_used'] = True
-        result['recovery_remaining'] = device.recovery_codes.filter(used_at__isnull=True).count()
-        return reply(result)
+        from .account_recovery import begin_recovery
+        return begin_recovery(user, device, challenge, code, now, assisted=assisted)
     try:
         totp = pyotp.TOTP(cipher().decrypt(device.encrypted_secret.encode()).decode())
     except (ValueError, InvalidToken):

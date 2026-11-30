@@ -7,14 +7,15 @@ from unittest.mock import patch
 from django.test import override_settings
 from django.utils import timezone
 from rest_framework.test import APITestCase
-from .models import AuthSession, MfaLoginChallenge, MfaRecoveryCode, TotpDevice, User
+from .models import AccountRecoveryRequest, Organization, AuthSession, MfaLoginChallenge, MfaRecoveryCode, TotpDevice, User
 
 
 @override_settings(STAFF_TOTP_REQUIRED=True, ACTION_QUOTA_ENABLED=False, EMAIL_PROVIDER="smtp", EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend")
 class MfaLoginTests(APITestCase):
     def setUp(self):
         cache.clear()
-        self.user = User.objects.create_user(email='mfa@example.com', password='StrongTest@123', role='SALES')
+        self.org = Organization.objects.create(name='Recovery test tenant')
+        self.user = User.objects.create_user(email='mfa@example.com', password='StrongTest@123', role='SALES', organization=self.org)
 
     def login(self):
         return self.client.post('/api/auth/login/', {'email': self.user.email, 'password': 'StrongTest@123'}, format='json')
@@ -179,19 +180,68 @@ class MfaLoginTests(APITestCase):
         self.assertEqual(refreshed.status_code, 200, refreshed.data)
         self.assertNotIn('recovery_codes', refreshed.data)
 
-    def test_recovery_code_consumption_replay_and_session(self):
+    def test_recovery_code_consumption_and_restricted_intake(self):
         _, pair, _ = self.enroll()
         code = pair['recovery_codes'][0]
+        count = AuthSession.objects.count()
         response = self.verify(self.login().data, code, recovery=True)
-        self.assertEqual(response.status_code, 200, response.data)
-        self.assertEqual(response.data['recovery_remaining'], 9)
-        self.assertTrue(response.data['recovery_used'])
-        self.assertNotIn('recovery_codes', response.data)
+        self.assertEqual(response.status_code, 202, response.data)
+        self.assertTrue(response.data['recovery_email_required'])
+        self.assertNotIn('access', response.data)
+        self.assertNotIn('refresh', response.data)
         self.assertEqual(response['Cache-Control'], 'no-store')
         self.assertEqual(MfaRecoveryCode.objects.filter(used_at__isnull=False).count(), 1)
-        self.assertEqual(self.client.get('/api/auth/me/', HTTP_AUTHORIZATION='Bearer ' + response.data['access']).status_code, 200)
-        self.assertEqual(self.verify(self.login().data, code, recovery=True).status_code, 401)
-        self.assertEqual(MfaRecoveryCode.objects.filter(used_at__isnull=False).count(), 1)
+        self.assertEqual(AuthSession.objects.count(), count)
+        email = re.search(r"recovery code is: (\d{6})", mail.outbox[-1].body).group(1)
+        done = self.verify(response.data, email, recovery_email=True)
+        self.assertEqual(done.status_code, 202, done.data)
+        self.assertTrue(done.data['recovery_request_submitted'])
+        self.assertNotIn('access', done.data)
+        self.assertNotIn('refresh', done.data)
+        self.assertEqual(AuthSession.objects.count(), count)
+        self.assertEqual(AccountRecoveryRequest.objects.get().status, 'PENDING_REVIEW')
+        self.assertEqual(self.verify(response.data, email, recovery_email=True).status_code, 401)
+        self.assertEqual(self.client.get('/api/auth/me/').status_code, 401)
+
+    def test_assisted_recovery_requires_mailbox_and_grants_no_session(self):
+        self.enroll()
+        count = AuthSession.objects.count()
+        response = self.verify(self.login().data, '', assisted=True)
+        self.assertEqual(response.status_code, 202, response.data)
+        self.assertTrue(response.data['recovery_email_required'])
+        self.assertEqual(AccountRecoveryRequest.objects.get().method, 'ASSISTED')
+        self.assertEqual(AccountRecoveryRequest.objects.get().status, 'PENDING_EMAIL')
+        self.assertEqual(MfaRecoveryCode.objects.filter(used_at__isnull=True).count(), 10)
+        email = re.search(r"recovery code is: (\d{6})", mail.outbox[-1].body).group(1)
+        wrong = '000000' if email != '000000' else '000001'
+        self.assertEqual(self.verify(response.data, wrong, recovery_email=True).status_code, 401)
+        result = self.verify(response.data, email, recovery_email=True)
+        self.assertTrue(result.data['recovery_request_submitted'])
+        self.assertNotIn('access', result.data)
+        self.assertEqual(AuthSession.objects.count(), count)
+
+    def test_recovery_delivery_failure_does_not_consume_code(self):
+        _, pair, _ = self.enroll()
+        with patch('accounts.account_recovery.deliver_recovery_email', return_value=False):
+            response = self.verify(self.login().data, pair['recovery_codes'][0], recovery=True)
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(AccountRecoveryRequest.objects.get().status, 'EXPIRED')
+        self.assertEqual(MfaRecoveryCode.objects.filter(used_at__isnull=True).count(), 10)
+        self.assertEqual(self.verify(self.login().data, pair['recovery_codes'][0], recovery=True).status_code, 429)
+
+    def test_recovery_expiry_and_password_change(self):
+        self.enroll()
+        response = self.verify(self.login().data, '', assisted=True)
+        email = re.search(r"recovery code is: (\d{6})", mail.outbox[-1].body).group(1)
+        item = AccountRecoveryRequest.objects.get()
+        item.expires_at = timezone.now() - timedelta(seconds=1)
+        item.save(update_fields=['expires_at'])
+        self.assertEqual(self.verify(response.data, email, recovery_email=True).status_code, 401)
+        item.expires_at = timezone.now() + timedelta(minutes=5)
+        item.save(update_fields=['expires_at'])
+        self.user.set_password('DifferentTest@123')
+        self.user.save(update_fields=['password'])
+        self.assertEqual(self.verify(response.data, email, recovery_email=True).status_code, 401)
 
     def test_replacement_requires_totp_and_invalidates_old_codes(self):
         start, pair, _ = self.enroll()
@@ -204,7 +254,7 @@ class MfaLoginTests(APITestCase):
         self.assertEqual(len(done.data['recovery_codes']), 10)
         self.assertTrue(set(old).isdisjoint(done.data['recovery_codes']))
         self.assertEqual(self.verify(self.login().data, old[0], recovery=True).status_code, 401)
-        self.assertEqual(self.verify(self.login().data, done.data['recovery_codes'][0], recovery=True).status_code, 200)
+        self.assertEqual(self.verify(self.login().data, done.data['recovery_codes'][0], recovery=True).status_code, 202)
 
     def test_recovery_cannot_bypass_initial_enrollment(self):
         first = self.login().data
@@ -216,7 +266,7 @@ class MfaLoginTests(APITestCase):
 
     def test_recovery_code_is_account_bound_and_uses_failure_budget(self):
         _, pair, _ = self.enroll()
-        other = User.objects.create_user(email='other-mfa@example.com', password='StrongTest@123', role='SALES')
+        other = User.objects.create_user(email='other-mfa@example.com', password='StrongTest@123', role='SALES', organization=self.org)
         from .mfa_service import cipher
         from .mfa_recovery import issue_recovery_codes
         device = TotpDevice.objects.create(user=other, encrypted_secret=cipher().encrypt(pyotp.random_base32().encode()).decode(), confirmed_at=timezone.now())
