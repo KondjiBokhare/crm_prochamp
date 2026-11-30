@@ -8,7 +8,7 @@ import {
   markAllNotificationsReadForUser,
   markNotificationReadForUser,
 } from "../../services/crmService";
-import { loadOptionalNotifications } from "../../services/optionalNotifications";
+import { loadOptionalNotifications, canUseStaffNotifications as mayUseStaffNotifications } from "../../services/optionalNotifications";
 import { subscribeToNotificationChanges } from "../../services/notificationCenterService";
 
 function CRMNotificationCenter() {
@@ -18,12 +18,7 @@ function CRMNotificationCenter() {
   const [notificationError, setNotificationError] = useState("");
   const [isOpen, setIsOpen] = useState(false);
 
-  const canUseStaffNotifications = Boolean(
-    isAuthenticated &&
-      user?.active === true &&
-      user?.organizationId &&
-      user?.role !== "CUSTOMER"
-  );
+  const canUseStaffNotifications = mayUseStaffNotifications(user, isAuthenticated);
 
   const loadNotifications = useCallback(async () => {
     if (!canUseStaffNotifications) {

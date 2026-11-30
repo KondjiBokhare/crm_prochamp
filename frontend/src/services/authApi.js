@@ -155,6 +155,7 @@ export function mapBackendRole(role) {
     SUPPORT: "SUPPORT",
     MANAGEMENT: "MANAGEMENT",
     ANALYST: "ANALYST",
+    FINANCE: "FINANCE",
     OPERATIONS: "OPERATIONS",
     CRM_MANAGER: "SALES",
     SUPPORT_AGENT: "SUPPORT",

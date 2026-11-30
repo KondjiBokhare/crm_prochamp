@@ -91,6 +91,7 @@ class User(AbstractUser):
         OPERATIONS = "OPERATIONS", "Operations"
         MANAGEMENT = "MANAGEMENT", "Management"
         ANALYST = "ANALYST", "Analyst"
+        FINANCE = "FINANCE", "Finance"
 
     # Remove username-based authentication.
     username = None

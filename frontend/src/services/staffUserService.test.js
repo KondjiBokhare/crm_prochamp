@@ -83,3 +83,10 @@ test("organization administrators cannot inherit business pages from old grants"
   assert.equal(canAccessPage(employee({ permissions: ["userManagement"] }), "userManagement"), false);
   assert.equal(canAccessPage(employee({ role: "PLATFORM_ADMIN", permissions: ["orders"] }), "orders"), false);
 });
+
+test("finance has no automatic page access", () => {
+  assert.deepEqual(defaultPermissionsForRole("FINANCE"), []);
+  assert.equal(canAccessPage(employee({ role: "FINANCE" }), "orders"), false);
+  assert.equal(canAccessPage(employee({ role: "FINANCE", permissions: ["orders"] }), "orders"), true);
+  assert.equal(canAccessPage(employee({ role: "FINANCE", permissions: ["userManagement"] }), "userManagement"), false);
+});

@@ -6,6 +6,7 @@ export const CRM_ROLES = [
   "OPERATIONS",
   "MANAGEMENT",
   "ANALYST",
+  "FINANCE",
 ];
 
 export const LEGACY_ROLE_ALIASES = {
@@ -28,6 +29,7 @@ export const ROLE_LABELS = {
   OPERATIONS: "Operations",
   MANAGEMENT: "Management",
   ANALYST: "Analyst",
+  FINANCE: "Finance",
   CUSTOMER: "Customer",
 
   CRM_MANAGER: "Sales",

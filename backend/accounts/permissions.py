@@ -39,6 +39,7 @@ ACCOUNT_ROLE_ACCESS = {
     "OPERATIONS": {"allowed": ["GET /api/auth/me/", "GET /api/auth/role-access/"]},
     "MANAGEMENT": {"allowed": ["GET /api/auth/me/", "GET /api/auth/role-access/"]},
     "ANALYST": {"allowed": ["GET /api/auth/me/", "GET /api/auth/role-access/"]},
+    "FINANCE": {"allowed": ["GET /api/auth/me/", "GET /api/auth/role-access/"]},
 }
 
 CRM_READ_ROLES = {

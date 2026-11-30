@@ -16,7 +16,7 @@ import { useCart } from "../../context/CartContext";
 import { useWishlist } from "../../context/WishlistContext";
 
 import NotificationModal from "./NotificationModal";
-import { loadOptionalNotifications } from "../../services/optionalNotifications";
+import { loadOptionalNotifications, canUseStaffNotifications } from "../../services/optionalNotifications";
 import {
   getNotificationsForUser as getCrmNotificationsForUser,
   markNotificationReadForUser as markCrmNotificationReadForUser,
@@ -51,8 +51,11 @@ const { wishlistCount } = useWishlist();
 
   const [notifications, setNotifications] = useState([]);
 
+  const canUseNotifications = Boolean(isAuthenticated && user?.active === true &&
+    user?.isSuperAdmin !== true && (user?.role === "CUSTOMER" || canUseStaffNotifications(user, isAuthenticated)));
+
   const loadNotifications = useCallback(async () => {
-    if (!isAuthenticated || !user) { setNotifications([]); return; }
+    if (!canUseNotifications || !user) { setNotifications([]); return; }
 
     const { rows: apiRecords, error } = await loadOptionalNotifications(
       () => getCrmNotificationsForUser(user, authenticatedRequest)
@@ -76,7 +79,7 @@ const { wishlistCount } = useWishlist();
       ))
       .sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
     setNotifications(merged);
-  }, [isAuthenticated, user?.email, user?.role, user?.id, authenticatedRequest]);
+  }, [canUseNotifications, user?.email, user?.role, user?.id, authenticatedRequest]);
 
   useEffect(() => {
     loadNotifications();
@@ -265,7 +268,7 @@ const { wishlistCount } = useWishlist();
           )}
 
           {/* Notifications */}
-          {isAuthenticated && (
+          {canUseNotifications && (
             <button
               type="button"
               className="icon-action notification-button"
@@ -342,7 +345,7 @@ const { wishlistCount } = useWishlist();
 
       {/* Notification Modal */}
       {showNotifications &&
-        isAuthenticated && (
+        canUseNotifications && (
           <NotificationModal
             notifications={notifications}
             onClose={() =>
