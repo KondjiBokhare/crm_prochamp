@@ -1,6 +1,6 @@
 {% extends "admin/base_site.html" %}
 {% block content %}
-<p>Containment only. Independent review does not restore access. Credential replacement requires a separate authorized workflow. Unlocking is not enabled.</p>
+<p>Containment only. Independent review does not restore access. Credential replacement requires a separate authorized workflow. Unlocking requires a separate independent decision after credential replacement.</p>
 {% if error %}<p class="errornote" role="alert">{{ error }}</p>{% endif %}
 {% if not reviewer %}
 <h2>Emergency lock an organization administrator</h2>

@@ -3,8 +3,9 @@
 <div id="content-main">
   <h2>Independent Platform Security Officer</h2>
   <p>Your security session is verified. Organization provisioning and CRM business operations are not available here.</p>
-  <p>Review privileged account containment incidents. Credential replacement requires separate authorization. Unlocking is not enabled yet.</p>
+  <p>Review privileged account containment incidents. Credential replacement requires separate authorization. Unlocking requires a separate independent decision.</p>
   <p><a href="{% url 'platform_security:privileged_incidents' %}">Privileged account incidents</a></p>
 </div>
 <p><a href="{% url 'platform_security:privileged_credentials' %}">Privileged credential recovery</a></p>
+<p><a href="{% url 'platform_security:privileged_unlock' %}">Privileged account unlock</a></p>
 {% endblock %}

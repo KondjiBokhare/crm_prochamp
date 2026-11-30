@@ -61,8 +61,10 @@ class PlatformAdminSite(AdminSite):
         from django.urls import path
         from .privileged_incidents import incident_view
         from .privileged_credentials import credentials_view
+        from .privileged_unlock import unlock_view
         return [path("incidents/", self.admin_view(incident_view(self)), name="privileged_incidents"),
-                path("credential-recovery/", self.admin_view(credentials_view(self)), name="privileged_credentials")] + super().get_urls()
+                path("credential-recovery/", self.admin_view(credentials_view(self)), name="privileged_credentials"),
+                path("account-unlock/", self.admin_view(unlock_view(self)), name="privileged_unlock")] + super().get_urls()
 
     def has_permission(self, request):
         return is_platform_identity(request.user, self.expected_role) and valid_platform_session(request, self.mfa_session_key)

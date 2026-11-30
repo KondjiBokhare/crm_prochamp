@@ -1,0 +1,22 @@
+{% extends "admin/base_site.html" %}
+{% block content %}
+<p>Only unlock after independent credential replacement and investigation of suspicious changes. Approval restores login eligibility, not previous sessions or revoked invitations. Never ask for the recovered administrator's password or authenticator secret.</p>
+{% if error %}<p class="errornote" role="alert">{{ error }}</p>{% endif %}
+{% if not reviewer %}<h2>Request independent unlock</h2>
+{% for recovery in recoveries %}<div class="module" style="padding:12px"><h3>Incident #{{ recovery.incident.pk }} — {{ recovery.incident.user.email }} — {{ recovery.incident.organization.name }}</h3>
+<p>Credential replacement completed at {{ recovery.completed_at }}. Account still locked.</p>
+<form method="post">{% csrf_token %}<input type="hidden" name="target" value="{{ recovery.pk }}"><input type="hidden" name="action" value="REQUEST">
+<p><label>Investigation and restoration justification <textarea name="note" required maxlength="500"></textarea></label></p>
+<p><label>Fresh authenticator code <input name="otp" type="password" minlength="6" maxlength="6" autocomplete="one-time-code" required></label></p>
+<input type="submit" value="Request independent unlock"></form></div>
+{% empty %}<p>No completed recovery awaiting unlock.</p>{% endfor %}{% endif %}
+<h2>Unlock decision history</h2>
+{% for item in items %}<div class="module" style="padding:12px"><h3>Unlock #{{ item.pk }} — {{ item.recovery.incident.user.email }} — {{ item.recovery.incident.organization.name }}</h3>
+<p>Status: {{ item.status }} | Requested by {{ item.requested_by.email }} at {{ item.requested_at }}</p><p>Justification: {{ item.request_note }}</p>
+{% if item.decided_at %}<p>Decision by {{ item.decided_by.email }} at {{ item.decided_at }}: {{ item.decision_note }}</p>{% endif %}
+{% if reviewer and item.status == 'PENDING_APPROVAL' %}<form method="post">{% csrf_token %}<input type="hidden" name="target" value="{{ item.pk }}">
+<p><label>Independent investigation and decision note <textarea name="note" required maxlength="500"></textarea></label></p>
+<p><label>Fresh authenticator code <input name="otp" type="password" minlength="6" maxlength="6" autocomplete="one-time-code" required></label></p>
+<button name="action" value="APPROVE">Approve unlock</button> <button name="action" value="REJECT">Reject — keep locked</button></form>{% endif %}</div>
+{% empty %}<p>No unlock requests.</p>{% endfor %}
+{% endblock %}

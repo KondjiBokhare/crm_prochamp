@@ -368,3 +368,19 @@ class PrivilegedCredentialRecovery(models.Model):
     expires_at = models.DateTimeField(null=True, blank=True)
     failure_count = models.PositiveSmallIntegerField(default=0)
     completed_at = models.DateTimeField(null=True, blank=True)
+
+
+class PrivilegedUnlockRequest(models.Model):
+    """A distinct, auditable restoration decision bound to a completed reset."""
+    recovery = models.ForeignKey(PrivilegedCredentialRecovery, on_delete=models.PROTECT, related_name='unlock_requests')
+    requested_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='+')
+    requested_at = models.DateTimeField(auto_now_add=True)
+    request_note = models.CharField(max_length=500)
+    credential_digest = models.CharField(max_length=64, editable=False)
+    status = models.CharField(max_length=24, default='PENDING_APPROVAL')
+    decided_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='+', null=True, blank=True)
+    decided_at = models.DateTimeField(null=True, blank=True)
+    decision_note = models.CharField(max_length=500, blank=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['recovery'], condition=models.Q(status='PENDING_APPROVAL'), name='one_pending_privileged_unlock')]
