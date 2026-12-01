@@ -218,6 +218,9 @@ class CategoryApprovalView(APIView):
     def validate_execution(self, row, org_id):
         return _validate_payload(row.payload, org_id) if row.action == ACTION else _validate_status_snapshot(row.payload, org_id)
 
+    def check_decision_budget(self, row, org_id, stage, validated):
+        pass
+
     def apply_operation(self, row, org, actor, validated):
         if row.action == ACTION:
             try:
@@ -341,6 +344,7 @@ class ApprovalDecisionMixin:
                 if stage == 'APPROVER' and not _eligible(users.get(row.reviewer_id), org.pk, 'REVIEWER', self.crm_page_permission):
                     raise ApprovalConflict('Reviewer authority is no longer valid.')
                 validated = self.validate_execution(row, org.pk)
+                self.check_decision_budget(row, org.pk, stage, validated)
             if stage == 'REVIEWER':
                 row.reviewer, row.review_note, row.reviewed_at = actor, note, now
                 row.status = Approval.Status.REJECTED if decision == 'reject' else Approval.Status.PENDING_APPROVAL

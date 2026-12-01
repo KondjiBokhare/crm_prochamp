@@ -319,3 +319,119 @@ class ProductApprovalTests(APITestCase):
             with self.assertRaises(RuntimeError): self.decide(self.approver,pk,'approve',key=uuid.uuid4())
         product.refresh_from_db();self.assertEqual(product.brand,'Demo')
         self.assertEqual(Approval.objects.get(pk=pk).status,'PENDING_APPROVAL')
+
+    def bulk(self, *products, actor=None, key=None, code=None):
+        return self.submit(actor=actor, payload={'products': list(products)}, action='BULK_CREATE', key=key, code=code)
+
+    def test_bulk_three_stages_and_idempotent_final_execution(self):
+        first = self.bulk(self.payload(), self.payload(sku='TG-GPU-002', stock=5))
+        self.assertEqual(first.status_code, 201, first.data)
+        pk = first.data['id']
+        self.assertFalse(Product.objects.exists())
+        self.assertEqual(self.approver[1].get(self.url).data['count'], 0)
+        self.verify(pk)
+        self.assertFalse(Product.objects.exists())
+        key = uuid.uuid4()
+        result = self.decide(self.approver, pk, 'approve', key=key)
+        self.assertEqual(result.status_code, 200, result.data)
+        self.assertEqual(result.data['status'], 'APPLIED')
+        self.assertIsNone(result.data['result_id'])
+        replay = self.decide(self.approver, pk, 'approve', key=key, code='')
+        self.assertEqual(replay.status_code, 200, replay.data)
+        self.assertEqual(replay['Idempotency-Replayed'], 'true')
+        self.assertEqual(Product.objects.count(), 2)
+        self.assertEqual(StockMovement.objects.count(), 2)
+        self.assertEqual(AuditLog.objects.filter(entity_type='Product').count(), 2)
+
+    def test_bulk_invalid_rows_rejected_before_any_proposal(self):
+        for rows in ([], [self.payload(sku=f'SKU-{i}') for i in range(101)],
+                     [self.payload(), self.payload(sku='tg-gpu-001')],
+                     [self.payload(), self.payload(sku='other', rating=5)],
+                     [self.payload(stock=60000), self.payload(sku='other', stock=60000)],
+                     [self.payload(sku=f'BIG-{i}', specs='x'*8000) for i in range(40)]):
+            response = self.bulk(*rows)
+            self.assertEqual(response.status_code, 400, response.data)
+        self.assertFalse(Approval.objects.exists())
+        self.assertFalse(Product.objects.exists())
+
+    def test_bulk_single_pending_sku_collision_both_directions(self):
+        self.proposal()
+        second_maker = self.actor('bulk-maker-2', 'MAKER')
+        self.assertEqual(self.bulk(self.payload(sku='tg-gpu-001'), self.payload(sku='different'), actor=second_maker).status_code, 409)
+        third_maker = self.actor('bulk-maker-3', 'MAKER')
+        batch = self.bulk(self.payload(sku='new-1'), self.payload(sku='new-2'), actor=third_maker)
+        self.assertEqual(batch.status_code, 201, batch.data)
+        fourth_maker = self.actor('bulk-maker-4', 'MAKER')
+        self.assertEqual(self.submit(fourth_maker, self.payload(sku='NEW-2')).status_code, 409)
+        self.assertEqual(Approval.objects.count(), 2)
+
+    def test_bulk_cross_tenant_category_rejected(self):
+        foreign = Category.objects.create(organization=self.other, name='Other')
+        response = self.bulk(self.payload(), self.payload(sku='other', category_id=foreign.pk))
+        self.assertEqual(response.status_code, 409, response.data)
+        self.assertFalse(Approval.objects.exists())
+
+    def test_bulk_stale_category_blocks_entire_batch(self):
+        response = self.bulk(self.payload(), self.payload(sku='other'))
+        self.assertEqual(response.status_code, 201, response.data)
+        pk = response.data['id']
+        self.verify(pk)
+        self.category.name = 'Changed'
+        self.category.save(update_fields=['name','updated_at'])
+        self.assertEqual(self.decide(self.approver, pk, 'approve').status_code, 409)
+        self.assertFalse(Product.objects.exists())
+        self.assertFalse(StockMovement.objects.exists())
+
+    def test_bulk_rejection_leaves_catalogue_unchanged(self):
+        response = self.bulk(self.payload(), self.payload(sku='other'))
+        self.assertEqual(response.status_code, 201, response.data)
+        self.verify(response.data['id'])
+        result = self.decide(self.approver, response.data['id'], 'reject')
+        self.assertEqual(result.status_code, 200, result.data)
+        self.assertEqual(result.data['status'], 'REJECTED')
+        self.assertFalse(Product.objects.exists())
+
+    def test_bulk_late_audit_failure_rolls_back_every_product(self):
+        from .product_approvals import create_audit_log
+        response = self.bulk(self.payload(), self.payload(sku='other'))
+        self.assertEqual(response.status_code, 201, response.data)
+        pk = response.data['id']
+        self.verify(pk)
+        def fail_second(*args, **kwargs):
+            if Product.objects.count() == 2:
+                raise RuntimeError('Second product audit unavailable')
+            return create_audit_log(*args, **kwargs)
+        with patch('crm.product_approvals.create_audit_log', side_effect=fail_second):
+            with self.assertRaises(RuntimeError):
+                self.decide(self.approver, pk, 'approve', key=uuid.uuid4())
+        self.assertFalse(Product.objects.exists())
+        self.assertFalse(StockMovement.objects.exists())
+        self.assertFalse(AuditLog.objects.filter(entity_type='Product').exists())
+        self.assertEqual(Approval.objects.get(pk=pk).status, 'PENDING_APPROVAL')
+
+    def test_bulk_hourly_record_budget_shared_across_makers(self):
+        with patch('crm.product_approvals.BULK_HOURLY_ROWS', 3):
+            first = self.bulk(self.payload(), self.payload(sku='two'))
+            self.assertEqual(first.status_code, 201, first.data)
+            second_maker = self.actor('budget-maker-2', 'MAKER')
+            second = self.bulk(self.payload(sku='three'), self.payload(sku='four'), actor=second_maker)
+            self.assertEqual(second.status_code, 409, second.data)
+            self.assertEqual(Approval.objects.count(), 1)
+
+    def test_bulk_review_and_final_record_budgets(self):
+        first = self.bulk(self.payload(), self.payload(sku='two'))
+        self.assertEqual(first.status_code, 201, first.data)
+        second = self.bulk(self.payload(sku='three'), self.payload(sku='four'), actor=self.actor('budget-maker-2','MAKER'))
+        self.assertEqual(second.status_code, 201, second.data)
+        self.verify(first.data['id'])
+        with patch('crm.product_approvals.BULK_HOURLY_ROWS', 3):
+            reviewer2 = self.actor('budget-reviewer-2','REVIEWER')
+            self.assertEqual(self.decide(reviewer2, second.data['id'], 'verify').status_code, 409)
+        reviewer3 = self.actor('budget-reviewer-3','REVIEWER')
+        self.assertEqual(self.decide(reviewer3, second.data['id'], 'verify').status_code, 200)
+        self.assertEqual(self.decide(self.approver, first.data['id'], 'approve').status_code, 200)
+        with patch('crm.product_approvals.BULK_HOURLY_ROWS', 3):
+            approver2 = self.actor('budget-approver-2','APPROVER')
+            self.assertEqual(self.decide(approver2, second.data['id'], 'approve').status_code, 409)
+        self.assertEqual(Product.objects.count(), 2)
+        self.assertEqual(Approval.objects.get(pk=second.data['id']).status, 'PENDING_APPROVAL')

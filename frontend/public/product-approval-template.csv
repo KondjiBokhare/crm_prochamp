@@ -1,0 +1,2 @@
+name,sku,brand,category_id,price,mrp,stock,status,subcategory,images,short_description,specs,highlights,tags
+Example processor,EXAMPLE-001,Example brand,1,4999.00,5999.00,5,Draft,Processors,,Example description,,,processor

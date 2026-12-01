@@ -131,3 +131,37 @@ class PostgresApprovalConcurrencyTests(TransactionTestCase):
         self.assertEqual(StockMovement.objects.get().quantity_delta, 3)
         self.assertEqual(ApprovalActionReceipt.objects.count(), 3)
         self.assertEqual(AuditLog.objects.filter(entity_type='Product').count(), 1)
+
+    @override_settings(PRODUCT_CREATE_APPROVAL_REQUIRED=True)
+    def test_concurrent_single_and_bulk_overlapping_sku(self):
+        url = '/api/crm/approvals/products/'
+        category = Category.objects.create(organization=self.org, name='Hardware')
+        first = self.actor('single-maker', 'MAKER', 'products')
+        second = self.actor('bulk-maker', 'MAKER', 'products')
+        row = {'name':'GPU', 'sku':'TG-GPU', 'brand':'Demo', 'category_id':category.pk, 'price':'5000'}
+        calls = [(first,url,{'payload':row,'reason':'Single'},uuid.uuid4()),
+                 (second,url,{'action':'BULK_CREATE','payload':{'products':[dict(row,sku='tg-gpu'),dict(row,sku='NEW')]},'reason':'Bulk'},uuid.uuid4())]
+        self.assertEqual(self.race(calls), [201,409])
+        self.assertEqual(Approval.objects.count(), 1)
+        self.assertFalse(Product.objects.exists())
+
+    @override_settings(PRODUCT_CREATE_APPROVAL_REQUIRED=True)
+    def test_concurrent_bulk_approvals_respect_tenant_record_budget(self):
+        url = '/api/crm/approvals/products/'
+        category = Category.objects.create(organization=self.org, name='Hardware')
+        row = {'name':'GPU', 'brand':'Demo', 'category_id':category.pk, 'price':'5000','stock':2}
+        ids = []
+        for i in range(2):
+            maker = self.actor(f'bulk-maker-{i}', 'MAKER', 'products')
+            reviewer = self.actor(f'bulk-reviewer-{i}', 'REVIEWER', 'products')
+            response = self.post(maker,url,{'action':'BULK_CREATE','payload':{'products':[dict(row,sku=f'SKU-{i}-{j}') for j in range(2)]},'reason':'Batch'},uuid.uuid4())
+            self.assertEqual(response.status_code,201,response.data)
+            pk = response.data['id']
+            self.assertEqual(self.post(reviewer,f'{url}{pk}/decision/',{'decision':'verify','note':'Checked'},uuid.uuid4()).status_code,200)
+            ids.append(pk)
+        calls = [(self.actor(f'bulk-approver-{i}','APPROVER','products'),f'{url}{pk}/decision/',{'decision':'approve','note':'Approved'},uuid.uuid4()) for i,pk in enumerate(ids)]
+        with patch('crm.product_approvals.BULK_HOURLY_ROWS',3):
+            self.assertEqual(self.race(calls), [200,409])
+        self.assertEqual(Product.objects.count(),2)
+        self.assertEqual(StockMovement.objects.count(),2)
+        self.assertEqual(Approval.objects.filter(status='APPLIED').count(),1)

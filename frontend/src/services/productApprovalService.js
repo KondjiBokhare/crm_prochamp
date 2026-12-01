@@ -34,7 +34,7 @@ export function decideProductApproval(request, row, stage, decision, note, otp, 
   return request(`${BASE}${encodeURIComponent(row.id)}/decision/`, {method: "POST", body: {decision, note: note.trim()}, actionOtp: otp, idempotencyKey});
 }
 
-export const productActions = {CREATE: "Create product", UPDATE_DETAILS: "Edit product details", SET_STATUS: "Change product status"};
+export const productActions = {CREATE: "Create product", BULK_CREATE: "Bulk create products (CSV)", UPDATE_DETAILS: "Edit product details", SET_STATUS: "Change product status"};
 export async function readProductChangeTarget(request, id) {
   const pk = Number(id);
   if (!Number.isSafeInteger(pk) || pk <= 0) throw new Error("Select a valid product.");
