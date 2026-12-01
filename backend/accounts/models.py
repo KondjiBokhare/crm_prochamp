@@ -397,3 +397,22 @@ class StaffAccessChange(models.Model):
 
     class Meta:
         indexes = [models.Index(fields=['organization', 'actor', 'created_at'], name='staff_access_org_actor_idx')]
+
+
+class StaffAccessRollback(models.Model):
+    """Independent authorization for restoring a single structured access edit."""
+    incident = models.ForeignKey(PrivilegedAccountIncident, on_delete=models.PROTECT)
+    change = models.ForeignKey(StaffAccessChange, on_delete=models.PROTECT, related_name='rollback_requests')
+    requested_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='+')
+    requested_at = models.DateTimeField(auto_now_add=True)
+    request_note = models.CharField(max_length=500)
+    target_role = models.CharField(max_length=32)
+    status = models.CharField(max_length=24, default='PENDING_APPROVAL')
+    decided_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name='+')
+    decided_at = models.DateTimeField(null=True, blank=True)
+    decision_note = models.CharField(max_length=500, blank=True)
+    applied_change = models.OneToOneField(StaffAccessChange, on_delete=models.PROTECT, null=True, blank=True, related_name='applied_rollback')
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['change'], condition=models.Q(status='PENDING_APPROVAL'), name='one_pending_staff_rollback'),
+                       models.UniqueConstraint(fields=['change'], condition=models.Q(status='APPROVED'), name='one_applied_staff_rollback')]

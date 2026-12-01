@@ -1,0 +1,30 @@
+{% extends "admin/base_site.html" %}
+{% block content %}
+<p>Restore only the latest recorded access edit during confirmed, active containment. Review the evidence and verify the remediation independently. This does not reset credentials, unlock accounts, or reverse business transactions.</p>
+{% if error %}<p class="errornote">{{ error }}</p>{% endif %}
+<h2>Confirmed active incidents</h2>
+{% for i in incidents %}<p><a href="?incident={{ i.pk }}">Incident #{{ i.pk }} — {{ i.organization.name }} — {{ i.user.email }}</a></p>{% empty %}<p>No confirmed active incidents.</p>{% endfor %}
+{% if incidents.has_previous %}<a href="?incidents_page={{ incidents.previous_page_number }}">Previous</a>{% endif %} Page {{ incidents.number }} of {{ incidents.paginator.num_pages }} {% if incidents.has_next %}<a href="?incidents_page={{ incidents.next_page_number }}">Next</a>{% endif %}
+{% if incident and not reviewer %}
+<h2>Incident #{{ incident.pk }} — candidate staff changes</h2>
+{% for row in rows %}<div class="module" style="padding:12px">
+<h3>Change #{{ row.change.pk }} — staff ID {{ row.change.target_id }}</h3>
+<p>Recorded before: {{ row.change.before }}</p><p>Recorded after: {{ row.change.after }}</p>
+{% if row.eligible %}<form method="post">{% csrf_token %}<input type="hidden" name="incident" value="{{ incident.pk }}"><input type="hidden" name="target" value="{{ row.change.pk }}"><input type="hidden" name="action" value="REQUEST">
+<p><label>Investigation justification <textarea name="note" maxlength="500" required></textarea></label></p><p><label>Fresh authenticator code <input type="password" name="otp" maxlength="6" minlength="6" autocomplete="one-time-code" required></label></p><input type="submit" value="Request independent rollback"></form>
+{% else %}<p>Not eligible: current state, target, containment or latest change does not match.</p>{% endif %}</div>{% empty %}<p>No recorded changes in scope.</p>{% endfor %}
+{% if page.has_previous %}<a href="?incident={{ incident.pk }}&amp;page={{ page.previous_page_number }}">Previous</a>{% endif %} Page {{ page.number }} of {{ page.paginator.num_pages }} {% if page.has_next %}<a href="?incident={{ incident.pk }}&amp;page={{ page.next_page_number }}">Next</a>{% endif %}
+{% endif %}
+<h2>Rollback requests</h2>
+{% for item in items %}<div class="module" style="padding:12px">
+<h3>Request #{{ item.pk }} — incident #{{ item.incident_id }} — {{ item.incident.organization.name }}</h3>
+<p>Staff ID {{ item.change.target_id }} — change #{{ item.change_id }} — {{ item.status }}</p>
+<p>Requested by {{ item.requested_by.email }} at {{ item.requested_at }}: {{ item.request_note }}</p>
+<p>Restore: {{ item.change.before }}</p><p>Expected current: {{ item.change.after }}</p>
+{% if item.decided_by %}<p>Decision by {{ item.decided_by.email }} at {{ item.decided_at }}: {{ item.decision_note }}</p>{% endif %}
+{% if item.applied_change_id %}<p>Applied audit change #{{ item.applied_change_id }}</p>{% endif %}
+{% if reviewer and item.status == 'PENDING_APPROVAL' %}<form method="post">{% csrf_token %}<input type="hidden" name="incident" value="{{ item.incident_id }}"><input type="hidden" name="target" value="{{ item.pk }}">
+<p><label>Independent decision note <textarea name="note" maxlength="500" required></textarea></label></p><p><label>Fresh authenticator code <input type="password" name="otp" maxlength="6" minlength="6" autocomplete="one-time-code" required></label></p>
+<button type="submit" name="action" value="APPROVE">Approve and restore</button> <button type="submit" name="action" value="REJECT">Reject rollback</button></form>{% endif %}</div>{% empty %}<p>No rollback requests.</p>{% endfor %}
+{% if items.has_previous %}<a href="?{% if incident %}incident={{ incident.pk }}&amp;{% endif %}requests_page={{ items.previous_page_number }}">Previous</a>{% endif %} Page {{ items.number }} of {{ items.paginator.num_pages }} {% if items.has_next %}<a href="?{% if incident %}incident={{ incident.pk }}&amp;{% endif %}requests_page={{ items.next_page_number }}">Next</a>{% endif %}
+{% endblock %}
