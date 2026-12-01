@@ -6,7 +6,7 @@ from django.db import transaction
 from rest_framework import serializers
 from .email_utils import send_verification_email
 from .models import Organization
-from .approval_authorities import effective_authorities, STAGES
+from .approval_authorities import effective_authorities, STAGES, ORDINARY_ROLES
 from .turnstile import verify_turnstile
 User = get_user_model()
 
@@ -491,6 +491,15 @@ class StaffUserSerializer(serializers.ModelSerializer):
         child=serializers.ChoiceField(choices=STAGES), required=False,
     )
 
+    expected_role = serializers.ChoiceField(choices=sorted(ORDINARY_ROLES), required=False, write_only=True)
+    role_change_reason = serializers.CharField(max_length=500, required=False, write_only=True)
+    cross_department_confirmed = serializers.BooleanField(required=False, write_only=True)
+    department_change_allowed = serializers.SerializerMethodField()
+
+    def get_department_change_allowed(self, obj):
+        from .staff_department import eligible_target
+        return eligible_target(obj)
+
     action_quota_limit = serializers.IntegerField(required=False, allow_null=True, min_value=1, max_value=1000)
     action_quota_ceiling = serializers.SerializerMethodField()
 
@@ -520,6 +529,10 @@ class StaffUserSerializer(serializers.ModelSerializer):
             "approval_authorities",
             "action_quota_limit",
             "action_quota_ceiling",
+            "expected_role",
+            "role_change_reason",
+            "cross_department_confirmed",
+            "department_change_allowed",
             "is_active",
             "active",
             "date_joined",

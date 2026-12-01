@@ -1,5 +1,5 @@
 import { PAGE_PERMISSION_REGISTRY, normalizeRoleName } from './roles.js';
-import { APPROVAL_MODULE_ROLES, APPROVAL_STAGES } from './approvalAuthorities.js';
+import { eligibleApprovalModule, APPROVAL_STAGES } from './approvalAuthorities.js';
 
 // Suggestions only: neither role selection nor these helpers grants access.
 const RECOMMENDED = {
@@ -28,13 +28,13 @@ export function approvalCoverage(module) {
   return Object.hasOwn(LIVE_APPROVALS, module) ? LIVE_APPROVALS[module] : null;
 }
 export function eligibleLiveApprovalModules(role) {
-  return Object.keys(LIVE_APPROVALS).filter(key => APPROVAL_MODULE_ROLES[key]?.includes(normalizeRoleName(role)));
+  return Object.keys(LIVE_APPROVALS).filter(key => eligibleApprovalModule(normalizeRoleName(role), key));
 }
 export function replaceSuggestedPages(form) {
   const permissions = recommendedPages(form.role);
   return { ...form, permissions, approvalAuthorities: Object.fromEntries(
     Object.entries(form.approvalAuthorities || {}).filter(([key, stage]) =>
-      permissions.includes(key) && APPROVAL_MODULE_ROLES[key]?.includes(normalizeRoleName(form.role)) && APPROVAL_STAGES.includes(stage))
+      permissions.includes(key) && eligibleApprovalModule(normalizeRoleName(form.role), key) && APPROVAL_STAGES.includes(stage))
   ) };
 }
 // Explicitly replaces the draft scope, never persists it. Only existing staff can

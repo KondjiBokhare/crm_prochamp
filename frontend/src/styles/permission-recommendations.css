@@ -37,3 +37,11 @@
   .crm-user-editor .crm-permission-confirm .crm-form-actions button { flex:1; }
   .crm-user-editor .crm-permission-section .crm-card-header .crm-button { width:100%; white-space:normal; }
 }
+.crm-user-editor .crm-department-header { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; padding:12px 14px; border:1px solid #dbe4f0; border-radius:9px; }
+.crm-user-editor .crm-department-header > div,.crm-user-editor .crm-cross-department-confirm > span { display:grid; gap:4px; min-width:0; }
+.crm-user-editor .crm-department-header small,.crm-user-editor .crm-cross-department-confirm small { font-size:11px; line-height:1.45; color:#53657e; overflow-wrap:anywhere; }
+.crm-user-editor .crm-department-form { display:grid; gap:12px; }
+.crm-user-editor .crm-department-form textarea { resize:vertical; }
+.crm-user-editor .crm-cross-department-confirm { display:flex; align-items:flex-start; gap:10px; padding:12px 14px; border:1px solid #b3c9ed; border-radius:9px; background:#f1f6ff; }
+.crm-user-editor .crm-cross-department-confirm input { flex:none; margin-top:3px; width:16px; height:16px; }
+@media(max-width:500px) { .crm-user-editor .crm-department-header button { width:100%; } }

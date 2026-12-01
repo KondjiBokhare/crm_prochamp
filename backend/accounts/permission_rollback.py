@@ -40,6 +40,8 @@ def in_scope(change, incident):
 
 
 def valid_snapshot(target, value):
+    # Department-transfer evidence includes role; the access-only rollback must
+    # not restore pre-transfer privileges or change department.
     if not isinstance(value, dict) or set(value) != {'crm_permissions','approval_authorities','action_quota_limit'}:
         return False
     pages, grants, quota = value['crm_permissions'], value['approval_authorities'], value['action_quota_limit']

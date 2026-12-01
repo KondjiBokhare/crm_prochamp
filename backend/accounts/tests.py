@@ -206,7 +206,7 @@ class AccountRoleAccessTests(APITestCase):
         self.assertEqual(own_user.crm_permissions, [])
         self.assertEqual(own_user.role, User.Role.SALES)
 
-        # Organization Admins cannot change another staff member's role.
+        # A bare role PATCH cannot transfer an employee; dedicated reason and MFA are required.
         role_change = self.client.patch(
             f"/api/auth/staff/{own_user.pk}/",
             {"role": User.Role.MARKETING},

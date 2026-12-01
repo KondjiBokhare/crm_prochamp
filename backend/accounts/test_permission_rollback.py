@@ -4,11 +4,13 @@ from datetime import timedelta
 from unittest.mock import patch
 
 import pyotp
+from django.conf import settings
 from django.core.cache import cache
 from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
+from .action_quotas import redis_client
 from .incident_investigation import access_snapshot
 from .mfa_service import cipher
 from .models import (AuthSession, MfaLoginChallenge, Organization, PrivilegedAccountIncident,
@@ -16,11 +18,22 @@ from .models import (AuthSession, MfaLoginChallenge, Organization, PrivilegedAcc
 
 
 @override_settings(PLATFORM_ADMIN_ENABLED=True, ACTION_QUOTA_ENABLED=False,
+                   PLATFORM_LOGIN_LIMIT_ENABLED=True,
+                   PLATFORM_LOGIN_ACCOUNT_LIMIT=8, PLATFORM_LOGIN_PEER_LIMIT=30,
                    CACHES={'default':{'BACKEND':'django.core.cache.backends.locmem.LocMemCache'}})
 class PermissionRollbackTests(TestCase):
     password = 'Rollback-test-password!2408'
 
     def setUp(self):
+        # The pre-auth login limiter uses Redis directly, not Django's cache.
+        # PostgreSQL test rollback and cache.clear() cannot reset its budgets.
+        self.login_prefix = f'techgear:permission-rollback-test:{uuid.uuid4().hex}'
+        config = override_settings(ACTION_QUOTA_KEY_PREFIX=self.login_prefix)
+        config.enable()
+        self.addCleanup(config.disable)
+        self.login_redis = redis_client(settings.ACTION_QUOTA_REDIS_URL)
+        self.login_redis.ping()
+        self.addCleanup(self.remove_login_test_keys)
         cache.clear()
         self.clock = timezone.now()
         clock = patch('django.utils.timezone.now',side_effect=lambda:self.clock)
@@ -45,6 +58,13 @@ class PermissionRollbackTests(TestCase):
         self.checker=self.login(self.officer,'platform_security')
         self.maker_url=reverse('platform_admin:permission_rollback')
         self.checker_url=reverse('platform_security:permission_rollback')
+
+    def remove_login_test_keys(self):
+        # Delete only keys in this test's unique namespace, never the live
+        # sign-in counters or other tests' Redis data.
+        keys = list(self.login_redis.scan_iter(match=f'{self.login_prefix}:*'))
+        if keys:
+            self.login_redis.delete(*keys)
 
     def code(self,user):
         return pyotp.TOTP(self.seeds[user.pk]).generate_otp(int(self.clock.timestamp())//30)

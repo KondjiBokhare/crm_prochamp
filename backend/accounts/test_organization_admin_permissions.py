@@ -1,8 +1,11 @@
+from django.test import override_settings
+from .test_mfa_fixtures import VerifiedAdminWrites
 from rest_framework.test import APITestCase
 from .models import Organization, User
 
 
-class OrganizationAdminPermissionTests(APITestCase):
+@override_settings(ACTION_STEP_UP_REQUIRED=True, STAFF_TOTP_REQUIRED=True, ACTION_QUOTA_ENABLED=False)
+class OrganizationAdminPermissionTests(VerifiedAdminWrites, APITestCase):
     def setUp(self):
         self.org = Organization.objects.create(name="Tenant A")
         self.admin = User.objects.create_user(
@@ -14,7 +17,7 @@ class OrganizationAdminPermissionTests(APITestCase):
             email="staff@example.com", role=User.Role.OPERATIONS,
             organization=self.org, crm_permissions=["categories"],
         )
-        self.client.force_authenticate(self.admin)
+        self.authenticate_admin()
 
     def test_admin_can_list_users_but_not_business_resources(self):
         self.assertEqual(self.client.get("/api/auth/staff/").status_code, 200)
@@ -24,19 +27,20 @@ class OrganizationAdminPermissionTests(APITestCase):
                 self.assertEqual(self.client.post("/api/crm/" + path, {}, format="json").status_code, 403)
 
     def test_staff_can_access_assigned_business_page(self):
+        self.client.credentials()
         self.client.force_authenticate(self.staff)
         self.assertEqual(self.client.get("/api/crm/categories/").status_code, 200)
         self.assertEqual(self.client.get("/api/auth/staff/").status_code, 403)
 
     def test_admin_cannot_grant_administrative_page_to_staff(self):
-        response = self.client.patch(f"/api/auth/staff/{self.staff.pk}/", {"permissions": ["userManagement"]}, format="json")
+        response = self.admin_write("patch", f"/api/auth/staff/{self.staff.pk}/", {"permissions": ["userManagement"]})
         self.assertEqual(response.status_code, 400)
         self.staff.refresh_from_db()
         self.assertEqual(self.staff.crm_permissions, ["categories"])
 
     def test_admin_cannot_modify_peer_admin(self):
         peer = User.objects.create_user(email="peer@example.com", role=User.Role.ADMIN, organization=self.org, crm_permissions=["userManagement"])
-        response = self.client.patch(f"/api/auth/staff/{peer.pk}/", {"permissions": []}, format="json")
+        response = self.admin_write("patch", f"/api/auth/staff/{peer.pk}/", {"permissions": []})
         self.assertEqual(response.status_code, 403)
         peer.refresh_from_db()
         self.assertEqual(peer.crm_permissions, ["userManagement"])

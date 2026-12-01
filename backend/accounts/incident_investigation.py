@@ -42,6 +42,8 @@ def investigation_view(site):
                 # Do not display live configuration from a different tenant if a target moved.
                 live = User.objects.filter(pk=change.target_id, organization_id=incident.organization_id).first()
                 current = access_snapshot(live) if live else None
+                if current is not None and "role" in change.after:
+                    current["role"] = live.role
                 evidence.append({'change': change, 'current': current,
                                  'matches_after': current is not None and current == change.after})
             context.update(incident=incident, evidence=evidence, change_page=change_page,

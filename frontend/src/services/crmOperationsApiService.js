@@ -1,3 +1,4 @@
+import { departmentChangePayload } from "../auth/approvalAuthorities.js";
 import { ROLE_LABELS } from "../auth/roles";
 import { mapBackendRole } from "./authApi";
 
@@ -219,6 +220,7 @@ function mapStaffUser(record = {}) {
       role,
 
     active: record.is_active !== false,
+    departmentChangeAllowed: record.department_change_allowed === true,
 
     approvalAuthorities: record.approval_authorities || {},
     actionQuotaLimit: record.action_quota_limit ?? null,
@@ -293,9 +295,18 @@ export async function updateApiStaffUser(
     {
       method: "PATCH",
       actionOtp: input.actionOtp,
-      body: { permissions, ...(input.approvalAuthorities === undefined ? {} : { approval_authorities: input.approvalAuthorities }), ...(input.actionQuotaLimit === undefined ? {} : { action_quota_limit: input.actionQuotaLimit }) },
+      body: { permissions, ...(input.crossDepartmentConfirmed === true ? {cross_department_confirmed:true} : {}), ...(input.approvalAuthorities === undefined ? {} : { approval_authorities: input.approvalAuthorities }), ...(input.actionQuotaLimit === undefined ? {} : { action_quota_limit: input.actionQuotaLimit }) },
     }
   );
 
+  return mapStaffUser(updated);
+}
+
+export async function changeApiStaffDepartment(id, input, authenticatedRequest) {
+  assertAuthenticatedRequest(authenticatedRequest);
+  const updated = await authenticatedRequest(`/api/auth/staff/${encodeURIComponent(id)}/`, {
+    method:"PATCH", actionOtp:input.actionOtp,
+    body:departmentChangePayload(input.expectedRole,input.role,input.reason),
+  });
   return mapStaffUser(updated);
 }

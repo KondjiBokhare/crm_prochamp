@@ -29,7 +29,7 @@ ACCOUNT_ROLE_ACCESS = {
             "GET /api/auth/role-access/",
             "GET /api/auth/staff/ (own organization; requires userManagement)",
             "POST /api/auth/staff-invitations/ (own organization; requires userManagement)",
-            "GET, PUT, PATCH /api/auth/staff/{id}/ (own organization; requires userManagement; not own role)",
+            "GET, PATCH /api/auth/staff/{id}/ (own organization; requires userManagement; not self or privileged targets; department transfer is separate)",
         ],
     },
     "CUSTOMER": {"allowed": ["GET /api/auth/me/", "GET /api/auth/role-access/"]},

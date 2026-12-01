@@ -14,9 +14,10 @@ import {
   listApiStaffUsers,
   inviteApiStaffUser,
   updateApiStaffUser,
+  changeApiStaffDepartment,
 } from "../../services/crmOperationsApiService";
 
-import { APPROVAL_MODULE_ROLES, APPROVAL_STAGES } from "../../auth/approvalAuthorities.js";
+import { APPROVAL_MODULE_ROLES, APPROVAL_STAGES, eligibleApprovalModule, isCrossDepartment, newCrossDepartmentAssignments, ORDINARY_ROLES } from "../../auth/approvalAuthorities.js";
 import { CRM_ROLES, ROLE_LABELS } from "../../auth/roles";
 import { approvalCoverage, eligibleLiveApprovalModules, recommendedPages, replaceSuggestedPages, singleModuleDraft } from "../../auth/permissionRecommendations.js";
 import "../../styles/permission-recommendations.css";
@@ -68,6 +69,13 @@ function UserManagement() {
 
   const [form, setForm] = useState(blankForm);
   const [actionOtp, setActionOtp] = useState("");
+  const [transferMode, setTransferMode] = useState(false);
+  const [newDepartment, setNewDepartment] = useState("");
+  const [transferReason, setTransferReason] = useState("");
+  const [crossConfirmation, setCrossConfirmation] = useState("");
+  const crossAssignments = newCrossDepartmentAssignments(form.role, form.approvalAuthorities, editing?.approvalAuthorities);
+  const crossKey = JSON.stringify(crossAssignments);
+  const crossConfirmed = crossAssignments.length > 0 && crossConfirmation === crossKey;
   const [presetModule, setPresetModule] = useState("");
   const [presetStage, setPresetStage] = useState("");
   const recommended = recommendedPages(form.role);
@@ -148,6 +156,7 @@ function UserManagement() {
     if (!isOrganizationAdmin) return;
 
     setEditing(null);
+    setTransferMode(false);setNewDepartment("");setTransferReason("");setCrossConfirmation("");
     setActionOtp("");
     setPresetModule("");
     setPresetStage("");
@@ -168,6 +177,7 @@ function UserManagement() {
     }
 
     setEditing(record);
+    setTransferMode(false);setNewDepartment("");setTransferReason("");setCrossConfirmation("");
     setActionOtp("");
     setPresetModule("");
     setPresetStage("");
@@ -237,19 +247,25 @@ function UserManagement() {
 
     try {
       if (editing) {
-        // Organization Admin updates permissions only.
+        // Transfer is a separate write; never carry permission drafts with it.
         if (!isOrganizationAdmin) {
           throw new Error(
             "You are not allowed to update this account."
           );
         }
 
+        if (transferMode) {
+          await changeApiStaffDepartment(editing.id, {expectedRole:editing.backendRole || editing.role, role:newDepartment, reason:transferReason, actionOtp}, authenticatedRequest);
+          setNotice(`Department changed for ${editing.name}. Sessions revoked; assign new permissions separately.`);
+        } else {
+        if (crossAssignments.length && !crossConfirmed) throw new Error("Confirm the cross-department assignments.");
         await updateApiStaffUser(
           editing.id,
           {
             actionOtp,
             permissions: form.permissions,
             approvalAuthorities: form.approvalAuthorities,
+            crossDepartmentConfirmed: crossConfirmed,
             actionQuotaLimit: form.actionQuotaLimit === "" ? null : Number(form.actionQuotaLimit),
           },
           authenticatedRequest
@@ -258,6 +274,7 @@ function UserManagement() {
         setNotice(
           `Permissions updated for ${editing.name}.`
         );
+        }
       } else {
         if (!isOrganizationAdmin) {
           throw new Error("Only organization administrators can invite staff.");
@@ -303,7 +320,7 @@ function UserManagement() {
   }
 
   const editorTitle = editing
-    ? `Assign permissions: ${editing.name}`
+    ? `${transferMode ? "Change department" : "Assign permissions"}: ${editing.name}`
     : "Invite staff member";
 
   return (
@@ -564,6 +581,17 @@ function UserManagement() {
               </div>
             )}
 
+            {editing && editing.departmentChangeAllowed && <div className="crm-department-header">
+              <div><small>Current department</small><strong>{ROLE_LABELS[editing.role] || editing.role}</strong></div>
+              <button type="button" disabled={busy} className="crm-button crm-button-secondary" onClick={()=>{setTransferMode(v=>!v);setNewDepartment("");setTransferReason("");setActionOtp("");setError("");setCrossConfirmation("");}}>{transferMode?"Back to permissions":"Change department"}</button>
+            </div>}
+            {transferMode ? <SectionCard title="Department transfer" className="crm-permission-section">
+              <div className="crm-permission-body crm-department-form">
+                <label className="crm-form-field">New department *<select required disabled={busy} value={newDepartment} onChange={e=>{setNewDepartment(e.target.value);setActionOtp("");}}><option value="">Choose department</option>{ORDINARY_ROLES.filter(role=>role!==editing.role).map(role=><option key={role} value={role}>{ROLE_LABELS[role] || role}</option>)}</select></label>
+                <label className="crm-form-field">Reason *<textarea rows={3} required maxLength={500} disabled={busy} value={transferReason} onChange={e=>setTransferReason(e.target.value)}/></label>
+                <div className="crm-permission-warning">Existing page access and approval authorities will be cleared. Sessions revoked; pending approvals involving this employee as Maker or Reviewer will be invalidated. Hourly quota is unchanged.</div>
+              </div>
+            </SectionCard> : <>
             {!editing && (
               <>
                 <div className="crm-form-grid crm-permission-identity">
@@ -652,17 +680,17 @@ function UserManagement() {
             {editing && (
               <SectionCard title="Approval authorities" className="crm-permission-section">
                 <div className="crm-permission-body crm-authority-grid">
-                  {Object.entries(APPROVAL_MODULE_ROLES).filter(([module, roles]) => roles.includes(form.role) && form.permissions.includes(module)).map(([module]) => (
+                  {Object.entries(APPROVAL_MODULE_ROLES).filter(([module, roles]) => eligibleApprovalModule(form.role,module) && form.permissions.includes(module)).map(([module]) => (
                     <label key={module} className="crm-form-field crm-authority-field">
                       <span>{PAGE_PERMISSION_LABELS[module] || module}</span>
                       <select disabled={busy || (!approvalCoverage(module) && !form.approvalAuthorities[module])} value={form.approvalAuthorities[module] || ""} onChange={(event) => setAuthority(module, event.target.value)}>
                         <option value="">No authority</option>
                         {APPROVAL_STAGES.filter(stage => approvalCoverage(module) || stage === form.approvalAuthorities[module]).map((stage) => <option key={stage} value={stage}>{stage}</option>)}
                       </select>
-                      <small>{module === "products" ? "Creation, bulk, details, status and pricing" : approvalCoverage(module) || "Workflow pending"}</small>
+                      <small>{isCrossDepartment(form.role,module) ? "Cross-department · " : ""}{module === "products" ? "Creation, bulk, details, status and pricing" : approvalCoverage(module) || "Workflow pending"}</small>
                     </label>
                   ))}
-                  {!Object.entries(APPROVAL_MODULE_ROLES).some(([module, roles]) => roles.includes(form.role) && form.permissions.includes(module)) && <small className="crm-permission-note">No eligible modules selected.</small>}
+                  {!Object.entries(APPROVAL_MODULE_ROLES).some(([module, roles]) => eligibleApprovalModule(form.role,module) && form.permissions.includes(module)) && <small className="crm-permission-note">No eligible modules selected.</small>}
                 </div>
               </SectionCard>
             )}
@@ -677,7 +705,9 @@ function UserManagement() {
                 </div>
               </SectionCard>
             )}
+            {editing && crossAssignments.length > 0 && <label className="crm-cross-department-confirm"><input type="checkbox" required disabled={busy} checked={crossConfirmed} onChange={e=>{setCrossConfirmation(e.target.checked?crossKey:"");setActionOtp("");}}/><span><strong>Confirm cross-department access</strong><small>{crossAssignments.map(([module,stage])=>`${PAGE_PERMISSION_LABELS[module] || module}: ${stage}`).join(" · ")}</small></span></label>}
             <div className="crm-permission-warning">Category, product, inventory and coupon approvals are enforced when enabled. Other modules remain pending.</div>
+            </>}
 
             <div className="crm-permission-confirm">
             <label className="crm-form-field crm-permission-otp">
@@ -703,12 +733,12 @@ function UserManagement() {
               <button
                 type="submit"
                 className="crm-button crm-button-primary"
-                disabled={busy}
+                disabled={busy || (transferMode ? !newDepartment || !transferReason.trim() : crossAssignments.length > 0 && !crossConfirmed)}
               >
                 {busy
                   ? "Saving..."
                   : editing
-                    ? "Save permissions"
+                    ? transferMode ? "Confirm department change" : "Save permissions"
                     : "Invite staff member"}
               </button>
             </div>

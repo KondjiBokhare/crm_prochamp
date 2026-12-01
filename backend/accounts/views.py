@@ -7,7 +7,7 @@ from django.utils import timezone
 
 from django.core import signing
 from django.core.exceptions import ValidationError as DjangoValidationError
-from .approval_authorities import effective_authorities, validate_authorities
+from .approval_authorities import effective_authorities, validate_authorities, is_cross_department, ORDINARY_ROLES
 
 from rest_framework import generics, status
 from rest_framework.decorators import api_view, authentication_classes, permission_classes, throttle_classes
@@ -290,9 +290,8 @@ class StaffUserDetailView(generics.RetrieveUpdateAPIView):
 
     Organization Admin:
         - Can view staff from their own organization.
-        - Can change only the CRM permissions of other staff.
-        - Cannot change staff roles, names, emails, passwords,
-          active status, or organization.
+        - Can change ordinary staff permissions and separately transfer departments.
+        - Cannot change names, emails, passwords, active status, or organization.
         - Cannot change their own permissions.
         - Cannot access staff from another organization.
 
@@ -362,15 +361,33 @@ class StaffUserDetailView(generics.RetrieveUpdateAPIView):
 
     def update(self, request, *args, **kwargs):
         from .action_mfa import require_action_mfa
-        denied = require_action_mfa(request, "staff_access_update")
+        if not isinstance(request.data, dict):
+            raise ValidationError({'detail': 'Expected an object.'})
+        role_change = 'role' in request.data
+        # The transfer is intentionally a distinct write, not an implicit permission edit.
+        if role_change:
+            if 'organization' in request.data:
+                raise PermissionDenied("Organization reassignment is forbidden.")
+            if set(request.data) != {'role', 'expected_role', 'role_change_reason'}:
+                raise ValidationError({'detail': 'Department transfer requires role, expected_role and role_change_reason only.'})
+        forced = role_change or 'cross_department_confirmed' in request.data
+        denied = require_action_mfa(request, "staff_department_change" if role_change else "staff_access_update", force=forced)
         if denied is not None:
             return denied
         with transaction.atomic():
+            if role_change:
+                # Same organization-first lock order as business approvals.
+                Organization.objects.select_for_update().get(pk=request.user.organization_id)
             actor = User.objects.select_for_update().get(pk=request.user.pk)
             if (not actor.is_active or actor.security_locked_at or actor.role != User.Role.ADMIN
                     or actor.organization_id != request.user.organization_id or actor.is_superuser
                     or "userManagement" not in (actor.crm_permissions or [])):
                 raise PermissionDenied("Administrative authority changed.")
+            if forced:
+                auth = request.auth if isinstance(request.auth, dict) else {}
+                if not auth.get('sid') or not AuthSession.objects.filter(pk=auth['sid'], user=actor,
+                        revoked_at__isnull=True, expires_at__gt=timezone.now(), mfa_verified_at__isnull=False).exists():
+                    raise PermissionDenied('A live authenticator session is required.')
             return super().update(request, *args, **kwargs)
 
     def perform_update(self, serializer):
@@ -390,8 +407,18 @@ class StaffUserDetailView(generics.RetrieveUpdateAPIView):
                     "Organization Admins cannot change a user's organization."
                 )
 
-            # Organization Admins can update permissions only.
-            if not changed_fields or not changed_fields <= {"crm_permissions", "approval_authorities", "action_quota_limit"}:
+            # Organization Admins cannot modify their own account or peer admins.
+            if serializer.instance.pk == actor.pk:
+                raise ValidationError({'detail': 'You cannot change your own permissions.'})
+            if serializer.instance.role == User.Role.ADMIN:
+                raise PermissionDenied('Organization Admin accounts are managed through platform provisioning.')
+            if 'role' in changed_fields:
+                from .staff_department import change_department
+                change_department(self.request, serializer.instance, serializer.validated_data)
+                return
+
+            allowed = {"crm_permissions", "approval_authorities", "action_quota_limit", "cross_department_confirmed"}
+            if not changed_fields or not changed_fields <= allowed or changed_fields == {'cross_department_confirmed'}:
                 raise ValidationError({
                     "detail": (
                         "Organization Admins can only update "
@@ -399,18 +426,11 @@ class StaffUserDetailView(generics.RetrieveUpdateAPIView):
                     )
                 })
 
-            # Organization Admins cannot change their own permissions.
-            if serializer.instance.pk == actor.pk:
-                raise ValidationError({
-                    "detail": "You cannot change your own permissions."
-                })
-
-            if serializer.instance.role == User.Role.ADMIN:
-                raise PermissionDenied("Organization Admin accounts are managed through platform provisioning.")
-
             target = serializer.instance
+            if target.role not in ORDINARY_ROLES or target.is_staff or target.is_superuser:
+                raise PermissionDenied('Only ordinary staff access may be edited.')
             pages = serializer.validated_data.get("crm_permissions", target.crm_permissions)
-            if "userManagement" in pages:
+            if "userManagement" in pages or "storefrontSettings" in pages:
                 raise ValidationError({"permissions": "Staff cannot be granted administrative access."})
             from .incident_investigation import access_snapshot
             from .models import StaffAccessChange
@@ -422,6 +442,15 @@ class StaffUserDetailView(generics.RetrieveUpdateAPIView):
                 grants = validate_authorities(target, grants, pages)
             except DjangoValidationError as exc:
                 raise ValidationError({"approval_authorities": exc.messages}) from exc
+            confirmation = serializer.validated_data.pop('cross_department_confirmed', False)
+            new_cross = {module: stage for module, stage in grants.items()
+                         if is_cross_department(target.role, module) and before.get(module) != stage}
+            if new_cross and confirmation is not True:
+                raise ValidationError({'approval_authorities': 'Confirm cross-department approval assignments explicitly.'})
+            if new_cross:
+                from .staff_department import eligible_target
+                if not eligible_target(target):
+                    raise PermissionDenied('Protected or inactive staff cannot receive cross-department grants.')
             user = serializer.save(approval_authorities=grants)
 
             if user.organization_id:
@@ -435,7 +464,7 @@ class StaffUserDetailView(generics.RetrieveUpdateAPIView):
                     "UPDATE",
                     "User",
                     user.pk,
-                    f"Updated CRM permissions and approval authorities for user {user.pk}: {before} -> {grants}. Hourly quota override: {previous_quota} -> {user.action_quota_limit}.",
+                    f"Updated CRM permissions and approval authorities for user {user.pk}: {before} -> {grants}. Hourly quota override: {previous_quota} -> {user.action_quota_limit}. Cross-department assignments: {new_cross}.",
                 )
 
 
