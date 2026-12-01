@@ -47,7 +47,7 @@ class Command(BaseCommand):
         parser.add_argument('--email', required=True)
 
     def handle(self, *args, **options):
-        if (settings.SETTINGS_MODULE != 'config.local_settings' or not settings.DEBUG
+        if (settings.SETTINGS_MODULE not in {'config.local_settings', 'config.local_postgres_settings'} or not settings.DEBUG
                 or settings.EMAIL_BACKEND != 'django.core.mail.backends.filebased.EmailBackend'):
             raise CommandError('This command is restricted to the local file-mail development environment.')
         email = options['email'].strip().lower()

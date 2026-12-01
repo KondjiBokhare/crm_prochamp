@@ -1,0 +1,37 @@
+"""Isolated Docker PostgreSQL development settings; never use in production.
+
+Intentionally does not accept DATABASE_URL or a configurable database host.
+The old SQLite database and its local settings are left untouched.
+"""
+import os
+import base64
+import hashlib
+from .local_settings import *  # noqa: F403,F401
+
+_password = os.getenv('TECHGEAR_LOCAL_PG_PASSWORD')
+if not _password:
+    raise RuntimeError('Set TECHGEAR_LOCAL_PG_PASSWORD in this terminal first.')
+
+DATABASES = {'default': {
+    'ENGINE': 'django.db.backends.postgresql',
+    'HOST': '127.0.0.1',
+    'PORT': '55432',
+    'NAME': 'techgear_local',
+    'USER': 'techgear_local',
+    'PASSWORD': _password,
+    'CONN_MAX_AGE': 0,
+    'OPTIONS': {'sslmode': 'disable', 'connect_timeout': 5},
+    'TEST': {'NAME': 'techgear_local_test'},
+}}
+# Separate dev-only signing/encryption domains, so SQLite tokens and pending
+# enrollment secrets cannot be reused with a fresh PostgreSQL identity.
+SECRET_KEY = 'local-postgres-only-not-a-production-secret-v1'
+JWT_SIGNING_KEY = 'local-postgres-only-jwt-signing-key-not-production-v1'
+MFA_ENCRYPTION_KEY = base64.urlsafe_b64encode(
+    hashlib.sha256(b'techgear-local-postgres-totp-only').digest()
+).decode()
+EMAIL_FILE_PATH = BASE_DIR / 'local_mail_postgres'  # noqa: F405
+MEDIA_ROOT = BASE_DIR / 'media' / 'local-postgres'  # noqa: F405
+ACTION_QUOTA_REDIS_URL = 'redis://127.0.0.1:6380/0'
+ACTION_QUOTA_KEY_PREFIX = 'techgear:local-postgres:action-quota:v1'
+CATEGORY_CREATE_APPROVAL_REQUIRED = True
