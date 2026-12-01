@@ -1,0 +1,219 @@
+"""First explicitly allowlisted business operation: single category creation.
+
+All state transitions and their audit records commit together. A reviewer never
+executes a write. Final approval must revalidate the proposal and live grants.
+"""
+from datetime import timedelta
+
+from django.conf import settings
+from django.db import IntegrityError, transaction
+from django.utils import timezone
+from rest_framework import serializers
+from rest_framework.exceptions import APIException, NotFound, PermissionDenied, ValidationError
+from rest_framework.pagination import PageNumberPagination
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from accounts.action_mfa import require_action_mfa
+from accounts.approval_authorities import has_approval_authority, effective_authorities
+from accounts.models import AuthSession, Organization, User
+from accounts.permissions import HasCRMPagePermission
+from .models import BusinessApprovalRequest as Approval, Category
+from .services import create_audit_log
+from .storefront_utils import invalidate_storefront_cache
+
+MODULE = 'categories'
+ACTION = 'CREATE'
+
+
+class ApprovalConflict(APIException):
+    status_code = 409
+    default_detail = 'This proposal is no longer eligible for the requested action.'
+
+
+def require_category_workflow():
+    if settings.CATEGORY_CREATE_APPROVAL_REQUIRED:
+        raise ApprovalConflict('Category creation requires Maker submission, Reviewer verification and final Approver approval. Use /api/crm/approvals/categories/.')
+
+
+class StrictSerializer(serializers.Serializer):
+    def to_internal_value(self, data):
+        if not isinstance(data, dict) or set(data) - set(self.fields):
+            raise ValidationError('Unexpected input fields.')
+        return super().to_internal_value(data)
+
+
+class CategoryProposal(StrictSerializer):
+    name = serializers.CharField(max_length=60)
+    iconKey = serializers.CharField(max_length=32, allow_blank=True, default='package')
+    active = serializers.BooleanField(default=True)
+
+
+class SubmitProposal(StrictSerializer):
+    payload = CategoryProposal()
+    reason = serializers.CharField(max_length=500)
+
+
+class Decision(StrictSerializer):
+    decision = serializers.ChoiceField(choices=('verify', 'approve', 'reject'))
+    note = serializers.CharField(max_length=500)
+
+
+def _eligible(user, org_id, stage):
+    return bool(user and not user.security_locked_at and not user.security_recovery_approver
+                and has_approval_authority(user, organization_id=org_id, module=MODULE, stage=stage))
+
+
+def _stage(user):
+    if user.security_locked_at or user.security_recovery_approver:
+        return None
+    return effective_authorities(user).get(MODULE)
+
+
+def _live_actor(request, users, org_id, stage):
+    actor = users.get(request.user.pk)
+    if not _eligible(actor, org_id, stage):
+        raise PermissionDenied('Live approval authority is required.')
+    auth = request.auth if isinstance(request.auth, dict) else {}
+    if not auth.get('sid') or not AuthSession.objects.filter(
+        pk=auth['sid'], user=actor, revoked_at__isnull=True,
+        expires_at__gt=timezone.now(), mfa_verified_at__isnull=False,
+    ).exists():
+        raise PermissionDenied('A live authenticator session is required.')
+    return actor
+
+
+def _users(*ids):
+    return {u.pk: u for u in User.objects.select_for_update().filter(pk__in=[i for i in ids if i]).order_by('pk')}
+
+
+def _scope(request):
+    return Approval.objects.filter(organization_id=request.user.organization_id, module=MODULE, action=ACTION)
+
+
+def _output(row):
+    return {key: getattr(row, key) for key in (
+        'id', 'module', 'action', 'payload', 'maker_id', 'maker_reason', 'reviewer_id', 'review_note',
+        'reviewed_at', 'approver_id', 'approval_note', 'decided_at', 'status', 'result_id', 'created_at', 'expires_at')}
+
+
+def _audit(row, actor, note, action='UPDATE'):
+    create_audit_log(row.organization, actor, action, 'BusinessApprovalRequest', row.pk, note)
+
+
+def _validate_payload(payload, org_id):
+    serializer = CategoryProposal(data=payload)
+    serializer.is_valid(raise_exception=True)
+    data = dict(serializer.validated_data)
+    if Category.objects.filter(organization_id=org_id, name__iexact=data['name']).exists():
+        raise ApprovalConflict('A category with this name already exists.')
+    return data
+
+
+class CategoryApprovalView(APIView):
+    permission_classes = [HasCRMPagePermission]
+    crm_page_permission = MODULE
+
+    def initial(self, request, *args, **kwargs):
+        if not settings.CATEGORY_CREATE_APPROVAL_REQUIRED:
+            raise NotFound()
+        super().initial(request, *args, **kwargs)
+        if not _stage(request.user):
+            raise PermissionDenied('Category approval authority is required.')
+
+    def get(self, request):
+        stage = _stage(request.user)
+        rows = _scope(request)
+        if stage == 'MAKER':
+            rows = rows.filter(maker=request.user)
+        elif stage == 'REVIEWER':
+            rows = rows.filter(status=Approval.Status.PENDING_REVIEW, expires_at__gt=timezone.now()).exclude(maker=request.user)
+        elif stage == 'APPROVER':
+            rows = rows.filter(status=Approval.Status.PENDING_APPROVAL, reviewer__isnull=False, expires_at__gt=timezone.now()).exclude(maker=request.user).exclude(reviewer=request.user)
+        else:
+            raise PermissionDenied()
+        paginator = PageNumberPagination()
+        paginator.page_size = 25
+        page = paginator.paginate_queryset(rows.order_by('-created_at', '-pk'), request, view=self)
+        return paginator.get_paginated_response([_output(row) for row in page])
+
+    def post(self, request):
+        if _stage(request.user) != 'MAKER':
+            raise PermissionDenied('Only a Maker may submit a proposal.')
+        serializer = SubmitProposal(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        denied = require_action_mfa(request, 'category-proposal-submit', force=True)
+        if denied is not None:
+            return denied
+        with transaction.atomic():
+            org = Organization.objects.select_for_update().get(pk=request.user.organization_id)
+            actor = _live_actor(request, _users(request.user.pk), org.pk, 'MAKER')
+            payload = _validate_payload(serializer.validated_data['payload'], org.pk)
+            now = timezone.now()
+            # Serialized by the tenant lock; case-insensitive duplicate pending names.
+            candidates = _scope(request).filter(status__in=[Approval.Status.PENDING_REVIEW, Approval.Status.PENDING_APPROVAL], expires_at__gt=now)
+            if candidates.filter(payload__name__iexact=payload['name']).exists():
+                raise ApprovalConflict('A live proposal already exists for this category name.')
+            row = Approval.objects.create(organization=org, module=MODULE, action=ACTION,
+                payload=payload, maker=actor, maker_reason=serializer.validated_data['reason'], expires_at=now + timedelta(hours=24))
+            _audit(row, actor, 'Maker submitted category creation proposal.', 'CREATE')
+        return Response(_output(row), status=201)
+
+
+class CategoryApprovalDecisionView(CategoryApprovalView):
+    def get(self, request, pk):
+        raise NotFound()
+
+    def post(self, request, pk):
+        stage = _stage(request.user)
+        if stage not in ('REVIEWER', 'APPROVER'):
+            raise PermissionDenied('Only a Reviewer or Approver may decide.')
+        serializer = Decision(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        decision, note = serializer.validated_data['decision'], serializer.validated_data['note']
+        if decision not in ({'verify', 'reject'} if stage == 'REVIEWER' else {'approve', 'reject'}):
+            raise ValidationError('Decision is not available for this stage.')
+        # Avoid disclosing other tenant IDs or unverified proposals to approvers.
+        expected = Approval.Status.PENDING_REVIEW if stage == 'REVIEWER' else Approval.Status.PENDING_APPROVAL
+        if not _scope(request).filter(pk=pk, status=expected).exists():
+            raise NotFound()
+        denied = require_action_mfa(request, 'category-proposal-decision', force=True)
+        if denied is not None:
+            return denied
+        with transaction.atomic():
+            org = Organization.objects.select_for_update().get(pk=request.user.organization_id)
+            row = _scope(request).select_for_update().filter(pk=pk).first()
+            if not row or row.status != expected or row.expires_at <= timezone.now():
+                raise ApprovalConflict()
+            users = _users(request.user.pk, row.maker_id, row.reviewer_id)
+            actor = _live_actor(request, users, org.pk, stage)
+            if actor.pk in (row.maker_id, row.reviewer_id):
+                raise PermissionDenied('Each stage requires a different person.')
+            now = timezone.now()
+            if decision != 'reject':
+                if not _eligible(users.get(row.maker_id), org.pk, 'MAKER'):
+                    raise ApprovalConflict('Maker authority is no longer valid.')
+                if stage == 'APPROVER' and not _eligible(users.get(row.reviewer_id), org.pk, 'REVIEWER'):
+                    raise ApprovalConflict('Reviewer authority is no longer valid.')
+                payload = _validate_payload(row.payload, org.pk)
+            if stage == 'REVIEWER':
+                row.reviewer, row.review_note, row.reviewed_at = actor, note, now
+                row.status = Approval.Status.REJECTED if decision == 'reject' else Approval.Status.PENDING_APPROVAL
+                if decision == 'reject':
+                    row.decided_at = now
+            else:
+                row.approver, row.approval_note, row.decided_at = actor, note, now
+                if decision == 'reject':
+                    row.status = Approval.Status.REJECTED
+                else:
+                    try:
+                        with transaction.atomic():
+                            category = Category.objects.create(organization=org, name=payload['name'], icon_key=payload['iconKey'], is_active=payload['active'])
+                    except IntegrityError:
+                        raise ApprovalConflict('Category creation conflicts with existing data.') from None
+                    create_audit_log(org, actor, 'CREATE', 'Category', category.pk, f'Created through approval request #{row.pk}.')
+                    row.result_id, row.status = category.pk, Approval.Status.APPLIED
+                    transaction.on_commit(lambda: invalidate_storefront_cache(org.pk), robust=True)
+            row.save()
+            _audit(row, actor, f'{stage} decision: {decision}.')
+        return Response(_output(row))

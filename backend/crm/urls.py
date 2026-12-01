@@ -7,6 +7,7 @@ at `/api/storefront/account/` by the project URL configuration.
 from django.urls import path
 
 from . import views
+from .business_approvals import CategoryApprovalView, CategoryApprovalDecisionView
 
 
 # Tenant CRM: customer records, interactions, orders, campaigns, reporting.
@@ -35,6 +36,8 @@ urlpatterns = [
     path("audit-logs/", views.AuditLogListView.as_view(), name="audit-log-list"),
 
     # Catalogue and inventory. GET product routes are public; writes are Management-only.
+    path("approvals/categories/", CategoryApprovalView.as_view(), name="category-approval-list"),
+    path("approvals/categories/<int:pk>/decision/", CategoryApprovalDecisionView.as_view(), name="category-approval-decision"),
     path("categories/", views.CategoryListCreateView.as_view(), name="category-list-create"),
     path("categories/<int:pk>/status/", views.CategoryStatusView.as_view(), name="category-status"),
     path("products/", views.ProductListCreateView.as_view(), name="product-list-create"),

@@ -1459,3 +1459,35 @@ class CrmSavedPaymentMethod(models.Model):
 
     def __str__(self):
         return f"{self.label} ({self.method_type})"
+
+class BusinessApprovalRequest(models.Model):
+    """Immutable proposal plus server-owned decisions; no arbitrary write executor."""
+    class Status(models.TextChoices):
+        PENDING_REVIEW = 'PENDING_REVIEW', 'Pending review'
+        PENDING_APPROVAL = 'PENDING_APPROVAL', 'Pending approval'
+        REJECTED = 'REJECTED', 'Rejected'
+        APPLIED = 'APPLIED', 'Applied'
+
+    organization = models.ForeignKey(Organization, on_delete=models.PROTECT)
+    module = models.CharField(max_length=32)
+    action = models.CharField(max_length=32)
+    payload = models.JSONField()
+    maker = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='+')
+    maker_reason = models.CharField(max_length=500)
+    reviewer = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='+', null=True, blank=True)
+    review_note = models.CharField(max_length=500, blank=True)
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    approver = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='+', null=True, blank=True)
+    approval_note = models.CharField(max_length=500, blank=True)
+    decided_at = models.DateTimeField(null=True, blank=True)
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.PENDING_REVIEW)
+    result_id = models.PositiveBigIntegerField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField()
+
+    class Meta:
+        indexes = [models.Index(fields=['organization', 'module', 'status', 'created_at'], name='crm_approval_queue_idx')]
+        constraints = [
+            models.CheckConstraint(condition=models.Q(reviewer__isnull=True) | ~models.Q(reviewer=models.F('maker')), name='crm_approval_distinct_review'),
+            models.CheckConstraint(condition=models.Q(approver__isnull=True) | (~models.Q(approver=models.F('maker')) & ~models.Q(approver=models.F('reviewer')) & models.Q(reviewer__isnull=False)), name='crm_approval_distinct_final'),
+        ]

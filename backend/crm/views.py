@@ -1017,6 +1017,8 @@ class CategoryListCreateView(generics.ListCreateAPIView):
         return queryset.order_by("name")
 
     def create(self, request, *args, **kwargs):
+        from .business_approvals import require_category_workflow
+        require_category_workflow()
         organization = _require_organization(request)
 
         # Accept either one category object or a list of categories.
