@@ -372,6 +372,8 @@ ACTION_QUOTA_TOTAL_LIMIT = 25
 ACTION_QUOTA_ACTION_LIMITS = {}
 # Fixed server-side reserve for tenant security decisions, independent of business overrides.
 EMERGENCY_ACTION_QUOTA_LIMIT = 25
+# Separate combined budget for authenticated platform control-plane writes.
+PLATFORM_ACTION_QUOTA_LIMIT = 25
 
 # HTTPS configuration for Render
 # --------------------------------------------------

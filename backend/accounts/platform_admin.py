@@ -1,19 +1,23 @@
 """Restricted platform control plane; no generic User or CRM model admin."""
+from functools import wraps
+
 from django import forms
 from django.conf import settings
 from django.contrib.admin import AdminSite, ModelAdmin
 from django.contrib.admin.forms import AdminAuthenticationForm
 from django.core.exceptions import ValidationError
-from django.http import Http404
+from django.http import Http404, JsonResponse
 from django.utils.decorators import method_decorator
 from django.views.decorators.csrf import csrf_protect
 from django.views.decorators.debug import sensitive_post_parameters
-from django.views.decorators.http import require_POST
+from django.views.decorators.http import require_POST, require_safe
 
 from .platform_mfa import (SESSION_KEY, SESSION_SECONDS, verify_platform_totp,
                            valid_platform_session, revoke_platform_session)
 
 from .models import Organization, User
+from .action_quotas import QuotaUnavailable
+from .platform_quotas import platform_quota_snapshot, platform_quota_error, reserve_platform_write
 
 
 def is_platform_identity(user, expected_role):
@@ -67,7 +71,8 @@ class PlatformAdminSite(AdminSite):
         from .staff_remediation import remediation_view
         from .staff_restoration import restoration_view
         from .temporary_admin import grant_view
-        return [path("temporary-admin/", self.admin_view(grant_view(self)), name="temporary_admin"),
+        return [path("action-quota/", self.admin_view(self.action_quota), name="action_quota"),
+                path("temporary-admin/", self.admin_view(grant_view(self)), name="temporary_admin"),
                 path("staff-restoration/", self.admin_view(restoration_view(self)), name="staff_restoration"),
                 path("staff-remediation/", self.admin_view(remediation_view(self)), name="staff_remediation"),
                 path("permission-rollback/", self.admin_view(rollback_view(self)), name="permission_rollback"),
@@ -75,6 +80,34 @@ class PlatformAdminSite(AdminSite):
                 path("incidents/", self.admin_view(incident_view(self)), name="privileged_incidents"),
                 path("credential-recovery/", self.admin_view(credentials_view(self)), name="privileged_credentials"),
                 path("account-unlock/", self.admin_view(unlock_view(self)), name="privileged_unlock")] + super().get_urls()
+
+    def admin_view(self, view, cacheable=False):
+        # Django's outer wrapper checks the live platform session and CSRF first.
+        # The exact logout method is exempt so exhaustion/outage cannot trap sessions.
+        if view == self.logout:
+            return super().admin_view(view, cacheable=cacheable)
+
+        @wraps(view)
+        def guarded(request, *args, **kwargs):
+            blocked = reserve_platform_write(request)
+            if blocked is not None:
+                return blocked
+            return view(request, *args, **kwargs)
+
+        return super().admin_view(guarded, cacheable=cacheable)
+
+    @method_decorator(require_safe)
+    def action_quota(self, request):
+        if not settings.ACTION_QUOTA_ENABLED:
+            response = JsonResponse({'enabled': False})
+        else:
+            try:
+                snapshot = platform_quota_snapshot(request.user.pk)
+            except QuotaUnavailable:
+                return platform_quota_error(503)
+            response = JsonResponse({'enabled': True, **snapshot})
+        response['Cache-Control'] = 'no-store'
+        return response
 
     def has_permission(self, request):
         return is_platform_identity(request.user, self.expected_role) and valid_platform_session(request, self.mfa_session_key)
