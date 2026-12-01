@@ -19,6 +19,11 @@ export function submitCategoryApproval(request, {name, iconKey, reason, otp}) {
   return request(BASE, {method: "POST", body: {payload: {name: name.trim(), iconKey, active: true}, reason: reason.trim()}, actionOtp: otp});
 }
 
+export function submitCategoryStatusApproval(request, {category, reason, otp}) {
+  if (!category || typeof category.active !== "boolean" || !Number.isSafeInteger(Number(category.id)) || Number(category.id) <= 0) throw new Error("Select a valid category.");
+  return request(BASE, {method: "POST", body: {action: "SET_STATUS", payload: {category_id: Number(category.id), expected_active: category.active, active: !category.active}, reason: reason.trim()}, actionOtp: otp});
+}
+
 export function allowedCategoryDecisions(stage, status) {
   if (stage === "REVIEWER" && status === "PENDING_REVIEW") return ["verify", "reject"];
   if (stage === "APPROVER" && status === "PENDING_APPROVAL") return ["approve", "reject"];

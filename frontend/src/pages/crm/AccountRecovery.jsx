@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Navigate } from "react-router-dom";
+import { RefreshCw, ShieldCheck, ShieldAlert, ClipboardCheck, KeyRound } from "lucide-react";
+import "../../styles/account-recovery.css";
 import AccountSecurityLocks from "../../components/crm/AccountSecurityLocks";
 import { useAuth } from "../../context/AuthContext";
 import { PageHeader, SectionCard, EmptyState, StatusBadge } from "../../components/crm/CrmUI";
@@ -33,30 +35,55 @@ export default function AccountRecovery() {
     } catch (err) { setError(err.message); }
     finally { setOtp(""); setBusy(false); }
   }
-  return <>
+  return <div className="crm-recovery-workspace">
     <PageHeader eyebrow="ACCOUNT SECURITY" title="Account Recovery" description={queue?.authority === "APPROVER" ? "Independent final security decisions" : "Verify employee identity through trusted company records before forwarding a request."} />
-    <SectionCard title="Recovery requests" subtitle="No account reset or access token is issued by this screen." action={<button type="button" onClick={load} disabled={busy}>Refresh</button>}>
-      {error && <p role="alert">{error}</p>}{notice && <p role="status">{notice}</p>}
-      {queue && !queue.requests.length && <EmptyState title="No requests" message="Your recovery queue is empty." />}
-      {queue?.requests.map(item => <div key={item.id} style={{padding: "16px 0", borderBottom: "1px solid #ddd"}}>
-        <strong>{item.email}</strong> · {item.role} <StatusBadge status={item.status} />
-        <p>Reference: {item.id} · {item.method}</p>
-        {item.security_incident_id && <p>Security lock incident #{item.security_incident_id} — authenticator replacement before separate unlock</p>}
-        <p>Mailbox verified: {new Date(item.verified_at).toLocaleString()} · Expires: {new Date(item.expires_at).toLocaleString()}</p>
-        {item.review_note && <p>Review: {item.review_note}</p>}{item.decision_note && <p>Decision: {item.decision_note}</p>}
-        {item.status === expected && <button type="button" disabled={busy} onClick={() => {setSelected(item); setNote(""); setOtp("");}}>Open request</button>}
-      </div>)}
+    <div className="recovery-overview">
+      <div className="recovery-overview-icon"><ShieldCheck size={25} aria-hidden="true" /></div>
+      <div className="recovery-overview-copy">
+        <span className="recovery-kicker">INDEPENDENT RECOVERY WORKFLOW</span>
+        <h2>{queue?.authority === "APPROVER" ? "Final security approval" : queue?.authority === "REVIEWER" ? "Identity verification" : "Recovery workspace"}</h2>
+        <p>Review evidence, record a decision and verify a fresh authenticator code. Recovery authorization does not itself unlock an account.</p>
+      </div>
+      {queue && <div className="recovery-overview-count"><strong>{queue.requests.filter(item => item.status === expected).length}</strong><span>Awaiting your decision</span></div>}
+    </div>
+    <SectionCard className="recovery-card" title="Recovery requests" subtitle="No account reset or access token is issued by this screen." action={<button className="recovery-button recovery-secondary" type="button" onClick={load} disabled={busy}><RefreshCw size={15} aria-hidden="true" /> Refresh</button>}>
+      <div className="recovery-card-body">
+        {error && <p className="recovery-feedback recovery-error" role="alert">{error}</p>}{notice && <p className="recovery-feedback recovery-success" role="status">{notice}</p>}
+        {!queue && !error && <p className="crm-loading" role="status">Loading recovery requests…</p>}
+        {queue && !queue.requests.length && <EmptyState title="No requests" message="Your recovery queue is empty." />}
+        <div className="recovery-list">
+          {queue?.requests.map(item => <article key={item.id} className={`recovery-record${selected?.id === item.id ? " recovery-record-selected" : ""}`}>
+            <div className="recovery-record-heading">
+              <div className="recovery-record-identity"><span className="recovery-record-icon"><KeyRound size={18} aria-hidden="true" /></span><div><strong>{item.email}</strong><p>{item.role} · Request #{item.id}</p></div></div>
+              <StatusBadge status={item.status} />
+            </div>
+            <dl className="recovery-facts">
+              <div><dt>Recovery method</dt><dd>{item.method}</dd></div>
+              <div><dt>Mailbox verified</dt><dd>{new Date(item.verified_at).toLocaleString()}</dd></div>
+              <div><dt>Expires</dt><dd>{new Date(item.expires_at).toLocaleString()}</dd></div>
+            </dl>
+            {item.security_incident_id && <p className="recovery-guidance"><ShieldAlert size={17} aria-hidden="true" /><span>Security lock incident #{item.security_incident_id} — authenticator replacement before separate unlock</span></p>}
+            {item.review_note && <p className="recovery-note"><strong>Review:</strong> {item.review_note}</p>}{item.decision_note && <p className="recovery-note"><strong>Decision:</strong> {item.decision_note}</p>}
+            {item.status === expected && <div className="recovery-actions"><button className="recovery-button recovery-primary" type="button" disabled={busy} onClick={() => {setSelected(item); setNote(""); setOtp("");}}><ClipboardCheck size={16} aria-hidden="true" /> Open request</button></div>}
+          </article>)}
+        </div>
+      </div>
     </SectionCard>
-    {selected && <SectionCard title={`Decision for ${selected.email}`} subtitle="Confirm independent identity evidence. Do not enter passwords, OTPs or identity-document numbers in notes.">
-      <label htmlFor="recovery-note">Verification evidence or rejection reason</label><br />
-      <textarea id="recovery-note" maxLength={500} value={note} onChange={e=>setNote(e.target.value)} disabled={busy} rows={4} style={{width:"100%"}} />
-      <label htmlFor="recovery-otp">Fresh authenticator code</label><br />
-      <input id="recovery-otp" type="password" inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={otp} onChange={e=>setOtp(e.target.value.replace(/\D/g,""))} disabled={busy}/>
-      <p>Use a new code; previously consumed codes cannot be reused.</p>
-      <button type="button" disabled={busy || !note.trim() || otp.length !== 6} onClick={()=>decide(action)}>{action === "VERIFY" ? "Verify and forward" : "Final approve"}</button>{" "}
-      <button type="button" disabled={busy || !note.trim() || otp.length !== 6} onClick={()=>decide("REJECT")}>Reject</button>{" "}
-      <button type="button" disabled={busy} onClick={()=>{setSelected(null);setOtp("");setNote("");}}>Cancel</button>
+    {selected && <SectionCard className="recovery-card recovery-decision" title={`Decision for ${selected.email}`} subtitle="Confirm independent identity evidence. Do not enter passwords, OTPs or identity-document numbers in notes.">
+      <div className="recovery-card-body recovery-form">
+        <div className="recovery-field"><label htmlFor="recovery-note">Verification evidence or rejection reason <span aria-hidden="true">*</span></label>
+          <textarea id="recovery-note" maxLength={500} value={note} onChange={e=>setNote(e.target.value)} disabled={busy} rows={4} placeholder="Describe the verified evidence or reason for rejection." />
+          <small className="recovery-character-count">{note.length}/500</small></div>
+        <div className="recovery-field"><label htmlFor="recovery-otp">Fresh authenticator code <span aria-hidden="true">*</span></label>
+          <input className="recovery-otp" id="recovery-otp" type="password" inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={otp} onChange={e=>setOtp(e.target.value.replace(/\D/g,""))} disabled={busy} placeholder="••••••" /></div>
+        <p className="recovery-guidance"><ShieldCheck size={18} aria-hidden="true" /><span>Use a new code; previously consumed codes cannot be reused.</span></p>
+        <div className="recovery-actions">
+          <button className="recovery-button recovery-secondary" type="button" disabled={busy} onClick={()=>{setSelected(null);setOtp("");setNote("");}}>Cancel</button>
+          <button className="recovery-button recovery-danger" type="button" disabled={busy || !note.trim() || otp.length !== 6} onClick={()=>decide("REJECT")}>Reject</button>
+          <button className="recovery-button recovery-primary" type="button" disabled={busy || !note.trim() || otp.length !== 6} onClick={()=>decide(action)}>{busy ? "Processing…" : action === "VERIFY" ? "Verify and forward" : "Final approve"}</button>
+        </div>
+      </div>
     </SectionCard>}
     <AccountSecurityLocks authenticatedRequest={authenticatedRequest} />
-  </>;
+  </div>;
 }

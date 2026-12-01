@@ -1077,6 +1077,8 @@ class CategoryStatusView(APIView):
     permission_classes = [HasCRMPagePermission]
 
     def patch(self, request, pk):
+        from .business_approvals import require_category_workflow
+        require_category_workflow()
         organization = _require_organization(request)
         category = get_object_or_404(Category, pk=pk, organization=organization)
         active = request.data.get("active")

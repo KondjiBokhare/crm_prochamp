@@ -187,3 +187,97 @@ class BusinessApprovalTests(APITestCase):
         self.assertEqual(reserve.call_args.kwargs['emergency'], False)
         self.assertEqual(reserve.call_args.args[1], 'category-approval-list:create')
         self.assertFalse(Approval.objects.exists())
+
+    def status_submit(self, category, actor=None, active=None, expected=None, **kwargs):
+        actor = actor or self.maker
+        return actor[1].post(self.url, {'action': 'SET_STATUS', 'payload': {
+            'category_id': category.pk,
+            'expected_active': category.is_active if expected is None else expected,
+            'active': not category.is_active if active is None else active,
+        }, 'reason': 'Catalogue visibility update'}, format='json',
+            HTTP_X_ACTION_OTP=kwargs.get('code', self.otp(actor)))
+
+    def test_direct_status_patch_cannot_bypass_approval(self):
+        category = Category.objects.create(organization=self.org, name='Existing')
+        reader = self.actor('status-reader', None)
+        for actor in (self.maker, self.reviewer, self.approver, reader):
+            response = actor[1].patch(f'{self.direct}{category.pk}/status/', {'active': False}, format='json')
+            self.assertEqual(response.status_code, 409, response.data)
+        category.refresh_from_db()
+        self.assertTrue(category.is_active)
+
+    def test_status_changes_only_after_final_approval_both_directions(self):
+        for active in (True, False):
+            category = Category.objects.create(organization=self.org, name=f'Existing {active}', is_active=active)
+            # Separate people/OTP counters for the second independent request.
+            if not active:
+                self.maker = self.actor('maker2', 'MAKER')
+                self.reviewer = self.actor('reviewer2', 'REVIEWER')
+                self.approver = self.actor('approver2', 'APPROVER')
+            response = self.status_submit(category)
+            self.assertEqual(response.status_code, 201, response.data)
+            row = response.data['id']
+            self.assertEqual(response.data['payload']['expected_active'], active)
+            self.assertEqual(self.approver[1].get(self.url).data['count'], 0)
+            category.refresh_from_db()
+            self.assertEqual(category.is_active, active)
+            self.verify(row)
+            category.refresh_from_db()
+            self.assertEqual(category.is_active, active)
+            response = self.decide(self.approver, row, 'approve')
+            self.assertEqual(response.status_code, 200, response.data)
+            self.assertEqual(response.data['result_id'], category.pk)
+            category.refresh_from_db()
+            self.assertEqual(category.is_active, not active)
+            self.assertEqual(self.decide(self.approver, row, 'approve').status_code, 404)
+        self.assertEqual(Category.objects.count(), 2)
+        self.assertEqual(AuditLog.objects.filter(entity_type='Category', action='UPDATE').count(), 2)
+
+    def test_status_rejection_does_not_change_category(self):
+        category = Category.objects.create(organization=self.org, name='Existing')
+        response = self.status_submit(category)
+        self.assertEqual(response.status_code, 201, response.data)
+        row = response.data['id']
+        self.verify(row)
+        self.assertEqual(self.decide(self.approver, row, 'reject').status_code, 200)
+        category.refresh_from_db()
+        self.assertTrue(category.is_active)
+
+    def test_status_stale_snapshot_blocks_final_approval(self):
+        category = Category.objects.create(organization=self.org, name='Existing')
+        response = self.status_submit(category)
+        self.assertEqual(response.status_code, 201, response.data)
+        row = response.data['id']
+        self.verify(row)
+        Category.objects.filter(pk=category.pk).update(updated_at=timezone.now() + timedelta(seconds=1))
+        self.assertEqual(self.decide(self.approver, row, 'approve').status_code, 409)
+        category.refresh_from_db()
+        self.assertTrue(category.is_active)
+        self.assertEqual(Approval.objects.get(pk=row).status, 'PENDING_APPROVAL')
+
+    def test_status_scope_duplicate_and_invalid_proposals(self):
+        category = Category.objects.create(organization=self.org, name='Existing')
+        foreign = Category.objects.create(organization=self.other, name='Foreign')
+        self.assertEqual(self.status_submit(foreign, code='').status_code, 403)
+        self.assertEqual(self.status_submit(foreign).status_code, 409)
+        maker2 = self.actor('status-maker2', 'MAKER')
+        maker3 = self.actor('status-maker3', 'MAKER')
+        maker4 = self.actor('status-maker4', 'MAKER')
+        self.assertEqual(self.status_submit(category, maker2, active=True).status_code, 400)
+        self.assertEqual(self.status_submit(category, maker3).status_code, 201)
+        self.assertEqual(self.status_submit(category, maker4).status_code, 409)
+        self.assertEqual(self.status_submit(category, self.reviewer).status_code, 403)
+        self.assertEqual(Approval.objects.count(), 1)
+
+    def test_status_audit_failure_rolls_back(self):
+        category = Category.objects.create(organization=self.org, name='Existing')
+        response = self.status_submit(category)
+        self.assertEqual(response.status_code, 201, response.data)
+        row = response.data['id']
+        self.verify(row)
+        with patch('crm.business_approvals.create_audit_log', side_effect=RuntimeError('Audit unavailable')):
+            with self.assertRaises(RuntimeError):
+                self.decide(self.approver, row, 'approve')
+        category.refresh_from_db()
+        self.assertTrue(category.is_active)
+        self.assertEqual(Approval.objects.get(pk=row).status, 'PENDING_APPROVAL')

@@ -23,3 +23,12 @@ test("only the matching stage can decide", () => {
 test("final decision targets approval endpoint, never direct creation", async () => {
   await decideCategoryApproval(async(path,opts)=>{assert.equal(path,"/api/crm/approvals/categories/7/decision/");assert.deepEqual(opts,{method:"POST",body:{decision:"approve",note:"Checked"},actionOtp:"123456"});}, {id:7,status:"PENDING_APPROVAL"},"APPROVER","approve"," Checked ","123456");
 });
+
+test("status proposal uses same approval queue and expected current status, never PATCH", async () => {
+  const {submitCategoryStatusApproval} = await import("./categoryApprovalService.js");
+  for (const active of [true,false]) await submitCategoryStatusApproval(async (path, options) => {
+    assert.equal(path, "/api/crm/approvals/categories/");
+    assert.deepEqual(options, {method:"POST",body:{action:"SET_STATUS",payload:{category_id:3,expected_active:active,active:!active},reason:"Visibility"},actionOtp:"123456"});
+  },{category:{id:3,active},reason:" Visibility ",otp:"123456"});
+  assert.throws(() => submitCategoryStatusApproval(() => assert.fail(),{category:{id:3},reason:"Visibility",otp:"123456"}));
+});

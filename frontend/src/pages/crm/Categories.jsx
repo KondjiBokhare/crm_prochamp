@@ -48,6 +48,7 @@ function Categories() {
   }
 
   async function toggle(category) {
+    if (!directCreate) return;
     try {
       await setCategoryStatus(category.id, !category.active, authenticatedRequest);
       setNotice(`Category “${category.name}” is now ${category.active ? "inactive" : "active"}.`);
@@ -70,9 +71,9 @@ function Categories() {
         <MetricCard label="Category source" value="Shared" note="Product forms and storefront use the same list" tone="purple" />
       </div>
       {crmCategoriesMode === "api" && !policy && <div className="crm-error-banner" role="status">{policyError || "Checking category approval policy…"} <button type="button" className="crm-button crm-button-secondary" onClick={() => setPolicyRefresh(v => v+1)}>Retry policy check</button></div>}
-      {policy?.enabled && policy.stage && <CategoryApprovalWorkspace key={`${user?.id}:${policy.stage}`} stage={policy.stage} request={authenticatedRequest} iconOptions={ICON_OPTIONS} onPolicyRefresh={() => setPolicyRefresh(v => v+1)}/>}
-      {policy?.enabled && !policy.stage && <SectionCard title="Read-only category creation" subtitle="Your account has no Maker, Reviewer or Approver authority for categories. Contact your Organization Admin."/>}
-      {policy?.enabled && <p className="crm-demo-notice">Approval currently covers category creation only. Category activation/deactivation is still a direct operation; its approval workflow is pending.</p>}
+      {policy?.enabled && policy.stage && <CategoryApprovalWorkspace key={`${user?.id}:${policy.stage}`} stage={policy.stage} request={authenticatedRequest} iconOptions={ICON_OPTIONS} categories={categories} onPolicyRefresh={() => setPolicyRefresh(v => v+1)}/>}
+      {policy?.enabled && !policy.stage && <SectionCard title="Read-only category management" subtitle="Your account has no Maker, Reviewer or Approver authority for categories. Contact your Organization Admin."/>}
+      {policy?.enabled && <p className="crm-demo-notice">Category creation and status changes require Maker submission, Reviewer verification and final approval.</p>}
       {directCreate && <SectionCard title="Add a category" subtitle="Create the category before selecting it while adding a product.">
         <form className="crm-category-create-form" onSubmit={handleCreate}>
           <label className="crm-form-field"><span>Category name *</span><input required maxLength={60} value={name} onChange={(event) => setName(event.target.value)} placeholder="e.g. Webcams" /></label>
@@ -80,10 +81,10 @@ function Categories() {
           <button className="crm-button crm-button-primary" type="submit"><Plus size={15}/> Add category</button>
         </form>
       </SectionCard>}
-      <SectionCard title="Existing categories" subtitle="Deactivate categories to hide them from customers. Existing products are not deleted." action={<span className="crm-result-count">{categories.length} categories</span>}>
+      <SectionCard title="Existing categories" subtitle="Inactive categories are hidden from customers. Existing products are not deleted. In approval mode, request status changes in the Maker workspace above." action={<span className="crm-result-count">{categories.length} categories</span>}>
         {categories.length === 0 ? <EmptyState title="No categories yet" message="Add a category to start managing your catalogue." /> : (
           <div className="crm-table-wrap"><table className="crm-table"><thead><tr><th>Category</th><th>Slug / ID</th><th>Status</th><th>Action</th></tr></thead><tbody>
-            {categories.map((category) => <tr key={category.id}><td><div className="crm-category-name"><span className="crm-category-icon"><Tag size={15}/></span><strong>{category.name}</strong></div></td><td><code>{category.id}</code></td><td><StatusBadge status={category.active ? "Active" : "Inactive"}/></td><td><button className="crm-button crm-button-secondary crm-button-small" type="button" onClick={() => toggle(category)}><Power size={13}/>{category.active ? "Deactivate" : "Activate"}</button></td></tr>)}
+            {categories.map((category) => <tr key={category.id}><td><div className="crm-category-name"><span className="crm-category-icon"><Tag size={15}/></span><strong>{category.name}</strong></div></td><td><code>{category.id}</code></td><td><StatusBadge status={category.active ? "Active" : "Inactive"}/></td><td>{directCreate ? <button className="crm-button crm-button-secondary crm-button-small" type="button" onClick={() => toggle(category)}><Power size={13}/>{category.active ? "Deactivate" : "Activate"}</button> : <span>{policy?.stage === "MAKER" ? "Request in workspace" : "Read only"}</span>}</td></tr>)}
           </tbody></table></div>
         )}
       </SectionCard>

@@ -1,4 +1,4 @@
-"""First explicitly allowlisted business operation: single category creation.
+"""Allowlisted category creation and activation/deactivation proposals.
 
 All state transitions and their audit records commit together. A reviewer never
 executes a write. Final approval must revalidate the proposal and live grants.
@@ -24,6 +24,7 @@ from .storefront_utils import invalidate_storefront_cache
 
 MODULE = 'categories'
 ACTION = 'CREATE'
+STATUS_ACTION = 'SET_STATUS'
 
 
 class ApprovalConflict(APIException):
@@ -33,7 +34,7 @@ class ApprovalConflict(APIException):
 
 def require_category_workflow():
     if settings.CATEGORY_CREATE_APPROVAL_REQUIRED:
-        raise ApprovalConflict('Category creation requires Maker submission, Reviewer verification and final Approver approval. Use /api/crm/approvals/categories/.')
+        raise ApprovalConflict('Category changes require Maker submission, Reviewer verification and final Approver approval. Use /api/crm/approvals/categories/.')
 
 
 class StrictSerializer(serializers.Serializer):
@@ -49,9 +50,23 @@ class CategoryProposal(StrictSerializer):
     active = serializers.BooleanField(default=True)
 
 
+class CategoryStatusProposal(StrictSerializer):
+    category_id = serializers.IntegerField(min_value=1)
+    active = serializers.BooleanField()
+    expected_active = serializers.BooleanField()
+
+
 class SubmitProposal(StrictSerializer):
-    payload = CategoryProposal()
+    action = serializers.ChoiceField(choices=(ACTION, STATUS_ACTION), default=ACTION)
+    payload = serializers.DictField()
     reason = serializers.CharField(max_length=500)
+
+    def validate(self, attrs):
+        cls = CategoryProposal if attrs['action'] == ACTION else CategoryStatusProposal
+        serializer = cls(data=attrs['payload'])
+        serializer.is_valid(raise_exception=True)
+        attrs['payload'] = dict(serializer.validated_data)
+        return attrs
 
 
 class Decision(StrictSerializer):
@@ -88,7 +103,7 @@ def _users(*ids):
 
 
 def _scope(request):
-    return Approval.objects.filter(organization_id=request.user.organization_id, module=MODULE, action=ACTION)
+    return Approval.objects.filter(organization_id=request.user.organization_id, module=MODULE, action__in=(ACTION, STATUS_ACTION))
 
 
 def _output(row):
@@ -108,6 +123,31 @@ def _validate_payload(payload, org_id):
     if Category.objects.filter(organization_id=org_id, name__iexact=data['name']).exists():
         raise ApprovalConflict('A category with this name already exists.')
     return data
+
+
+def _status_category(payload, org_id):
+    category = Category.objects.select_for_update().filter(
+        organization_id=org_id, pk=payload['category_id']).first()
+    if category is None:
+        raise ApprovalConflict('Category is no longer available in this organization.')
+    return category
+
+
+def _status_snapshot(payload, org_id):
+    category = _status_category(payload, org_id)
+    if category.is_active != payload['expected_active']:
+        raise ApprovalConflict('Category status changed. Refresh and submit a new proposal.')
+    if category.is_active == payload['active']:
+        raise ValidationError('Requested status must differ from current status.')
+    return {**payload, 'name': category.name, 'expected_updated_at': category.updated_at.isoformat()}
+
+
+def _validate_status_snapshot(payload, org_id):
+    category = _status_category(payload, org_id)
+    if (category.is_active != payload['expected_active'] or category.is_active == payload['active']
+            or category.name != payload['name'] or category.updated_at.isoformat() != payload['expected_updated_at']):
+        raise ApprovalConflict('Category changed since submission. A new proposal is required.')
+    return category
 
 
 class CategoryApprovalCapabilitiesView(APIView):
@@ -158,15 +198,19 @@ class CategoryApprovalView(APIView):
         with transaction.atomic():
             org = Organization.objects.select_for_update().get(pk=request.user.organization_id)
             actor = _live_actor(request, _users(request.user.pk), org.pk, 'MAKER')
-            payload = _validate_payload(serializer.validated_data['payload'], org.pk)
+            action = serializer.validated_data['action']
+            submitted = serializer.validated_data['payload']
+            payload = _validate_payload(submitted, org.pk) if action == ACTION else _status_snapshot(submitted, org.pk)
             now = timezone.now()
             # Serialized by the tenant lock; case-insensitive duplicate pending names.
             candidates = _scope(request).filter(status__in=[Approval.Status.PENDING_REVIEW, Approval.Status.PENDING_APPROVAL], expires_at__gt=now)
-            if candidates.filter(payload__name__iexact=payload['name']).exists():
+            if action == ACTION and candidates.filter(action=ACTION, payload__name__iexact=payload['name']).exists():
                 raise ApprovalConflict('A live proposal already exists for this category name.')
-            row = Approval.objects.create(organization=org, module=MODULE, action=ACTION,
+            if action == STATUS_ACTION and candidates.filter(action=STATUS_ACTION, payload__category_id=payload['category_id']).exists():
+                raise ApprovalConflict('A live status proposal already exists for this category.')
+            row = Approval.objects.create(organization=org, module=MODULE, action=action,
                 payload=payload, maker=actor, maker_reason=serializer.validated_data['reason'], expires_at=now + timedelta(hours=24))
-            _audit(row, actor, 'Maker submitted category creation proposal.', 'CREATE')
+            _audit(row, actor, f'Maker submitted category {action} proposal.', 'CREATE')
         return Response(_output(row), status=201)
 
 
@@ -205,7 +249,10 @@ class CategoryApprovalDecisionView(CategoryApprovalView):
                     raise ApprovalConflict('Maker authority is no longer valid.')
                 if stage == 'APPROVER' and not _eligible(users.get(row.reviewer_id), org.pk, 'REVIEWER'):
                     raise ApprovalConflict('Reviewer authority is no longer valid.')
-                payload = _validate_payload(row.payload, org.pk)
+                if row.action == ACTION:
+                    payload = _validate_payload(row.payload, org.pk)
+                else:
+                    category = _validate_status_snapshot(row.payload, org.pk)
             if stage == 'REVIEWER':
                 row.reviewer, row.review_note, row.reviewed_at = actor, note, now
                 row.status = Approval.Status.REJECTED if decision == 'reject' else Approval.Status.PENDING_APPROVAL
@@ -216,12 +263,19 @@ class CategoryApprovalDecisionView(CategoryApprovalView):
                 if decision == 'reject':
                     row.status = Approval.Status.REJECTED
                 else:
-                    try:
-                        with transaction.atomic():
-                            category = Category.objects.create(organization=org, name=payload['name'], icon_key=payload['iconKey'], is_active=payload['active'])
-                    except IntegrityError:
-                        raise ApprovalConflict('Category creation conflicts with existing data.') from None
-                    create_audit_log(org, actor, 'CREATE', 'Category', category.pk, f'Created through approval request #{row.pk}.')
+                    if row.action == ACTION:
+                        try:
+                            with transaction.atomic():
+                                category = Category.objects.create(organization=org, name=payload['name'], icon_key=payload['iconKey'], is_active=payload['active'])
+                        except IntegrityError:
+                            raise ApprovalConflict('Category creation conflicts with existing data.') from None
+                        create_audit_log(org, actor, 'CREATE', 'Category', category.pk, f'Created through approval request #{row.pk}.')
+                    else:
+                        before = category.is_active
+                        category.is_active = row.payload['active']
+                        category.save(update_fields=['is_active', 'updated_at'])
+                        create_audit_log(org, actor, 'UPDATE', 'Category', category.pk,
+                            f'Status changed {before} -> {category.is_active} through approval request #{row.pk}.')
                     row.result_id, row.status = category.pk, Approval.Status.APPLIED
                     transaction.on_commit(lambda: invalidate_storefront_cache(org.pk), robust=True)
             row.save()
