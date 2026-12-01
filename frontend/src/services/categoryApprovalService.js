@@ -15,13 +15,13 @@ export async function listCategoryApprovals(request, page = 1) {
   return data;
 }
 
-export function submitCategoryApproval(request, {name, iconKey, reason, otp}) {
-  return request(BASE, {method: "POST", body: {payload: {name: name.trim(), iconKey, active: true}, reason: reason.trim()}, actionOtp: otp});
+export function submitCategoryApproval(request, {name, iconKey, reason, otp, idempotencyKey}) {
+  return request(BASE, {method: "POST", body: {payload: {name: name.trim(), iconKey, active: true}, reason: reason.trim()}, actionOtp: otp, ...(idempotencyKey ? {idempotencyKey} : {})});
 }
 
-export function submitCategoryStatusApproval(request, {category, reason, otp}) {
+export function submitCategoryStatusApproval(request, {category, reason, otp, idempotencyKey}) {
   if (!category || typeof category.active !== "boolean" || !Number.isSafeInteger(Number(category.id)) || Number(category.id) <= 0) throw new Error("Select a valid category.");
-  return request(BASE, {method: "POST", body: {action: "SET_STATUS", payload: {category_id: Number(category.id), expected_active: category.active, active: !category.active}, reason: reason.trim()}, actionOtp: otp});
+  return request(BASE, {method: "POST", body: {action: "SET_STATUS", payload: {category_id: Number(category.id), expected_active: category.active, active: !category.active}, reason: reason.trim()}, actionOtp: otp, ...(idempotencyKey ? {idempotencyKey} : {})});
 }
 
 export function allowedCategoryDecisions(stage, status) {
@@ -30,7 +30,7 @@ export function allowedCategoryDecisions(stage, status) {
   return [];
 }
 
-export function decideCategoryApproval(request, row, stage, decision, note, otp) {
+export function decideCategoryApproval(request, row, stage, decision, note, otp, idempotencyKey) {
   if (!allowedCategoryDecisions(stage, row.status).includes(decision)) throw new Error("Decision is not available for this stage.");
-  return request(`${BASE}${encodeURIComponent(row.id)}/decision/`, {method: "POST", body: {decision, note: note.trim()}, actionOtp: otp});
+  return request(`${BASE}${encodeURIComponent(row.id)}/decision/`, {method: "POST", body: {decision, note: note.trim()}, actionOtp: otp, ...(idempotencyKey ? {idempotencyKey} : {})});
 }

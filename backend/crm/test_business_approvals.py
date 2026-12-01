@@ -1,4 +1,5 @@
 from datetime import timedelta
+import uuid
 from unittest.mock import patch
 
 import pyotp
@@ -10,7 +11,7 @@ from rest_framework.test import APIClient, APITestCase
 from accounts.mfa_service import cipher
 from accounts.models import Organization, TotpDevice, User
 from accounts.views import issue_session_tokens
-from .models import AuditLog, BusinessApprovalRequest as Approval, Category
+from .models import ApprovalActionReceipt, AuditLog, BusinessApprovalRequest as Approval, Category
 
 
 @override_settings(CATEGORY_CREATE_APPROVAL_REQUIRED=True, ACTION_QUOTA_ENABLED=False, STAFF_TOTP_REQUIRED=True)
@@ -281,3 +282,68 @@ class BusinessApprovalTests(APITestCase):
         category.refresh_from_db()
         self.assertTrue(category.is_active)
         self.assertEqual(Approval.objects.get(pk=row).status, 'PENDING_APPROVAL')
+
+
+    def keyed_submit(self, actor, key, name='Keyed category', code=None):
+        return actor[1].post(self.url, {'payload': {'name': name}, 'reason': 'Catalog expansion'}, format='json',
+            HTTP_IDEMPOTENCY_KEY=key, HTTP_X_ACTION_OTP=self.otp(actor) if code is None else code)
+
+    def keyed_decision(self, actor, row, key, decision, code=None):
+        return actor[1].post(f'{self.url}{row}/decision/', {'decision': decision, 'note': 'Checked'}, format='json',
+            HTTP_IDEMPOTENCY_KEY=key, HTTP_X_ACTION_OTP=self.otp(actor) if code is None else code)
+
+    def test_committed_submission_replay_does_not_repeat_mfa_or_audit(self):
+        key = str(uuid.uuid4())
+        first = self.keyed_submit(self.maker, key)
+        self.assertEqual(first.status_code, 201, first.data)
+        second = self.keyed_submit(self.maker, key, code='')
+        self.assertEqual(second.status_code, 201, second.data)
+        self.assertEqual(second['Idempotency-Replayed'], 'true')
+        self.assertEqual(second.data['id'], first.data['id'])
+        self.assertEqual(Approval.objects.count(), 1)
+        self.assertEqual(ApprovalActionReceipt.objects.count(), 1)
+        self.assertEqual(AuditLog.objects.filter(entity_type='BusinessApprovalRequest').count(), 1)
+
+    def test_key_reuse_with_changed_payload_is_conflict(self):
+        key = str(uuid.uuid4())
+        self.assertEqual(self.keyed_submit(self.maker, key).status_code, 201)
+        self.assertEqual(self.keyed_submit(self.maker, key, name='Different', code='').status_code, 409)
+        self.assertEqual(Approval.objects.count(), 1)
+
+    def test_receipt_is_scoped_and_requires_live_authority(self):
+        key = str(uuid.uuid4())
+        self.assertEqual(self.keyed_submit(self.maker, key).status_code, 201)
+        other = self.actor('other-maker-key', 'MAKER', self.other)
+        self.assertEqual(self.keyed_submit(other, key, code='').status_code, 403)
+        self.assertEqual(self.keyed_submit(other, key).status_code, 201)
+        User.objects.filter(pk=self.maker[0].pk).update(approval_authorities={})
+        self.assertEqual(self.keyed_submit(self.maker, key, code='').status_code, 403)
+        self.assertEqual(ApprovalActionReceipt.objects.count(), 2)
+
+    def test_final_decision_replay_never_reexecutes_category_write(self):
+        row = self.proposal()
+        self.verify(row)
+        key = str(uuid.uuid4())
+        first = self.keyed_decision(self.approver, row, key, 'approve')
+        self.assertEqual(first.status_code, 200, first.data)
+        second = self.keyed_decision(self.approver, row, key, 'approve', code='')
+        self.assertEqual(second.status_code, 200, second.data)
+        self.assertEqual(second['Idempotency-Replayed'], 'true')
+        self.assertEqual(second.data['result_id'], first.data['result_id'])
+        self.assertEqual(Category.objects.count(), 1)
+        self.assertEqual(AuditLog.objects.filter(entity_type='Category').count(), 1)
+        self.assertEqual(self.keyed_decision(self.approver, row, key, 'reject', code='').status_code, 409)
+
+    def test_invalid_key_and_failed_mfa_never_create_receipts(self):
+        self.assertEqual(self.keyed_submit(self.maker, 'invalid').status_code, 400)
+        self.assertEqual(self.keyed_submit(self.maker, str(uuid.uuid4()), code='').status_code, 403)
+        self.assertFalse(ApprovalActionReceipt.objects.exists())
+        self.assertFalse(Approval.objects.exists())
+
+    def test_receipt_failure_rolls_back_proposal_and_audit(self):
+        with patch('crm.business_approvals.record_receipt', side_effect=RuntimeError('Receipt unavailable')):
+            with self.assertRaises(RuntimeError):
+                self.keyed_submit(self.maker, str(uuid.uuid4()))
+        self.assertFalse(Approval.objects.exists())
+        self.assertFalse(ApprovalActionReceipt.objects.exists())
+        self.assertFalse(AuditLog.objects.filter(entity_type='BusinessApprovalRequest').exists())

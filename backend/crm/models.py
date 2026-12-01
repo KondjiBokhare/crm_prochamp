@@ -1491,3 +1491,16 @@ class BusinessApprovalRequest(models.Model):
             models.CheckConstraint(condition=models.Q(reviewer__isnull=True) | ~models.Q(reviewer=models.F('maker')), name='crm_approval_distinct_review'),
             models.CheckConstraint(condition=models.Q(approver__isnull=True) | (~models.Q(approver=models.F('maker')) & ~models.Q(approver=models.F('reviewer')) & models.Q(reviewer__isnull=False)), name='crm_approval_distinct_final'),
         ]
+
+class ApprovalActionReceipt(models.Model):
+    """A committed approval operation, scoped to actor and tenant."""
+    organization = models.ForeignKey(Organization, on_delete=models.PROTECT)
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='+')
+    key = models.UUIDField()
+    fingerprint = models.CharField(max_length=64)
+    approval = models.ForeignKey(BusinessApprovalRequest, on_delete=models.PROTECT, related_name='+')
+    response_status = models.PositiveSmallIntegerField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['organization', 'actor', 'key'], name='crm_approval_receipt_unique')]

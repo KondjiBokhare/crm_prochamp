@@ -335,7 +335,7 @@ AUTH_USER_MODEL = "accounts.User"
 # --------------------------------------------------
 
 from corsheaders.defaults import default_headers
-CORS_ALLOW_HEADERS = (*default_headers, "x-action-otp")
+CORS_ALLOW_HEADERS = (*default_headers, "x-action-otp", "idempotency-key")
 
 CORS_ALLOWED_ORIGINS = [
     "http://localhost:5173",

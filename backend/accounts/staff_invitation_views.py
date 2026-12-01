@@ -1,6 +1,8 @@
 from django.conf import settings
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.http import Http404
+from django.db import OperationalError
+from .db_contention import is_sqlite_write_contention
 from django.shortcuts import render, redirect
 from django.utils import timezone
 from django.views.decorators.cache import never_cache
@@ -76,6 +78,11 @@ def activate_staff(request):
             accept_staff_invitation(code=form.cleaned_data['code'], password=form.cleaned_data['password'])
         except DjangoValidationError as exc:
             form.add_error(None, exc)
+        except OperationalError as exc:
+            if not is_sqlite_write_contention(exc):
+                raise
+            form.add_error(None, 'Another request is using the database. Check whether activation succeeded, then retry once if necessary.')
+            return render(request, 'accounts/staff_activation.html', {'form': form}, status=409)
         else:
             request.session['staff_activated'] = True
             return redirect('staff-activated')

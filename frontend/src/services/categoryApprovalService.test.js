@@ -32,3 +32,24 @@ test("status proposal uses same approval queue and expected current status, neve
   },{category:{id:3,active},reason:" Visibility ",otp:"123456"});
   assert.throws(() => submitCategoryStatusApproval(() => assert.fail(),{category:{id:3},reason:"Visibility",otp:"123456"}));
 });
+
+
+test("write request identity survives retry but changes for new payload or intent", async () => {
+  const {createWriteRequestIdentity} = await import("./writeRequestIdentity.js");
+  let count = 0;
+  const tracker = createWriteRequestIdentity(() => `key-${++count}`);
+  assert.equal(tracker.keyFor("CREATE", ["Webcams", "Needed"]), "key-1");
+  assert.equal(tracker.keyFor("CREATE", ["Webcams", "Needed"]), "key-1");
+  assert.equal(tracker.keyFor("CREATE", ["Webcams", "Changed"]), "key-2");
+  assert.equal(tracker.keyFor("DECIDE", [7, "approve"]), "key-3");
+  tracker.clear();
+  assert.equal(tracker.keyFor("DECIDE", [7, "approve"]), "key-4");
+});
+test("all category writes forward the supplied request ID", async () => {
+  const {submitCategoryStatusApproval} = await import("./categoryApprovalService.js");
+  const key = "c34f28a1-9c29-4d94-9b59-51d7763e471a";
+  const request = async (path, options) => { assert.equal(options.idempotencyKey, key); assert.equal(options.actionOtp, "123456"); };
+  await submitCategoryApproval(request, {name:"Webcams",iconKey:"package",reason:"Needed",otp:"123456",idempotencyKey:key});
+  await submitCategoryStatusApproval(request, {category:{id:3,active:true},reason:"Visibility",otp:"123456",idempotencyKey:key});
+  await decideCategoryApproval(request, {id:7,status:"PENDING_APPROVAL"}, "APPROVER", "approve", "Checked", "123456", key);
+});

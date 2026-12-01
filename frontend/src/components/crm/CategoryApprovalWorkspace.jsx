@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { ClipboardCheck, FilePlus2, RefreshCw, ShieldCheck } from "lucide-react";
 import "../../styles/category-approval.css";
 import { EmptyState, SectionCard, StatusBadge } from "./CrmUI";
+import { createWriteRequestIdentity } from "../../services/writeRequestIdentity";
 import { emitCategoriesChanged } from "../../services/siteSettingsService";
 import { allowedCategoryDecisions, decideCategoryApproval, listCategoryApprovals, submitCategoryApproval, submitCategoryStatusApproval } from "../../services/categoryApprovalService";
 
@@ -26,6 +27,8 @@ export default function CategoryApprovalWorkspace({stage, request, iconOptions, 
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
+  const writeIdentity = useRef(null);
+  if (!writeIdentity.current) writeIdentity.current = createWriteRequestIdentity();
 
   useEffect(() => {
     let active = true;
@@ -46,16 +49,24 @@ export default function CategoryApprovalWorkspace({stage, request, iconOptions, 
     if (inFlight.current || (stage === "MAKER" && (operation === "CREATE" ? !name.trim() : !target)) || !note.trim() || !/^[0-9]{6}$/.test(otp) || (stage !== "MAKER" && (!selected || !decision))) return;
     inFlight.current = true; setBusy(true); setError(""); setNotice("");
     try {
+      // Do not rotate the key on an ambiguous network failure or a fresh OTP retry.
+      const identityPayload = stage === "MAKER"
+        ? (operation === "CREATE" ? [name.trim(), iconKey, note.trim()] : [target.id, target.active, note.trim()])
+        : [selected.id, decision, note.trim()];
+      const idempotencyKey = writeIdentity.current.keyFor(`${stage}:${stage === "MAKER" ? operation : "decision"}`, identityPayload);
       const result = stage === "MAKER"
-        ? (operation === "CREATE" ? await submitCategoryApproval(request, {name, iconKey, reason: note, otp}) : await submitCategoryStatusApproval(request, {category: target, reason: note, otp}))
-        : await decideCategoryApproval(request, selected, stage, decision, note, otp);
+        ? (operation === "CREATE" ? await submitCategoryApproval(request, {name, iconKey, reason: note, otp, idempotencyKey}) : await submitCategoryStatusApproval(request, {category: target, reason: note, otp, idempotencyKey}))
+        : await decideCategoryApproval(request, selected, stage, decision, note, otp, idempotencyKey);
+      writeIdentity.current.clear();
       if (stage === "MAKER") { setName(""); setIconKey("package"); setCategoryId(""); }
       setNotice(`Request #${result.id}: ${result.status.replaceAll("_", " ")}.${result.status === "APPLIED" ? " Category change applied." : ""}`);
       if (result.status === "APPLIED") emitCategoriesChanged();
       refresh();
     } catch (err) {
-      setError(err.message || "Request failed. Refresh the queue before retrying.");
-      if (err.status === 404 || err.status === 409 || (err.status === 403 && !String(err.payload?.code || "").startsWith("step_up"))) { refresh(); emitCategoriesChanged(); onPolicyRefresh(); }
+      setError(err.status === 0 || err.status >= 500 || err.payload?.code === "write_contention"
+        ? "The outcome may be uncertain. Check the queue or retry the unchanged proposal with a fresh code; the same request ID will be used."
+        : err.message || "Request failed. Refresh the queue before retrying.");
+      if (err.status === 404 || (err.status === 409 && err.payload?.code !== "write_contention") || (err.status === 403 && !String(err.payload?.code || "").startsWith("step_up"))) { refresh(); emitCategoriesChanged(); onPolicyRefresh(); }
     } finally {
       setOtp(""); inFlight.current = false; setBusy(false);
     }

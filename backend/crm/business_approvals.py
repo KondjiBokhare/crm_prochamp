@@ -6,7 +6,7 @@ executes a write. Final approval must revalidate the proposal and live grants.
 from datetime import timedelta
 
 from django.conf import settings
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, OperationalError, transaction
 from django.utils import timezone
 from rest_framework import serializers
 from rest_framework.exceptions import APIException, NotFound, PermissionDenied, ValidationError
@@ -15,10 +15,12 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.action_mfa import require_action_mfa
+from accounts.db_contention import is_sqlite_write_contention
 from accounts.approval_authorities import has_approval_authority, effective_authorities
 from accounts.models import AuthSession, Organization, User
 from accounts.permissions import HasCRMPagePermission
 from .models import BusinessApprovalRequest as Approval, Category
+from .approval_idempotency import request_identity, find_receipt, record_receipt
 from .services import create_audit_log
 from .storefront_utils import invalidate_storefront_cache
 
@@ -150,6 +152,24 @@ def _validate_status_snapshot(payload, org_id):
     return category
 
 
+def _receipt_response(receipt):
+    # Return current committed state, not an old authorization or an OTP grant.
+    return Response(_output(receipt.approval), status=receipt.response_status,
+                    headers={'Idempotency-Replayed': 'true'})
+
+
+def _replay(request, stage, identity):
+    if identity is None:
+        return None
+    with transaction.atomic():
+        org = Organization.objects.select_for_update().get(pk=request.user.organization_id)
+        actor = _live_actor(request, _users(request.user.pk), org.pk, stage)
+        receipt = find_receipt(org.pk, actor.pk, identity)
+        if receipt:
+            return _receipt_response(receipt)
+    return None
+
+
 class CategoryApprovalCapabilitiesView(APIView):
     """Expose server-owned policy and effective stage, including read-only staff."""
     permission_classes = [HasCRMPagePermission]
@@ -163,6 +183,12 @@ class CategoryApprovalCapabilitiesView(APIView):
 class CategoryApprovalView(APIView):
     permission_classes = [HasCRMPagePermission]
     crm_page_permission = MODULE
+
+    def handle_exception(self, exc):
+        if isinstance(exc, OperationalError) and is_sqlite_write_contention(exc):
+            return Response({'detail': 'Database is busy. Refresh the queue and retry the same request.',
+                             'code': 'write_contention'}, status=409)
+        return super().handle_exception(exc)
 
     def initial(self, request, *args, **kwargs):
         if not settings.CATEGORY_CREATE_APPROVAL_REQUIRED:
@@ -192,12 +218,19 @@ class CategoryApprovalView(APIView):
             raise PermissionDenied('Only a Maker may submit a proposal.')
         serializer = SubmitProposal(data=request.data)
         serializer.is_valid(raise_exception=True)
+        identity = request_identity(request, 'categories:MAKER:submit', serializer.validated_data)
+        replay = _replay(request, 'MAKER', identity)
+        if replay is not None:
+            return replay
         denied = require_action_mfa(request, 'category-proposal-submit', force=True)
         if denied is not None:
             return denied
         with transaction.atomic():
             org = Organization.objects.select_for_update().get(pk=request.user.organization_id)
             actor = _live_actor(request, _users(request.user.pk), org.pk, 'MAKER')
+            receipt = find_receipt(org.pk, actor.pk, identity)
+            if receipt:
+                return _receipt_response(receipt)
             action = serializer.validated_data['action']
             submitted = serializer.validated_data['payload']
             payload = _validate_payload(submitted, org.pk) if action == ACTION else _status_snapshot(submitted, org.pk)
@@ -211,6 +244,7 @@ class CategoryApprovalView(APIView):
             row = Approval.objects.create(organization=org, module=MODULE, action=action,
                 payload=payload, maker=actor, maker_reason=serializer.validated_data['reason'], expires_at=now + timedelta(hours=24))
             _audit(row, actor, f'Maker submitted category {action} proposal.', 'CREATE')
+            record_receipt(org.pk, actor.pk, identity, row, 201)
         return Response(_output(row), status=201)
 
 
@@ -227,6 +261,10 @@ class CategoryApprovalDecisionView(CategoryApprovalView):
         decision, note = serializer.validated_data['decision'], serializer.validated_data['note']
         if decision not in ({'verify', 'reject'} if stage == 'REVIEWER' else {'approve', 'reject'}):
             raise ValidationError('Decision is not available for this stage.')
+        identity = request_identity(request, f'categories:{stage}:decision:{pk}', serializer.validated_data)
+        replay = _replay(request, stage, identity)
+        if replay is not None:
+            return replay
         # Avoid disclosing other tenant IDs or unverified proposals to approvers.
         expected = Approval.Status.PENDING_REVIEW if stage == 'REVIEWER' else Approval.Status.PENDING_APPROVAL
         if not _scope(request).filter(pk=pk, status=expected).exists():
@@ -236,6 +274,11 @@ class CategoryApprovalDecisionView(CategoryApprovalView):
             return denied
         with transaction.atomic():
             org = Organization.objects.select_for_update().get(pk=request.user.organization_id)
+            # Check a previously committed identical operation before testing the old stage.
+            receipt = find_receipt(org.pk, request.user.pk, identity)
+            if receipt:
+                _live_actor(request, _users(request.user.pk), org.pk, stage)
+                return _receipt_response(receipt)
             row = _scope(request).select_for_update().filter(pk=pk).first()
             if not row or row.status != expected or row.expires_at <= timezone.now():
                 raise ApprovalConflict()
@@ -280,4 +323,5 @@ class CategoryApprovalDecisionView(CategoryApprovalView):
                     transaction.on_commit(lambda: invalidate_storefront_cache(org.pk), robust=True)
             row.save()
             _audit(row, actor, f'{stage} decision: {decision}.')
+            record_receipt(org.pk, actor.pk, identity, row, 200)
         return Response(_output(row))
