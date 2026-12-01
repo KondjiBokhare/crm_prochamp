@@ -182,6 +182,7 @@ class InteractionSerializer(serializers.ModelSerializer):
 class OrderSerializer(serializers.ModelSerializer):
 
     customer_name = serializers.SerializerMethodField()
+    storefront_managed = serializers.SerializerMethodField()
     customer_email = serializers.EmailField(source="customer.email", read_only=True)
     customer_phone = serializers.CharField(source="customer.phone", read_only=True)
 
@@ -203,6 +204,7 @@ class OrderSerializer(serializers.ModelSerializer):
             "status",
             "order_date",
             "crm_data",
+            "storefront_managed",
             "organization",
             "created_at",
             "updated_at",
@@ -214,10 +216,15 @@ class OrderSerializer(serializers.ModelSerializer):
             "customer_email",
             "customer_phone",
             "crm_data",
+            "storefront_managed",
             "organization",
             "created_at",
             "updated_at",
         ]
+
+    def get_storefront_managed(self, obj):
+        details = obj.crm_data if isinstance(obj.crm_data, dict) else {}
+        return bool(obj.source_user_id or details.get("source") in ("storefront-api", "legacy-browser-demo", "secure-checkout-v1"))
 
     def get_customer_name(self, obj):
         return str(obj.customer)
@@ -1437,7 +1444,7 @@ class InventoryAdjustmentSerializer(serializers.Serializer):
     product_id = serializers.IntegerField(min_value=1)
     direction = serializers.ChoiceField(choices=[("ADD", "Add stock"), ("REMOVE", "Remove stock"), ("SET", "Set exact stock")])
     quantity = serializers.IntegerField(min_value=0, max_value=1_000_000)
-    movement_type = serializers.ChoiceField(choices=_StockMovement.MovementType.choices, default=_StockMovement.MovementType.ADJUSTMENT)
+    movement_type = serializers.ChoiceField(choices=[choice for choice in _StockMovement.MovementType.choices if not choice[0].startswith("CHECKOUT_")], default=_StockMovement.MovementType.ADJUSTMENT)
     reason = serializers.CharField(max_length=500, allow_blank=True, required=False, default="")
 
     def validate(self, attrs):

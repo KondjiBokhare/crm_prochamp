@@ -407,3 +407,7 @@ if os.getenv("RENDER"):
 
     SESSION_COOKIE_SECURE = not DEBUG
     CSRF_COOKIE_SECURE = not DEBUG
+
+# Fail closed until the order lifecycle is explicitly enabled. No live online gateway yet.
+SECURE_CHECKOUT_ENABLED = False
+CHECKOUT_RESERVATION_TEST_MODE = False

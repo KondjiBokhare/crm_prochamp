@@ -67,6 +67,10 @@ def _snapshot(submitted, org_id):
     product = Product.objects.select_for_update().filter(pk=submitted['product_id'], organization_id=org_id).first()
     if not product or product.updated_at != parse_datetime(submitted['expected_updated_at']) or product.stock != submitted['expected_stock']:
         raise ApprovalConflict('Product unavailable or stock/version changed. Refresh and submit a new proposal.')
+    # Stock now means available-to-sell. Freeze manual adjustments during a hold
+    # so a physical count cannot accidentally reintroduce reserved units.
+    if product.checkout_lines.filter(allocation__state='HELD').exists():
+        raise ApprovalConflict('Release or reconcile the active checkout reservation before a manual stock adjustment.')
     before, amount, direction = product.stock, submitted['quantity'], submitted['direction']
     after = before + amount if direction == 'ADD' else before - amount if direction == 'REMOVE' else amount
     delta = after - before

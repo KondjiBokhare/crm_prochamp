@@ -98,7 +98,7 @@ function Checkout() {
     : cartItems || [];
 
   const [paymentMethod, setPaymentMethod] =
-    useState("UPI");
+    useState("Cash on Delivery");
 
   const [address, setAddress] = useState({
     name: user?.name || "",

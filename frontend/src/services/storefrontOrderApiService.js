@@ -1,3 +1,4 @@
+import { checkoutPayload, checkoutIdentity } from "./checkoutRequest";
 import { getDemoOrders } from "./demoOrderService";
 
 const configuredOrdersMode = String(import.meta.env.VITE_STOREFRONT_ORDERS_MODE || "").trim().toLowerCase();
@@ -57,9 +58,10 @@ export function mapStorefrontOrder(raw = {}) {
     delivery: Number(details.delivery) || 0,
     demoOnly: Boolean(details.demoOnly),
     legacyImported: Boolean(details.legacyImported),
-    deliveryMessage: details.demoOnly ? "Imported browser demo order — no payment or shipment was processed." : "Order recorded in CRM. Payment and shipment are not connected yet.",
+    deliveryMessage: details.demoOnly ? "Imported browser demo order — no payment or shipment was processed." : details.source === "secure-checkout-v1" ? "Stock allocation recorded. No courier has been booked." : "Legacy order — payment and stock history require reconciliation.",
     statusHistory: Array.isArray(details.statusHistory) ? details.statusHistory : [],
     source: "django-api",
+    serverBacked: true,
     updatedAt: raw.updated_at || null,
   };
 }
@@ -76,18 +78,15 @@ export async function getStorefrontOrderById(orderNumber, authenticatedRequest) 
   return raw ? mapStorefrontOrder(raw) : null;
 }
 
-export async function createStorefrontOrder({ items = [], address = {}, paymentMethod = "Unknown", customerEmail = "", appliedCoupon = null }, authenticatedRequest) {
+export async function createStorefrontOrder(input, authenticatedRequest) {
   const request = requireRequest(authenticatedRequest);
-  const payload = await request(ORDERS_PATH, {
-    method: "POST",
-    body: {
-      items: (Array.isArray(items) ? items : []).map((item) => ({ id: Number(item.id), quantity: Number(item.quantity) || 1 })),
-      address: { ...address, email: customerEmail },
-      payment_method: String(paymentMethod || "Unknown"),
-      coupon_code: String(appliedCoupon?.code || ""),
-    },
-  });
-  return mapStorefrontOrder(payload);
+  const body = checkoutPayload(input);
+  const identity = await checkoutIdentity(body, input.customerEmail);
+  const payload = await request(ORDERS_PATH, { method: "POST", body, idempotencyKey: identity.key });
+  const order = mapStorefrontOrder(payload);
+  if (!order.id) throw new Error("Order response could not be verified. Retry the same checkout.");
+  identity.complete();
+  return order;
 }
 
 export async function importLegacyDemoOrders(authenticatedRequest, email = "") {

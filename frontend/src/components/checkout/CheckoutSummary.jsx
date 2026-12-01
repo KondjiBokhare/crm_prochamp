@@ -141,6 +141,7 @@ function CheckoutSummary({
               paymentMethod,
               customerEmail,
               appliedCoupon,
+              expectedTotal: total,
             },
             authenticatedRequest
           )
@@ -153,7 +154,7 @@ function CheckoutSummary({
           });
 
       try {
-        recordDemoPurchase(
+        if (!storefrontOrdersApiEnabled) recordDemoPurchase(
           cartItems,
           order.total,
           order.id
@@ -328,6 +329,7 @@ function CheckoutSummary({
         onClick={handlePlaceOrder}
         disabled={
           saving ||
+          (storefrontOrdersApiEnabled && paymentMethod !== "Cash on Delivery") ||
           couponBusy ||
           !cartItems.length ||
           Boolean(isBuyNow && directCoupon && !appliedCoupon)
@@ -341,14 +343,12 @@ function CheckoutSummary({
       </button>
 
       <p className="checkout-demo-note">
-        Your order will be recorded in the CRM in API mode.
-        No real payment is processed and no delivery is
-        booked yet.
+        {storefrontOrdersApiEnabled ? "The server verifies the total and allocates stock for cash on delivery. No online payment or courier booking occurs." : "Demo order only; no real payment or delivery."}
       </p>
 
       <div className="checkout-security">
         <ShieldCheck size={17} />
-        <span>Order details are shown for demonstration.</span>
+        <span>{storefrontOrdersApiEnabled ? "Server-validated local checkout." : "Order details are shown for demonstration."}</span>
       </div>
 
       <div className="checkout-security">

@@ -5,7 +5,7 @@ import OrderCard from "../../components/orders/OrderCard";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { getDemoOrders } from "../../services/demoOrderService";
 import { useAuth } from "../../context/AuthContext";
-import { getStorefrontOrders, importLegacyDemoOrders, storefrontOrdersApiEnabled } from "../../services/storefrontOrderApiService";
+import { getStorefrontOrders, storefrontOrdersApiEnabled } from "../../services/storefrontOrderApiService";
 
 const ORDER_FILTERS = ["All Orders", "Processing", "Shipped", "Delivered", "Cancelled", "Returned"];
 
@@ -56,21 +56,13 @@ function MyOrders() {
       setLoadError("Sign in with your registered customer account to load orders from the CRM.");
       return;
     }
-    let importError = "";
-    try {
-      // Import this account's older browser-only demo orders once/idempotently,
-      // then load the canonical rows that staff CRM Orders will also read.
-      await importLegacyDemoOrders(authenticatedRequest, user.email);
-    } catch (error) {
-      importError = `Older browser orders could not be synced: ${error.message || "API request failed."}`;
-    }
     try {
       const liveOrders = await getStorefrontOrders(authenticatedRequest);
       setOrders(liveOrders.map(toOrderCard));
-      setLoadError(importError);
+      setLoadError("");
     } catch (error) {
       setOrders([]);
-      setLoadError(error.message || importError || "Could not load orders from the CRM.");
+      setLoadError(error.message || "Could not load orders from the CRM.");
     }
   }, [user?.email, authenticatedRequest]);
 

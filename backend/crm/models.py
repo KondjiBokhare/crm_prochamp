@@ -1290,6 +1290,9 @@ class StockMovement(models.Model):
         DAMAGE = "DAMAGE", "Damaged / written off"
         RETURN = "RETURN", "Returned stock"
         COUNT_CORRECTION = "COUNT_CORRECTION", "Stock count correction"
+        CHECKOUT_COD = "CHECKOUT_COD", "Cash on delivery allocation"
+        CHECKOUT_HOLD = "CHECKOUT_HOLD", "Checkout stock reservation"
+        CHECKOUT_RELEASE = "CHECKOUT_RELEASE", "Expired reservation release"
 
     organization = models.ForeignKey(
         Organization, on_delete=models.CASCADE, related_name="stock_movements"
@@ -1504,3 +1507,38 @@ class ApprovalActionReceipt(models.Model):
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=['organization', 'actor', 'key'], name='crm_approval_receipt_unique')]
+
+
+class CheckoutAllocation(models.Model):
+    """Server-owned checkout identity and inventory allocation; never client editable."""
+    class State(models.TextChoices):
+        HELD = 'HELD', 'Reserved (unpaid)'
+        COMMITTED = 'COMMITTED', 'Allocated to order'
+        RELEASED = 'RELEASED', 'Reservation released'
+
+    organization = models.ForeignKey(Organization, on_delete=models.PROTECT)
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='+')
+    order = models.OneToOneField(Order, on_delete=models.PROTECT, related_name='checkout_allocation')
+    coupon = models.ForeignKey(DiscountCoupon, on_delete=models.PROTECT, null=True, blank=True)
+    key = models.UUIDField()
+    fingerprint = models.CharField(max_length=64)
+    state = models.CharField(max_length=12, choices=State.choices)
+    expires_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['organization', 'actor', 'key'], name='crm_checkout_identity_unique')]
+        indexes = [models.Index(fields=['state', 'expires_at'], name='crm_checkout_expiry_idx')]
+
+
+class CheckoutAllocationLine(models.Model):
+    allocation = models.ForeignKey(CheckoutAllocation, on_delete=models.PROTECT, related_name='lines')
+    product = models.ForeignKey(Product, on_delete=models.PROTECT, related_name='checkout_lines')
+    quantity = models.PositiveIntegerField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=['allocation', 'product'], name='crm_checkout_product_unique'),
+            models.CheckConstraint(condition=models.Q(quantity__gt=0), name='crm_checkout_quantity_positive'),
+        ]

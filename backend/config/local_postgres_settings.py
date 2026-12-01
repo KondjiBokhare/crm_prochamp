@@ -38,3 +38,6 @@ CATEGORY_CREATE_APPROVAL_REQUIRED = True
 # Enable the backend-only product pilot explicitly until the UI is integrated.
 PRODUCT_CREATE_APPROVAL_REQUIRED = os.getenv("LOCAL_PRODUCT_CREATE_APPROVAL_REQUIRED", "false").lower() in {"true", "1", "yes"}
 COUPON_APPROVAL_REQUIRED = os.getenv("LOCAL_COUPON_APPROVAL_REQUIRED", "false").lower() in {"true", "1", "yes"}
+
+SECURE_CHECKOUT_ENABLED = os.getenv("LOCAL_SECURE_CHECKOUT_ENABLED", "false").lower() in {"true", "1", "yes"}
+CHECKOUT_RESERVATION_TEST_MODE = os.getenv("LOCAL_CHECKOUT_RESERVATION_TEST_MODE", "false").lower() in {"true", "1", "yes"}

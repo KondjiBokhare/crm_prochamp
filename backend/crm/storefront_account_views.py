@@ -583,35 +583,28 @@ class StorefrontOrderListCreateView(APIView):
 
     @transaction.atomic
     def post(self, request):
+        from accounts.models import Organization
+        from .checkout_service import (validate_checkout, lookup_replay, check_new_checkout,
+                                       allocate_stock, CheckoutConflict)
+        data, key, digest = validate_checkout(request)
+        org = get_storefront_organization()
+        if org is None:
+            raise ValidationError({'detail': 'Storefront organization is not configured.'})
+        Organization.objects.select_for_update().get(pk=org.pk)
         organization, customer = _storefront_customer_context(request)
-        raw_items = request.data.get("items")
-        if not isinstance(raw_items, list) or not raw_items or len(raw_items) > 50:
-            raise ValidationError({"items": "Add between 1 and 50 products to the cart."})
-
-        address_raw = request.data.get("address")
-        if not isinstance(address_raw, dict):
-            raise ValidationError({"address": "A delivery address is required."})
-        address = {key: str(address_raw.get(key) or "").strip()[:250] for key in ("name", "phone", "line", "city", "type", "state", "postal_code", "country")}
-        if not address["name"] or not address["phone"] or not address["line"] or not address["city"]:
-            raise ValidationError({"address": "Name, phone, address line and city are required."})
-
-        seen = set()
+        existing = lookup_replay(organization, request.user, key, digest)
+        if existing:
+            response = Response(_storefront_order_payload(existing.order), status=status.HTTP_200_OK)
+            response['Idempotency-Replayed'] = 'true'
+            return response
+        online = check_new_checkout(organization, request.user, data['payment_method'])
+        address = dict(data['address'])
+        products = {}
         items = []
         list_subtotal = Decimal("0.00")
         item_payable = Decimal("0.00")
-        for row in raw_items:
-            if not isinstance(row, dict):
-                raise ValidationError({"items": "Each cart entry must be an object."})
-            try:
-                product_id = int(row.get("id", row.get("product_id")))
-                quantity = int(row.get("quantity", 1))
-            except (TypeError, ValueError):
-                raise ValidationError({"items": "Every cart item needs a valid product ID and quantity."})
-            if product_id in seen:
-                raise ValidationError({"items": "A product appears more than once in the cart."})
-            seen.add(product_id)
-            if quantity < 1 or quantity > 100:
-                raise ValidationError({"items": "Product quantity must be from 1 to 100."})
+        for row in data['items']:
+            product_id, quantity = row['id'], row['quantity']
             product = Product.objects.select_for_update().filter(
                 pk=product_id,
                 organization=organization,
@@ -623,7 +616,10 @@ class StorefrontOrderListCreateView(APIView):
                 raise ValidationError({"items": f"Product {product_id} is no longer available. Refresh your cart."})
             if product.stock < quantity:
                 raise ValidationError({"items": f"Only {product.stock} unit(s) of {product.name} are currently available."})
+            products[product.pk] = product
             price = _money(product.price)
+            if price <= 0:
+                raise ValidationError({"items": "A product has an invalid selling price."})
             mrp = max(price, _money(product.mrp if product.mrp is not None else price))
             list_subtotal += mrp * quantity
             item_payable += price * quantity
@@ -645,7 +641,7 @@ class StorefrontOrderListCreateView(APIView):
         discount = max(Decimal("0.00"), _money(list_subtotal - item_payable))
         delivery = Decimal("0.00") if item_payable >= Decimal("500.00") else Decimal("99.00")
 
-        coupon_code = str(request.data.get("coupon_code") or "").strip().upper()
+        coupon_code = data["coupon_code"]
         coupon_discount = Decimal("0.00")
         coupon = None
         if coupon_code:
@@ -653,11 +649,11 @@ class StorefrontOrderListCreateView(APIView):
                 organization=organization, code__iexact=coupon_code
             ).first()
             now = timezone.now()
-            if coupon is None or not coupon.is_active:
+            if coupon is None or not coupon.is_active or coupon.value <= 0 or coupon.discount_type not in DiscountCoupon.DiscountType.values or (coupon.discount_type == DiscountCoupon.DiscountType.PERCENT and (coupon.value > 100 or (coupon.max_discount is not None and coupon.max_discount <= 0))):
                 raise ValidationError({"coupon_code": "This coupon is unavailable or inactive."})
             if coupon.starts_at and now < coupon.starts_at:
                 raise ValidationError({"coupon_code": "This coupon is not active yet."})
-            if coupon.ends_at and now > coupon.ends_at:
+            if coupon.ends_at and now >= coupon.ends_at:
                 raise ValidationError({"coupon_code": "This coupon has expired."})
             if coupon.usage_limit is not None and coupon.used_count >= coupon.usage_limit:
                 raise ValidationError({"coupon_code": "This coupon has reached its usage limit."})
@@ -669,8 +665,10 @@ class StorefrontOrderListCreateView(APIView):
             coupon_discount = min(item_payable, _money(raw_discount))
 
         total = max(Decimal("0.00"), _money(item_payable + delivery - coupon_discount))
-        payment_method = str(request.data.get("payment_method") or "Unknown").strip()[:40]
-        payment_status = "Pay on delivery" if payment_method.lower() == "cash on delivery" else "Not processed — demo checkout"
+        if total > Decimal("9999999999.99") or total != data['expected_total']:
+            raise CheckoutConflict('Order total changed or exceeds supported range. Refresh your cart before retrying.')
+        payment_method = data['payment_method']
+        payment_status = 'Unpaid — local reservation test' if online else 'Pay on delivery'
         now = timezone.now()
         order_number = f"TG-{now:%y%m%d}-{uuid.uuid4().hex[:7].upper()}"
         details = {
@@ -686,7 +684,7 @@ class StorefrontOrderListCreateView(APIView):
             "total": float(total),
             "demoOnly": False,
             "legacyImported": False,
-            "source": "storefront-api",
+            "source": "secure-checkout-v1",
         }
         order = Order.objects.create(
             organization=organization,
@@ -694,16 +692,14 @@ class StorefrontOrderListCreateView(APIView):
             source_user=request.user,
             order_number=order_number,
             amount=total,
-            status=Order.OrderStatus.PROCESSING,
+            status=Order.OrderStatus.PENDING if online else Order.OrderStatus.CONFIRMED,
             order_date=now,
             crm_data=details,
         )
-        if coupon is not None:
-            coupon.used_count += 1
-            coupon.save(update_fields=["used_count", "updated_at"])
+        allocate_stock(order, request.user, products, data['items'], coupon, key, digest, online)
         _audit_storefront_action(
             request, "CREATE", "Order", order.pk,
-            f"Customer placed storefront order {order.order_number}.", organization=organization,
+            f"Customer created {'unpaid test reservation' if online else 'COD allocation'} {order.order_number}.", organization=organization,
         )
         return Response(_storefront_order_payload(order), status=status.HTTP_201_CREATED)
 
@@ -728,67 +724,8 @@ class StorefrontLegacyOrderImportView(APIView):
 
     @transaction.atomic
     def post(self, request):
-        organization, customer = _storefront_customer_context(request)
-        rows = request.data.get("orders")
-        if not isinstance(rows, list) or len(rows) > 100:
-            raise ValidationError({"orders": "Provide an array containing no more than 100 legacy orders."})
-        created = 0
-        duplicates = 0
-        skipped = 0
-        for raw in rows:
-            if not isinstance(raw, dict):
-                skipped += 1
-                continue
-            legacy_email = str(raw.get("customerEmail") or raw.get("customer_email") or "").strip().lower()
-            if legacy_email and legacy_email != request.user.email.strip().lower():
-                skipped += 1
-                continue
-            legacy_id = re.sub(r"[^A-Za-z0-9_-]", "", str(raw.get("id") or raw.get("order_number") or ""))[:50]
-            if not legacy_id:
-                skipped += 1
-                continue
-            existing = Order.objects.filter(organization=organization, order_number=legacy_id).first()
-            if existing:
-                if existing.customer_id == customer.pk and (existing.source_user_id in (None, request.user.pk)):
-                    if existing.source_user_id is None:
-                        existing.source_user = request.user
-                        existing.save(update_fields=["source_user"])
-                    duplicates += 1
-                else:
-                    skipped += 1
-                continue
-            details, total = _legacy_order_details(raw)
-            status_raw = str(raw.get("fulfillmentStatus") or raw.get("status") or "PROCESSING").upper()
-            if "CANCEL" in status_raw:
-                order_status = Order.OrderStatus.CANCELLED
-            elif "DELIVER" in status_raw:
-                order_status = Order.OrderStatus.DELIVERED
-            elif "SHIP" in status_raw:
-                order_status = Order.OrderStatus.SHIPPED
-            elif "CONFIRM" in status_raw:
-                order_status = Order.OrderStatus.CONFIRMED
-            elif "PENDING" in status_raw:
-                order_status = Order.OrderStatus.PENDING
-            else:
-                order_status = Order.OrderStatus.PROCESSING
-            date_raw = raw.get("createdAt") or raw.get("order_date")
-            order_date = parse_datetime(str(date_raw)) if date_raw else None
-            if order_date is None:
-                order_date = timezone.now()
-            elif timezone.is_naive(order_date):
-                order_date = timezone.make_aware(order_date, timezone.get_current_timezone())
-            order = Order.objects.create(
-                organization=organization,
-                customer=customer,
-                source_user=request.user,
-                order_number=legacy_id,
-                amount=total,
-                status=order_status,
-                order_date=order_date,
-                crm_data=details,
-            )
-            created += 1
-        return Response({"created": created, "duplicates": duplicates, "skipped": skipped}, status=status.HTTP_200_OK)
+        from .checkout_service import CheckoutConflict
+        raise CheckoutConflict("Legacy demo import is disabled; historical records remain available.")
 
 
 class StorefrontSupportTicketListCreateView(APIView):

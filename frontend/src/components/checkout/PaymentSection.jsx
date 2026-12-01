@@ -1,4 +1,5 @@
 import { CreditCard, Smartphone, WalletCards } from "lucide-react";
+import { storefrontOrdersApiEnabled } from "../../services/storefrontOrderApiService";
 
 const paymentMethods = [
   { id: "upi", value: "UPI", label: "UPI", description: "Google Pay, PhonePe, Paytm and more", icon: Smartphone },
@@ -6,15 +7,15 @@ const paymentMethods = [
   { id: "cod", value: "Cash on Delivery", label: "Cash on Delivery", description: "Demo selection; no courier is booked", icon: WalletCards },
 ];
 
-function PaymentSection({ selectedMethod = "UPI", onChange }) {
+function PaymentSection({ selectedMethod = "Cash on Delivery", onChange }) {
   return (
     <section className="checkout-section">
-      <div className="checkout-section-header"><div><span className="checkout-step">3</span><div><h2>Payment Method</h2><p>Choose a demo payment method. No real payment is taken.</p></div></div></div>
+      <div className="checkout-section-header"><div><span className="checkout-step">3</span><div><h2>Payment Method</h2><p>{storefrontOrdersApiEnabled ? "Cash on delivery is available for local checkout testing. Online payment is disabled." : "Demo only — no real payment is taken."}</p></div></div></div>
       <div className="payment-methods">
-        {paymentMethods.map(({ value, label, description, icon: Icon }) => <button type="button" key={value} aria-pressed={selectedMethod === value} className={`payment-method ${selectedMethod === value ? "selected" : ""}`} onClick={() => onChange(value)}>
+        {paymentMethods.map(({ value, label, description, icon: Icon }) => <button type="button" key={value} disabled={storefrontOrdersApiEnabled && value !== "Cash on Delivery"} aria-pressed={selectedMethod === value} className={`payment-method ${selectedMethod === value ? "selected" : ""}`} onClick={() => onChange(value)}>
           <span className="payment-radio"><span className={selectedMethod === value ? "payment-radio-dot" : ""}/></span>
           <span className="payment-icon"><Icon size={20}/></span>
-          <span className="payment-text"><strong>{label}</strong><small>{description}</small></span>
+          <span className="payment-text"><strong>{label}</strong><small>{storefrontOrdersApiEnabled ? value === "Cash on Delivery" ? "Pay on delivery; stock allocated after order submission" : "Unavailable until payment gateway integration" : description}</small></span>
         </button>)}
       </div>
     </section>

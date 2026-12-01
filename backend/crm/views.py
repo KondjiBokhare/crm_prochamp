@@ -405,6 +405,8 @@ class OrderDetailView(
 
 
     def perform_update(self, serializer):
+        from .checkout_service import protect_storefront_order
+        protect_storefront_order(serializer.instance)
         previous_status = serializer.instance.status
 
         order = serializer.save()
@@ -433,6 +435,8 @@ class OrderDetailView(
     def perform_destroy(self, instance):
         # Crm orders are a customer-visible audit trail; cancel/update them
         # rather than hard-deleting them from CRM.
+        from .checkout_service import protect_storefront_order
+        protect_storefront_order(instance)
         if instance.source_user_id:
             raise ValidationError({"detail": "Crm-created orders cannot be deleted. Update the order status to Cancelled instead."})
         customer = instance.customer
@@ -1224,6 +1228,10 @@ class ProductDetailView(generics.RetrieveUpdateAPIView):
     def update(self, request, *args, **kwargs):
         from .product_approvals import require_product_creation_workflow
         require_product_creation_workflow()
+        # A configuration change must not reopen stock editing during a test hold.
+        from .checkout_service import CheckoutConflict
+        if self.get_object().checkout_lines.filter(allocation__state='HELD').exists():
+            raise CheckoutConflict('Reconcile the checkout reservation before editing this product.')
         return super().update(request, *args, **kwargs)
 
     def perform_update(self, serializer):
@@ -3068,6 +3076,9 @@ class InventoryMovementsView(APIView):
                 Product.objects.select_for_update().filter(organization=organization),
                 pk=data["product_id"],
             )
+            from .checkout_service import CheckoutConflict
+            if product.checkout_lines.filter(allocation__state='HELD').exists():
+                raise CheckoutConflict('Reconcile the checkout reservation before adjusting stock.')
             before = int(product.stock)
             direction = data["direction"]
             amount = int(data["quantity"])
@@ -3559,6 +3570,8 @@ class OrderShipmentListCreateView(generics.ListCreateAPIView):
         if not organization:
             raise PermissionDenied("User is not assigned to an organization.")
         order = serializer.validated_data["order"]
+        from .checkout_service import protect_storefront_order
+        protect_storefront_order(order)
         if order.organization_id != organization.id:
             raise PermissionDenied("Order does not belong to your organization.")
         if order.status in {Order.OrderStatus.CANCELLED, Order.OrderStatus.REFUNDED}:
@@ -3579,6 +3592,9 @@ class OrderShipmentDetailView(generics.RetrieveUpdateAPIView):
 
 
     def perform_update(self, serializer):
+        from .checkout_service import protect_storefront_order
+        protect_storefront_order(serializer.instance.order)
+        protect_storefront_order(serializer.validated_data.get("order", serializer.instance.order))
         previous = serializer.instance.status
         shipment = serializer.save()
 
@@ -3697,6 +3713,8 @@ class OrderReturnRequestListCreateView(generics.ListCreateAPIView):
         if not organization:
             raise PermissionDenied("User is not assigned to an organization.")
         order = serializer.validated_data["order"]
+        from .checkout_service import protect_storefront_order
+        protect_storefront_order(order)
         if order.organization_id != organization.id:
             raise PermissionDenied("Order does not belong to your organization.")
         return_request = serializer.save(organization=organization, requested_by=user)
@@ -3722,6 +3740,8 @@ class OrderReturnRequestStatusView(_APIView):
             item = OrderReturnRequest.objects.select_related("order").get(pk=pk, organization=request.user.organization)
         except OrderReturnRequest.DoesNotExist:
             return _Response({"detail": "Return request not found."}, status=_Status.HTTP_404_NOT_FOUND)
+        from .checkout_service import protect_storefront_order
+        protect_storefront_order(item.order)
         next_status = str(request.data.get("status", "")).upper()
         previous = item.status
         if next_status != previous and next_status not in self.transitions.get(previous, set()):
