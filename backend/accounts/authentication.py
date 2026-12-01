@@ -71,8 +71,8 @@ class CustomJWTAuthentication(BaseAuthentication):
         ).first() if payload.get("sid") else None
         if session is None:
             raise AuthenticationFailed("Session expired or revoked. Please sign in again.")
-        from .mfa_service import mfa_required
-        if mfa_required(user) and not session.mfa_verified_at:
+        from .mfa_service import session_mfa_valid
+        if not session_mfa_valid(user, session):
             raise AuthenticationFailed("MFA sign-in required.")
 
         return (user, payload)

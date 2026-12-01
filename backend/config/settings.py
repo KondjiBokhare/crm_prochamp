@@ -39,6 +39,7 @@ if not SECRET_KEY:
 
 JWT_SIGNING_KEY = os.getenv("JWT_SIGNING_KEY")
 STAFF_TOTP_REQUIRED = os.getenv("STAFF_TOTP_REQUIRED", "false").lower() in {"true", "1", "yes"}
+CUSTOMER_EMAIL_OTP_REQUIRED = os.getenv("CUSTOMER_EMAIL_OTP_REQUIRED", "false").lower() in {"true", "1", "yes"}
 ACTION_STEP_UP_REQUIRED = os.getenv("ACTION_STEP_UP_REQUIRED", "true" if STAFF_TOTP_REQUIRED else "false").lower() in {"true", "1", "yes"}
 MFA_ENCRYPTION_KEY = os.getenv("MFA_ENCRYPTION_KEY", "")
 
@@ -66,6 +67,12 @@ BREAK_GLASS_ENABLED = os.getenv("BREAK_GLASS_ENABLED", "false").lower() in {"tru
 BREAK_GLASS_CODE_A_SHA256 = os.getenv("BREAK_GLASS_CODE_A_SHA256", "")
 BREAK_GLASS_CODE_B_SHA256 = os.getenv("BREAK_GLASS_CODE_B_SHA256", "")
 PLATFORM_ADMIN_ENABLED = os.getenv("PLATFORM_ADMIN_ENABLED", "false").lower() in {"true", "1", "yes"}
+# Public deployments are closed by default. Loopback is reserved for the
+# dedicated development/test settings, never an environment-selected mode.
+ADMIN_GATEWAY_MODE = "private" if os.getenv("ADMIN_GATEWAY_MODE") == "private" else "disabled"
+ADMIN_GATEWAY_HOST = os.getenv("ADMIN_GATEWAY_HOST", "").strip().lower()
+ADMIN_GATEWAY_TRUSTED_PEERS = env_csv("ADMIN_GATEWAY_TRUSTED_PEERS")
+ADMIN_GATEWAY_SECRET = os.getenv("ADMIN_GATEWAY_SECRET", "")
 STAFF_INVITATION_URL = os.getenv("STAFF_INVITATION_URL", "")
 ORGANIZATION_INVITATION_URL = os.getenv("ORGANIZATION_INVITATION_URL", "")
 
@@ -103,6 +110,7 @@ INSTALLED_APPS = [
 # --------------------------------------------------
 
 MIDDLEWARE = [
+    "config.admin_gateway.PrivateAdminGatewayMiddleware",
     "django.middleware.security.SecurityMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",
     "corsheaders.middleware.CorsMiddleware",

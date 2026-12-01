@@ -44,12 +44,12 @@ class PlatformLoginLimitTests(TestCase):
         if keys:
             self.redis.delete(*keys)
 
-    def attempt(self, client=None, *, url=None, email=None, password='incorrect', otp='123456', peer='192.0.2.1', **headers):
+    def attempt(self, client=None, *, url=None, email=None, password='incorrect', otp='123456', peer='127.0.0.2', **headers):
         return (client if client is not None else self.client).post(url or self.url,
             {'username': self.operator.email if email is None else email, 'password': password, 'otp': otp},
             REMOTE_ADDR=peer, **headers)
 
-    def request(self, email=None, peer='192.0.2.1'):
+    def request(self, email=None, peer='127.0.0.2'):
         return RequestFactory().post(self.url, {'username': self.operator.email if email is None else email}, REMOTE_ADDR=peer)
 
     def test_eighth_admitted_ninth_blocks_before_authentication(self):
@@ -67,9 +67,9 @@ class PlatformLoginLimitTests(TestCase):
 
     @override_settings(PLATFORM_LOGIN_ACCOUNT_LIMIT=2)
     def test_account_budget_shared_by_panels_browsers_and_normalized_names(self):
-        self.assertEqual(self.attempt(Client(), email=' PLATFORM@EXAMPLE.COM ', peer='192.0.2.10').status_code, 200)
-        self.assertEqual(self.attempt(Client(), url=self.security_url, peer='192.0.2.11').status_code, 200)
-        self.assertEqual(self.attempt(Client(), peer='192.0.2.12').status_code, 429)
+        self.assertEqual(self.attempt(Client(), email=' PLATFORM@EXAMPLE.COM ', peer='127.0.0.10').status_code, 200)
+        self.assertEqual(self.attempt(Client(), url=self.security_url, peer='127.0.0.11').status_code, 200)
+        self.assertEqual(self.attempt(Client(), peer='127.0.0.12').status_code, 429)
 
     @override_settings(PLATFORM_LOGIN_PEER_LIMIT=3)
     def test_peer_limit_blocks_rotating_names_and_spoofed_forwarded_headers(self):
@@ -77,7 +77,7 @@ class PlatformLoginLimitTests(TestCase):
             self.assertEqual(self.attempt(Client(), email=f'unknown{i}@example.com',
                 HTTP_X_FORWARDED_FOR=f'198.51.100.{i+1}').status_code, 200)
         self.assertEqual(self.attempt(Client(), HTTP_X_FORWARDED_FOR='203.0.113.1').status_code, 429)
-        self.assertEqual(self.attempt(Client(), peer='192.0.2.2', password=self.password,
+        self.assertEqual(self.attempt(Client(), peer='127.0.0.3', password=self.password,
             otp=pyotp.TOTP(self.seed).now()).status_code, 302)
 
     def test_ipv6_prefix_and_ipv4_mapped_address_normalization(self):
@@ -85,8 +85,8 @@ class PlatformLoginLimitTests(TestCase):
                          login_keys(self.request(peer='2001:db8:1:2::99'))[1])
         self.assertNotEqual(login_keys(self.request(peer='2001:db8:1:2::1'))[1],
                             login_keys(self.request(peer='2001:db8:1:3::1'))[1])
-        self.assertEqual(login_keys(self.request(peer='::ffff:192.0.2.1'))[1],
-                         login_keys(self.request(peer='192.0.2.1'))[1])
+        self.assertEqual(login_keys(self.request(peer='::ffff:127.0.0.2'))[1],
+                         login_keys(self.request(peer='127.0.0.2'))[1])
 
     @override_settings(PLATFORM_LOGIN_ACCOUNT_LIMIT=2)
     def test_success_counts_but_existing_session_is_not_revoked(self):

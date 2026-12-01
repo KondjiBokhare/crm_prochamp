@@ -236,7 +236,7 @@ try {
     }
     setAuthError("");
     const tokens = await loginWithDjango(email, password);
-    if (tokens.mfa_required) throw new Error("Use the shared sign-in page to complete authenticator verification.");
+    if (tokens.mfa_required) throw new Error("Use the shared sign-in page to complete verification.");
     saveApiTokens(tokens);
     try {
       const rawUser = await getDjangoCurrentUser(tokens.access);

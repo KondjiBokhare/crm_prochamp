@@ -102,10 +102,10 @@ def parse_refresh_token(raw_token):
 
 
 @transaction.atomic
-def issue_session_tokens(user, session=None, *, mfa_verified=False):
+def issue_session_tokens(user, session=None, *, mfa_verified=False, customer_email_verified=False):
     """Create a persisted session, or rotate tokens inside a locked session."""
     if session is None:
-        session = AuthSession.objects.create(user=user, expires_at=timezone.now() + REFRESH_TOKEN_LIFETIME, mfa_verified_at=timezone.now() if mfa_verified else None)
+        session = AuthSession.objects.create(user=user, expires_at=timezone.now() + REFRESH_TOKEN_LIFETIME, mfa_verified_at=timezone.now() if mfa_verified else None, customer_email_verified_at=timezone.now() if customer_email_verified else None)
     access = create_access_token(user, session)
     refresh = create_refresh_token(user, session)
     persist_refresh_token(user, refresh)
@@ -499,6 +499,9 @@ def custom_login(request):
 
     from .mfa_service import mfa_required, start_login_challenge
     if mfa_required(user):
+        if user.role == User.Role.CUSTOMER:
+            from .customer_email_login import start_customer_email_login
+            return start_customer_email_login(user)
         return start_login_challenge(user)
 
     with transaction.atomic():
@@ -587,8 +590,8 @@ def custom_refresh(request):
                 status=status.HTTP_403_FORBIDDEN,
             )
 
-        from .mfa_service import mfa_required
-        if mfa_required(user) and not session.mfa_verified_at:
+        from .mfa_service import session_mfa_valid
+        if not session_mfa_valid(user, session):
             return Response({"detail": "MFA sign-in required."}, status=status.HTTP_401_UNAUTHORIZED)
 
         # Revoke the old token so it cannot be reused.

@@ -152,6 +152,7 @@ class AuthSession(models.Model):
     expires_at = models.DateTimeField()
     revoked_at = models.DateTimeField(null=True, blank=True)
     mfa_verified_at = models.DateTimeField(null=True, blank=True)
+    customer_email_verified_at = models.DateTimeField(null=True, blank=True)
 
 
 class TotpDevice(models.Model):
@@ -499,3 +500,17 @@ class BreakGlassCodeUse(models.Model):
     digest = models.CharField(max_length=64, unique=True, editable=False)
     recovery = models.ForeignKey(PlatformOperatorRecovery, on_delete=models.PROTECT, related_name='break_glass_uses')
     used_at = models.DateTimeField(auto_now_add=True)
+
+
+class CustomerEmailLogin(models.Model):
+    """Single active email challenge and persistent per-account attempt budgets."""
+    user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='customer_email_login')
+    token_digest = models.CharField(max_length=64, unique=True, null=True, blank=True, editable=False)
+    code_digest = models.CharField(max_length=64, blank=True, default='', editable=False)
+    password_digest = models.CharField(max_length=64, blank=True, default='', editable=False)
+    expires_at = models.DateTimeField(null=True, blank=True)
+    sent_at = models.DateTimeField(null=True, blank=True)
+    send_window_started = models.DateTimeField(null=True, blank=True)
+    send_count = models.PositiveSmallIntegerField(default=0)
+    failure_window_started = models.DateTimeField(null=True, blank=True)
+    failure_count = models.PositiveSmallIntegerField(default=0)

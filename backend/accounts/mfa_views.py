@@ -9,6 +9,9 @@ from .mfa_service import complete_login_challenge
 @permission_classes([AllowAny])
 @throttle_classes([ScopedRateThrottle])
 def verify_mfa_login(request):
+    from .customer_email_login import customer_challenge_exists, verify_customer_email_login
+    if customer_challenge_exists(request.data.get('challenge')):
+        return verify_customer_email_login(request)
     from .recovery_reset import begin_replacement, complete_replacement
     if request.data.get('replacement_start') is True:
         return begin_replacement(request.data.get('challenge'))

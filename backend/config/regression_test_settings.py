@@ -8,6 +8,7 @@ ACTION_QUOTA_ENABLED = False
 
 # Existing password-only fixtures; dedicated MFA tests explicitly enable the policy.
 STAFF_TOTP_REQUIRED = False
+CUSTOMER_EMAIL_OTP_REQUIRED = False
 
 # Legacy non-MFA fixtures; dedicated action MFA tests enable this explicitly.
 ACTION_STEP_UP_REQUIRED = False

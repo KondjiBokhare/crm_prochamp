@@ -19,9 +19,12 @@ STORAGES = {**STORAGES, "staticfiles": {"BACKEND": "django.contrib.staticfiles.s
 EMAIL_PROVIDER = "smtp"
 EMAIL_BACKEND = "django.core.mail.backends.filebased.EmailBackend"
 EMAIL_FILE_PATH = BASE_DIR / "local_mail"
+# Never inherit a production frontend URL for local registration mail.
+FRONTEND_BASE_URL = "http://localhost:5173"
 ORGANIZATION_INVITATION_URL = "http://127.0.0.1:8000/organization-admin/activate/"
 STAFF_INVITATION_URL = "http://127.0.0.1:8000/staff/activate/"
 PLATFORM_ADMIN_ENABLED = True
+ADMIN_GATEWAY_MODE = "loopback"
 STOREFRONT_ORGANIZATION_ID = os.getenv("LOCAL_STOREFRONT_ORGANIZATION_ID") or None
 MEDIA_ROOT = BASE_DIR / "media" / "phase1-local"
 SESSION_COOKIE_SECURE = False
@@ -37,5 +40,6 @@ import base64
 import hashlib
 MFA_ENCRYPTION_KEY = base64.urlsafe_b64encode(hashlib.sha256(b"techgear-local-totp-only").digest()).decode()
 STAFF_TOTP_REQUIRED = True
+CUSTOMER_EMAIL_OTP_REQUIRED = True
 
 ACTION_STEP_UP_REQUIRED = True

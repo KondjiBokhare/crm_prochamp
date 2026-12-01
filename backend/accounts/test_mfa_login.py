@@ -104,6 +104,7 @@ class MfaLoginTests(APITestCase):
         self.assertEqual(self.client.get('/api/auth/me/', HTTP_AUTHORIZATION='Bearer ' + pair['access']).status_code, 401)
         self.assertEqual(self.client.post('/api/auth/refresh/', {'refresh': pair['refresh']}, format='json').status_code, 401)
 
+    @override_settings(CUSTOMER_EMAIL_OTP_REQUIRED=False)
     def test_customer_login_unchanged(self):
         self.user.role = 'CUSTOMER'
         self.user.save(update_fields=['role'])
