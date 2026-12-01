@@ -148,3 +148,34 @@ class PlatformOperatorRecoveryTests(TestCase):
         grant.refresh_from_db(); recovery.refresh_from_db()
         self.assertEqual(grant.status, 'EXPIRED')
         self.assertEqual(recovery.status, 'EXPIRED')
+
+    def test_both_login_pages_explain_recovery_without_public_reset(self):
+        for panel in ('platform_admin', 'platform_security'):
+            response = self.client.get(reverse(f'{panel}:login'))
+            self.assertContains(response, 'Sign-in and account recovery guide')
+            self.assertContains(response, 'Lost authenticator, forgotten password or locked account?')
+            self.assertContains(response, 'No public reset or MFA bypass is available.')
+            self.assertContains(response, 'opposite platform role')
+            self.assertNotIn('_auth_user_id', self.client.session)
+
+    def test_console_asks_passwords_before_setup_and_requires_both_codes(self):
+        from io import StringIO
+        item = contain(self.admin.pk, 'Test guided recovery')
+        module = 'accounts.management.commands.recover_platform_operator'
+        reviewer_code = pyotp.TOTP(self.seeds[self.officer.pk]).now()
+        new_code = pyotp.TOTP(self.new_seed).now()
+        with patch(f'{module}.sys.stdin.isatty', return_value=True), \
+             patch(f'{module}.sys.stdout.isatty', return_value=True), \
+             patch('builtins.input', side_effect=['Independent verification', 'RECOVER']), \
+             patch(f'{module}.pyotp.random_base32', return_value=self.new_seed), \
+             patch(f'{module}.getpass', side_effect=[self.replacement, self.replacement, self.password, reviewer_code, new_code]) as prompts:
+            output = StringIO()
+            call_command('recover_platform_operator', 'recover', email=self.admin.email,
+                         reviewer_email=self.officer.email, stdout=output)
+        self.assertEqual([call.args[0] for call in prompts.call_args_list], [
+            'Recovered operator: new password: ', 'Confirm new password: ',
+            'Independent reviewer: own password: ', 'Independent reviewer: own fresh authenticator code: ',
+            'Recovered operator: new authenticator code: '])
+        self.assertIn('STEP 4/4', output.getvalue())
+        item.refresh_from_db()
+        self.assertIsNotNone(item.recovered_at)
