@@ -18,7 +18,7 @@ from rest_framework.views import APIView
 from accounts.permissions import HasCRMPagePermission
 from .business_approvals import ApprovalConflict, ApprovalDecisionMixin, CategoryApprovalView, StrictSerializer, _stage
 from .models import BusinessApprovalRequest as Approval, CheckoutAllocation as Allocation, Order, OrderShipment, OrderActivityEvent
-from .order_fulfillment_approvals import _snapshot as order_snapshot, ACTION as FULFILLMENT_ACTION, CANCEL as CANCELLATION_ACTION
+from .order_fulfillment_approvals import _snapshot as order_snapshot, ACTION as FULFILLMENT_ACTION, CANCELLATION_ACTIONS, PACKED_ACTIONS
 from .services import create_audit_log
 
 POLICY = 'SHIPMENT_APPROVAL_REQUIRED'
@@ -150,12 +150,12 @@ def _delivery_fields(action, submitted, evidence):
         raise ApprovalConflict('COD collection fields are not allowed for this operation.')
 
 
-def _snapshot(org_id, order_id, *, lock=False, action=None):
+def _snapshot(org_id, order_id, *, lock=False, action=None, for_cancellation=False, allow_refund=False):
     if action in DELIVERY_ACTIONS or (action is None and Order.objects.filter(organization_id=org_id, pk=order_id, status=Order.OrderStatus.SHIPPED).exists()):
         return _delivery_snapshot(org_id, order_id, lock=lock, action=action)
     order, evidence = order_snapshot(org_id, order_id, lock=lock,
-        expected_status=Order.OrderStatus.PROCESSING, allow_shipment=True)
-    if Approval.objects.filter(organization_id=org_id, module='orders', action=CANCELLATION_ACTION,
+        expected_status=Order.OrderStatus.PROCESSING, allow_shipment=True, allow_refund=allow_refund)
+    if not for_cancellation and Approval.objects.filter(organization_id=org_id, module='orders', action__in=CANCELLATION_ACTIONS,
             payload__order_id=order_id, status__in=[Approval.Status.PENDING_REVIEW, Approval.Status.PENDING_APPROVAL],
             expires_at__gt=timezone.now()).exists():
         raise ApprovalConflict('An active cancellation request blocks packing until resolved.')
@@ -185,6 +185,12 @@ def _snapshot(org_id, order_id, *, lock=False, action=None):
         evidence.update(action=DISPATCH, after='SHIPPED', shipment_id=shipment.pk,
             packing_approval_id=packing.pk, carrier=shipment.carrier, tracking_number=shipment.tracking_number,
             packing_reference=packing.payload['packing_reference'], shipment_updated_at=shipment.updated_at.isoformat())
+        if not for_cancellation:
+            # A rejected/expired unpacking request makes old handover evidence stale.
+            prior = Approval.objects.filter(organization_id=org_id, module='orders', action__in=PACKED_ACTIONS,
+                payload__order_id=order.pk).order_by('-pk').first()
+            if prior:
+                evidence.update(last_packed_cancellation_id=prior.pk, last_packed_cancellation_status=prior.status)
     evidence['fingerprint'] = hashlib.sha256(json.dumps(evidence, sort_keys=True, separators=(',', ':'), ensure_ascii=True).encode()).hexdigest()
     return order, shipment, evidence
 

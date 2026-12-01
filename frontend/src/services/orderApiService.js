@@ -165,6 +165,7 @@ export function mapDjangoOrder(raw = {}) {
 
     // Internal metadata retained for compatibility.
     storefrontManaged: Boolean(raw.storefront_managed),
+    refundState: raw.refund_state || null,
     legacyImported: Boolean(details.legacyImported),
     demoOnly: Boolean(details.demoOnly),
 

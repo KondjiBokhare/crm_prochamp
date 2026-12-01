@@ -255,3 +255,79 @@ class ShipmentApprovalTests(CheckoutFixtures, APITestCase):
         self.order.refresh_from_db();self.product.refresh_from_db()
         self.assertEqual((self.order.status,self.product.stock),('CANCELLED',5))
         self.assertFalse(OrderShipment.objects.exists())
+
+    def packed_cancel_request(self, actor, **changes):
+        path = '/api/crm/approvals/orders/'
+        targets = actor[1].get(path+'targets/?action=CANCEL_PACKED_COD').data['results']
+        self.assertEqual(len(targets), 1, targets)
+        t = targets[0]
+        payload = {'order_id': t['order_id'], 'expected_updated_at': t['expected_updated_at'],
+                   'expected_fingerprint': t['fingerprint'], 'warehouse_reference': 'UNPACK-001',
+                   'all_items_saleable': True, **changes}
+        return self.write(actor, path, {'action': 'CANCEL_PACKED_COD', 'payload': payload, 'reason': 'Customer cancellation; warehouse inspected'})
+
+    def packed_cancel_actors(self):
+        return tuple(self.actor('cancel-'+stage.lower(), role, stage, module='orders')
+                     for role, stage in [('OPERATIONS','MAKER'),('SUPPORT','REVIEWER'),('FINANCE','APPROVER')])
+
+    def cancel_decision(self, actor, pk, decision, **kw):
+        return self.write(actor, f'/api/crm/approvals/orders/{pk}/decision/', {'decision':decision,'note':'Checked warehouse evidence'}, **kw)
+
+    def test_packed_cod_cancellation_restores_once_and_blocks_dispatch(self):
+        shipment = self.packed()
+        dm,dr,da = self.dispatch_actors()
+        target = self.targets(dm)[0]
+        dp = self.proposal(actor=dm,target=target); self.verify(dp,dr)
+        cm,cr,ca = self.packed_cancel_actors()
+        r = self.packed_cancel_request(cm); self.assertEqual(r.status_code,201,r.data); pk=r.data['id']
+        self.assertEqual(self.targets(dm),[])
+        self.assertEqual(self.decision(da,dp,'approve').status_code,409)
+        self.assertEqual(self.cancel_decision(cr,pk,'verify').status_code,200)
+        self.product.refresh_from_db(); self.assertEqual(self.product.stock,3)
+        key=uuid.uuid4(); result=self.cancel_decision(ca,pk,'approve',key=key)
+        self.assertEqual(result.status_code,200,result.data)
+        self.assertEqual(self.cancel_decision(ca,pk,'approve',key=key,otp=False).status_code,200)
+        shipment.refresh_from_db(); self.order.refresh_from_db(); self.product.refresh_from_db()
+        self.assertEqual((shipment.status,self.order.status,self.product.stock,Allocation.objects.get().state),('CANCELLED','CANCELLED',5,'RELEASED'))
+        self.assertEqual(StockMovement.objects.filter(movement_type='CHECKOUT_CANCEL').count(),1)
+        self.assertIsNone(shipment.shipped_at)
+
+    def test_packed_cancellation_requires_warehouse_attestation(self):
+        self.packed(); cm,_,_=self.packed_cancel_actors()
+        r=self.packed_cancel_request(cm,all_items_saleable=False)
+        self.assertEqual(r.status_code,400,r.data)
+        self.product.refresh_from_db(); self.assertEqual(self.product.stock,3)
+
+    def test_packed_cancellation_rejection_leaves_stock_held(self):
+        shipment=self.packed(); cm,cr,ca=self.packed_cancel_actors()
+        r=self.packed_cancel_request(cm); self.assertEqual(r.status_code,201,r.data); pk=r.data['id']
+        self.assertEqual(self.cancel_decision(cr,pk,'verify').status_code,200)
+        self.assertEqual(self.cancel_decision(ca,pk,'reject').status_code,200)
+        self.product.refresh_from_db(); shipment.refresh_from_db()
+        self.assertEqual((self.product.stock,shipment.status,Allocation.objects.get().state),(3,'PREPARING','COMMITTED'))
+
+    def test_packed_cancellation_rejects_stale_shipment(self):
+        shipment=self.packed(); cm,cr,ca=self.packed_cancel_actors()
+        r=self.packed_cancel_request(cm); self.assertEqual(r.status_code,201,r.data); pk=r.data['id']
+        self.assertEqual(self.cancel_decision(cr,pk,'verify').status_code,200)
+        OrderShipment.objects.filter(pk=shipment.pk).update(tracking_number='CHANGED')
+        self.assertEqual(self.cancel_decision(ca,pk,'approve').status_code,409)
+        self.product.refresh_from_db(); self.assertEqual(self.product.stock,3)
+
+    def test_dispatched_order_not_eligible_for_packed_cancellation(self):
+        self.packed(); dm,dr,da=self.dispatch_actors(); target=self.targets(dm)[0]
+        pk=self.proposal(actor=dm,target=target); self.verify(pk,dr)
+        self.assertEqual(self.decision(da,pk,'approve').status_code,200)
+        cm,_,_=self.packed_cancel_actors()
+        self.assertEqual(cm[1].get('/api/crm/approvals/orders/targets/?action=CANCEL_PACKED_COD').data['results'],[])
+
+    def test_rejected_packed_cancellation_invalidates_old_dispatch_evidence(self):
+        self.packed(); dm,dr,da=self.dispatch_actors(); t=self.targets(dm)[0]
+        dp=self.proposal(actor=dm,target=t); self.verify(dp,dr)
+        cm,cr,ca=self.packed_cancel_actors()
+        r=self.packed_cancel_request(cm); self.assertEqual(r.status_code,201,r.data); pk=r.data['id']
+        self.assertEqual(self.cancel_decision(cr,pk,'verify').status_code,200)
+        self.assertEqual(self.cancel_decision(ca,pk,'reject').status_code,200)
+        self.assertEqual(self.targets(dm)[0]['last_packed_cancellation_id'],pk)
+        self.assertEqual(self.decision(da,dp,'approve').status_code,409)
+        self.assertEqual(OrderShipment.objects.get().status,'PREPARING')

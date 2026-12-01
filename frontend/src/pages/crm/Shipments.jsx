@@ -7,7 +7,7 @@ import {crmShipmentsMode} from '../../services/crmService';
 import {EmptyState,MetricCard,PageHeader,SectionCard,StatusBadge} from '../../components/crm/CrmUI';
 import ShipmentApprovalWorkspace from '../../components/crm/ShipmentApprovalWorkspace';
 import '../../styles/order-management.css';
-const STATUSES=['PREPARING','LABEL_CREATED','IN_TRANSIT','OUT_FOR_DELIVERY','DELIVERED','EXCEPTION','RETURN_TO_SENDER'];
+const STATUSES=['PREPARING','LABEL_CREATED','IN_TRANSIT','OUT_FOR_DELIVERY','DELIVERED','EXCEPTION','RETURN_TO_SENDER','CANCELLED'];
 const label=v=>String(v||'—').replaceAll('_',' ');
 export default function Shipments(){
  const {authenticatedRequest:request}=useAuth();

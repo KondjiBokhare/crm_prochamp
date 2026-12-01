@@ -13,13 +13,24 @@ from rest_framework.views import APIView
 from accounts.permissions import HasCRMPagePermission
 from .business_approvals import (ApprovalConflict, ApprovalDecisionMixin, CategoryApprovalCapabilitiesView,
     CategoryApprovalView, StrictSerializer, _stage)
-from .models import CheckoutAllocation as Allocation, Order, OrderActivityEvent, RazorpayAttempt, Product, DiscountCoupon, StockMovement
+from .models import CheckoutAllocation as Allocation, Order, OrderActivityEvent, RazorpayAttempt, RazorpayRefund, Product, DiscountCoupon, StockMovement, OrderShipment
 from .services import create_audit_log
 
 POLICY = 'ORDER_FULFILLMENT_APPROVAL_REQUIRED'
 ACTION = 'AUTHORIZE_FULFILLMENT'
 CANCEL = 'CANCEL_UNPACKED_COD'
-ACTIONS = (ACTION, CANCEL)
+REFUND = 'CANCEL_UNPACKED_PAID'
+PACKED_CANCEL = 'CANCEL_PACKED_COD'
+PACKED_REFUND = 'CANCEL_PACKED_PAID'
+PACKED_ACTIONS = (PACKED_CANCEL, PACKED_REFUND)
+REFUND_ACTIONS = (REFUND, PACKED_REFUND)
+CANCELLATION_ACTIONS = (CANCEL, REFUND, *PACKED_ACTIONS)
+ACTIONS = (ACTION, *CANCELLATION_ACTIONS)
+
+
+def refund_enabled():
+    from .razorpay_service import enabled as payment_enabled
+    return bool(enabled() and payment_enabled() and getattr(settings, 'RAZORPAY_REFUND_ENABLED', False))
 
 
 def enabled():
@@ -30,6 +41,9 @@ class FulfillmentPayload(StrictSerializer):
     order_id = serializers.IntegerField(min_value=1, max_value=2**63-1)
     expected_updated_at = serializers.DateTimeField()
     expected_fingerprint = serializers.RegexField(r"\A[0-9a-f]{64}\Z")
+
+    warehouse_reference = serializers.CharField(min_length=3, max_length=120, required=False)
+    all_items_saleable = serializers.BooleanField(required=False)
 
     def validate(self, attrs):
         attrs['expected_updated_at'] = attrs['expected_updated_at'].isoformat()
@@ -44,11 +58,18 @@ class SubmitFulfillment(StrictSerializer):
     def validate(self, attrs):
         serializer = FulfillmentPayload(data=attrs['payload'])
         serializer.is_valid(raise_exception=True)
-        attrs['payload'] = dict(serializer.validated_data)
+        data = dict(serializer.validated_data)
+        evidence_fields = {'warehouse_reference', 'all_items_saleable'}
+        if attrs['action'] in PACKED_ACTIONS:
+            if not data.get('warehouse_reference') or data.get('all_items_saleable') is not True or attrs['payload'].get('all_items_saleable') is not True:
+                raise serializers.ValidationError({'payload': 'Unpacking reference and explicit all-items-saleable confirmation required.'})
+        elif evidence_fields.intersection(data):
+            raise serializers.ValidationError({'payload': 'Warehouse evidence is only allowed for packed cancellation.'})
+        attrs['payload'] = data
         return attrs
 
 
-def _snapshot(org_id, order_id, *, lock=False, expected_status=Order.OrderStatus.CONFIRMED, allow_shipment=False):
+def _snapshot(org_id, order_id, *, lock=False, expected_status=Order.OrderStatus.CONFIRMED, allow_shipment=False, allow_refund=False):
     # All mutation callers already own the tenant lock. Same order as payment reconciliation.
     allocations = Allocation.objects.filter(organization_id=org_id, order_id=order_id, state=Allocation.State.COMMITTED)
     orders = Order.objects.filter(organization_id=org_id, pk=order_id, status=expected_status)
@@ -64,6 +85,8 @@ def _snapshot(org_id, order_id, *, lock=False, expected_status=Order.OrderStatus
     if lock:
         attempts = attempts.select_for_update()
     attempt = attempts.first()
+    if attempt and not allow_refund and RazorpayRefund.objects.filter(attempt=attempt).exists():
+        raise ApprovalConflict('An authorized refund blocks further fulfillment.')
     method = d.get('paymentMethod')
     if method == 'Cash on Delivery':
         if attempt or d.get('paymentStatus') != 'Pay on delivery':
@@ -103,27 +126,41 @@ def _snapshot(org_id, order_id, *, lock=False, expected_status=Order.OrderStatus
         'before':'CONFIRMED','after':'PROCESSING','fingerprint':fingerprint}
 
 
-def _cancellation_snapshot(org_id, order_id, *, lock=False):
-    # Only COD orders that have never acquired a shipment are supported here.
-    # Captured/uncertain online payments require the separate refund workflow.
+def _cancellation_snapshot(org_id, order_id, *, lock=False, paid=False, allow_refund=False, packed=False):
+    # Whole pre-dispatch orders only; packed orders require approved packing evidence.
     status = Order.objects.filter(organization_id=org_id, pk=order_id).values_list('status', flat=True).first()
     if status not in (Order.OrderStatus.CONFIRMED, Order.OrderStatus.PROCESSING):
-        raise ApprovalConflict('Order is not eligible for pre-packing cancellation.')
-    order, evidence = _snapshot(org_id, order_id, lock=lock, expected_status=status)
-    if order.crm_data.get('paymentMethod') != 'Cash on Delivery':
+        raise ApprovalConflict('Order is not eligible for pre-dispatch cancellation.')
+    if packed:
+        from .shipment_approvals import _snapshot as shipment_snapshot, enabled as shipment_enabled, DISPATCH
+        if not shipment_enabled() or status != Order.OrderStatus.PROCESSING:
+            raise ApprovalConflict('Packed cancellation requires an approved, undispatched shipment.')
+        order, shipment, evidence = shipment_snapshot(org_id, order_id, lock=lock, for_cancellation=True, allow_refund=allow_refund)
+        if not shipment or evidence['action'] != DISPATCH:
+            raise ApprovalConflict('Approved packing evidence is required.')
+    else:
+        order, evidence = _snapshot(org_id, order_id, lock=lock, expected_status=status, allow_refund=allow_refund)
+    if paid:
+        if not refund_enabled() or order.crm_data.get('paymentMethod') == 'Cash on Delivery':
+            raise ApprovalConflict('Test refund is unavailable or order is not prepaid.')
+        attempt = RazorpayAttempt.objects.get(allocation_id=evidence['allocation_id'])
+        if attempt.key_id != settings.RAZORPAY_KEY_ID or not 100 <= attempt.amount <= 10000000:
+            raise ApprovalConflict('Payment account or amount requires reconciliation.')
+        evidence.update(refund_amount_paise=attempt.amount, payment_attempt_id=attempt.pk)
+    elif order.crm_data.get('paymentMethod') != 'Cash on Delivery':
         raise ApprovalConflict('Online payments require refund reconciliation; no stock released.')
     record = Allocation.objects.get(pk=evidence['allocation_id'], organization_id=org_id)
     if record.expires_at is not None:
         raise ApprovalConflict('Unexpected allocation expiry; reconciliation required.')
     if record.coupon_id and not DiscountCoupon.objects.filter(pk=record.coupon_id, organization_id=org_id, used_count__gte=1).exists():
         raise ApprovalConflict('Coupon counter requires reconciliation.')
-    evidence.update(before=status, after='CANCELLED', action=CANCEL, coupon_id=record.coupon_id,
+    evidence.update(before=status, after='CANCELLED', action=(PACKED_REFUND if paid else PACKED_CANCEL) if packed else (REFUND if paid else CANCEL), coupon_id=record.coupon_id,
                     restore_units=sum(item['quantity'] for item in evidence['items']))
     evidence['fingerprint'] = hashlib.sha256(json.dumps(evidence, sort_keys=True, separators=(',', ':'), ensure_ascii=True).encode()).hexdigest()
     return order, evidence
 
 
-def _cancel_locked(row, org, actor, order):
+def _cancel_locked(row, org, actor, order, *, refund=None):
     # Called inside the approval engine's atomic transaction and tenant lock.
     record = Allocation.objects.select_for_update().get(pk=row.payload['allocation_id'], organization=org, order=order, state=Allocation.State.COMMITTED)
     lines = list(record.lines.order_by('product_id'))
@@ -135,6 +172,13 @@ def _cancel_locked(row, org, actor, order):
         coupon = DiscountCoupon.objects.select_for_update().filter(pk=record.coupon_id, organization=org).first()
         if not coupon or coupon.used_count < 1:
             raise ApprovalConflict('Coupon counter mismatch; no stock released.')
+    if row.action in PACKED_ACTIONS:
+        shipment = OrderShipment.objects.select_for_update().filter(pk=row.payload['shipment_id'], organization=org, order=order, status=OrderShipment.Status.PREPARING, shipped_at__isnull=True, delivered_at__isnull=True).first()
+        if not shipment or row.payload.get('all_items_saleable') is not True or not row.payload.get('warehouse_reference'):
+            raise ApprovalConflict('Physical stock reconciliation evidence is missing.')
+        shipment.status = OrderShipment.Status.CANCELLED
+        shipment.save(update_fields=['status','updated_at'])
+        create_audit_log(org, actor, 'UPDATE', 'OrderShipment', shipment.pk, f'Packed shipment cancelled; warehouse evidence recorded in approval #{row.pk}.')
     for line in lines:
         product = products[line.product_id]
         before = product.stock
@@ -143,7 +187,7 @@ def _cancel_locked(row, org, actor, order):
         StockMovement.objects.create(organization=org, product=product, actor=actor,
             movement_type=StockMovement.MovementType.CHECKOUT_CANCEL, quantity_delta=line.quantity,
             stock_before=before, stock_after=product.stock,
-            reason=f'Approved COD cancellation {order.order_number}; approval #{row.pk}.')
+            reason=f'Approved {"paid" if refund else "COD"} cancellation {order.order_number}; approval #{row.pk}.')
     if coupon:
         coupon.used_count -= 1
         coupon.save(update_fields=['used_count', 'updated_at'])
@@ -151,15 +195,21 @@ def _cancel_locked(row, org, actor, order):
     record.save(update_fields=['state', 'updated_at'])
     before = order.status
     order.status = Order.OrderStatus.CANCELLED
-    order.crm_data = {**order.crm_data, 'paymentStatus': 'Cancelled — no COD collection', 'cancellationApprovalId': row.pk}
+    order.crm_data = {**order.crm_data, 'paymentStatus': 'Refund processed — Razorpay Test Mode' if refund else 'Cancelled — no COD collection', 'cancellationApprovalId': row.pk}
     order.save(update_fields=['status', 'crm_data', 'updated_at'])
     OrderActivityEvent.objects.create(organization=org, order=order, event_type=OrderActivityEvent.EventType.STATUS,
-        message='Pre-packing COD cancellation authorized; allocated stock restored.',
+        message='Verified refund; cancellation and stock restoration completed.' if refund else 'COD cancellation authorized; allocated stock restored.',
         metadata={'approval_id': row.pk, 'before': before, 'after': 'CANCELLED', 'restored_units': row.payload['restore_units']}, created_by=actor)
     from .views import _create_customer_order_notification
     _create_customer_order_notification(order, Order.OrderStatus.CANCELLED, created_by=actor)
-    create_audit_log(org, actor, 'UPDATE', 'Order', order.pk, f'COD cancellation and stock restoration authorized through approval #{row.pk}.')
+    create_audit_log(org, actor, 'UPDATE', 'Order', order.pk, f'{"Verified refund" if refund else "COD cancellation"} and stock restoration through approval #{row.pk}.')
     return order.pk
+
+
+def _action_snapshot(action, org_id, order_id, *, lock=False):
+    if action in CANCELLATION_ACTIONS:
+        return _cancellation_snapshot(org_id, order_id, lock=lock, paid=action in REFUND_ACTIONS, packed=action in PACKED_ACTIONS)
+    return _snapshot(org_id, order_id, lock=lock)
 
 
 class FulfillmentCapabilitiesView(CategoryApprovalCapabilitiesView):
@@ -169,7 +219,7 @@ class FulfillmentCapabilitiesView(CategoryApprovalCapabilitiesView):
     def get(self, request):
         from rest_framework.response import Response
         active = enabled()
-        return Response({'enabled':active,'stage':_stage(request.user,'orders') if active else None})
+        return Response({'enabled':active,'stage':_stage(request.user,'orders') if active else None, **({'refund_enabled':True} if refund_enabled() else {})})
 
 
 class FulfillmentTargetsView(APIView):
@@ -184,7 +234,7 @@ class FulfillmentTargetsView(APIView):
         action = request.query_params.get('action', ACTION)
         if action not in ACTIONS:
             raise serializers.ValidationError({'action': 'Unknown order operation.'})
-        statuses = (Order.OrderStatus.CONFIRMED, Order.OrderStatus.PROCESSING) if action == CANCEL else (Order.OrderStatus.CONFIRMED,)
+        statuses = (Order.OrderStatus.CONFIRMED, Order.OrderStatus.PROCESSING) if action in CANCELLATION_ACTIONS else (Order.OrderStatus.CONFIRMED,)
         rows = Order.objects.filter(organization_id=request.user.organization_id,status__in=statuses,
             checkout_allocation__organization_id=request.user.organization_id,checkout_allocation__state=Allocation.State.COMMITTED)
         search = request.query_params.get('search','').strip()[:50]
@@ -196,7 +246,7 @@ class FulfillmentTargetsView(APIView):
         results = []
         for pk in page:
             try:
-                _, evidence = (_cancellation_snapshot if action == CANCEL else _snapshot)(request.user.organization_id,pk)
+                _, evidence = _action_snapshot(action, request.user.organization_id,pk)
                 results.append(evidence)
             except ApprovalConflict:
                 continue
@@ -216,10 +266,12 @@ class FulfillmentApprovalView(CategoryApprovalView):
         super().initial(request,*args,**kwargs)
 
     def prepare_payload(self, action, submitted, org_id):
-        order, snapshot = (_cancellation_snapshot if action == CANCEL else _snapshot)(org_id,submitted['order_id'],lock=True)
+        order, snapshot = _action_snapshot(action, org_id, submitted['order_id'],lock=True)
         if (order.updated_at != parse_datetime(submitted['expected_updated_at'])
                 or snapshot['fingerprint'] != submitted['expected_fingerprint']):
             raise ApprovalConflict('Order changed. Refresh and submit a fresh proposal.')
+        if action in PACKED_ACTIONS:
+            snapshot.update(warehouse_reference=submitted['warehouse_reference'], all_items_saleable=True)
         return snapshot
 
     def check_duplicate(self, candidates, action, payload):
@@ -227,15 +279,24 @@ class FulfillmentApprovalView(CategoryApprovalView):
             raise ApprovalConflict('A live order proposal already exists for this order.')
 
     def validate_execution(self, row, org_id):
-        order, snapshot = (_cancellation_snapshot if row.action == CANCEL else _snapshot)(org_id,row.payload['order_id'],lock=True)
+        order, snapshot = _action_snapshot(row.action, org_id,row.payload['order_id'],lock=True)
+        if row.action in PACKED_ACTIONS:
+            if row.payload.get('all_items_saleable') is not True or not row.payload.get('warehouse_reference'):
+                raise ApprovalConflict('Warehouse attestation required.')
+            snapshot.update(warehouse_reference=row.payload['warehouse_reference'], all_items_saleable=True)
         if snapshot != row.payload:
             raise ApprovalConflict('Order or payment evidence changed. Submit a fresh proposal.')
         return order
 
     def apply_operation(self, row, org, actor, validated):
         order = validated
-        if row.action == CANCEL:
+        if row.action in (CANCEL, PACKED_CANCEL):
             return _cancel_locked(row, org, actor, order)
+        if row.action in REFUND_ACTIONS:
+            RazorpayRefund.objects.create(attempt_id=row.payload['payment_attempt_id'], approval=row,
+                receipt=f'tg-refund-{row.pk}', amount=row.payload['refund_amount_paise'])
+            create_audit_log(org, actor, 'UPDATE', 'Order', order.pk, f'Full test refund authorized; awaiting gateway processing (approval #{row.pk}).')
+            return order.pk
         order.status = Order.OrderStatus.PROCESSING
         order.save(update_fields=['status','updated_at'])
         OrderActivityEvent.objects.create(organization=org,order=order,event_type=OrderActivityEvent.EventType.STATUS,

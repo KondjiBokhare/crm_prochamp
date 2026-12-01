@@ -65,6 +65,7 @@ function OrderCard({ order, onResumePayment, paymentBusy }) {
           ))}
         </div>
 
+        {order.refundState && <p className="order-delivery-message">{order.refundState === "PROCESSED" ? "Test refund processed. Order cancelled." : order.refundState === "REVIEW" ? "Refund requires support review. Please contact support." : "Refund authorized; order on hold until gateway confirmation."}</p>}
         {order.status === "Pending" && <p className="order-delivery-message">Payment pending; order not confirmed.</p>}
         {order.status !== "Cancelled" && order.status !== "Pending" && (
           <div className="order-tracking">

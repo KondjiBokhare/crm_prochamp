@@ -51,6 +51,7 @@ export function mapStorefrontOrder(raw = {}) {
     fulfillmentStatus: statusLabel(raw.status),
     backendStatus: String(raw.status || "PROCESSING").toUpperCase(),
     paymentMethod: details.paymentMethod || "—",
+    refundState: raw.refund_state || null,
     paymentStatus: details.paymentStatus || "Not processed — no payment gateway connected",
     address: details.address && typeof details.address === "object" ? details.address : {},
     items: Array.isArray(details.items) ? details.items : [],

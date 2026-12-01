@@ -229,6 +229,7 @@ class OrderShipment(models.Model):
         DELIVERED = "DELIVERED", "Delivered"
         EXCEPTION = "EXCEPTION", "Delivery exception"
         RETURN_TO_SENDER = "RETURN_TO_SENDER", "Return to sender"
+        CANCELLED = "CANCELLED", "Cancelled before dispatch"
 
     organization = models.ForeignKey(Organization, on_delete=models.CASCADE, related_name="order_shipments")
     order = models.ForeignKey(Order, on_delete=models.CASCADE, related_name="shipments")
@@ -1294,7 +1295,7 @@ class StockMovement(models.Model):
         CHECKOUT_COD = "CHECKOUT_COD", "Cash on delivery allocation"
         CHECKOUT_HOLD = "CHECKOUT_HOLD", "Checkout stock reservation"
         CHECKOUT_RELEASE = "CHECKOUT_RELEASE", "Expired reservation release"
-        CHECKOUT_CANCEL = "CHECKOUT_CANCEL", "Approved COD cancellation release"
+        CHECKOUT_CANCEL = "CHECKOUT_CANCEL", "Approved cancellation release"
 
     organization = models.ForeignKey(
         Organization, on_delete=models.CASCADE, related_name="stock_movements"
@@ -1581,3 +1582,23 @@ class RazorpayWebhookReceipt(models.Model):
 
     class Meta:
         indexes = [models.Index(fields=['state', 'next_attempt_at'], name='crm_rzp_inbox_due_idx')]
+
+
+class RazorpayRefund(models.Model):
+    """One full pre-packing test refund per captured payment; durable outbox."""
+    class State(models.TextChoices):
+        QUEUED = 'QUEUED', 'Authorized'
+        CREATING = 'CREATING', 'Creation uncertain'
+        PENDING = 'PENDING', 'Gateway pending'
+        PROCESSED = 'PROCESSED', 'Refund and cancellation completed'
+        REVIEW = 'REVIEW', 'Operator review required'
+
+    attempt = models.OneToOneField(RazorpayAttempt, on_delete=models.PROTECT, related_name='refund')
+    approval = models.OneToOneField(BusinessApprovalRequest, on_delete=models.PROTECT, related_name='refund')
+    receipt = models.CharField(max_length=50, unique=True)
+    amount = models.PositiveBigIntegerField()
+    gateway_refund_id = models.CharField(max_length=80, unique=True, null=True, blank=True)
+    state = models.CharField(max_length=12, choices=State.choices, default=State.QUEUED)
+    next_attempt_at = models.DateTimeField(default=timezone.now)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)

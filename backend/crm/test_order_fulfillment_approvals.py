@@ -215,3 +215,130 @@ class FulfillmentTests(CheckoutFixtures, APITestCase):
         self.assertEqual((self.order.status,self.product.stock,self.allocation.state),('CONFIRMED',3,'COMMITTED'))
         self.assertEqual(Approval.objects.get(pk=pk).status,'PENDING_APPROVAL')
         self.assertFalse(StockMovement.objects.filter(movement_type='CHECKOUT_CANCEL').exists())
+
+    def paid_refund_fixture(self):
+        scope=override_settings(DEBUG=True, RAZORPAY_TEST_ENABLED=True, RAZORPAY_REFUND_ENABLED=True,
+            RAZORPAY_KEY_ID='rzp_test_fixture', RAZORPAY_KEY_SECRET='fixture-only')
+        scope.enable(); self.addCleanup(scope.disable)
+        details={**self.order.crm_data,'paymentMethod':'UPI','paymentStatus':'Paid — Razorpay Test Mode',
+                 'paymentProvider':'Razorpay','paymentTestMode':True}
+        Order.objects.filter(pk=self.order.pk).update(crm_data=details)
+        self.order.refresh_from_db()
+        self.attempt=RazorpayAttempt.objects.create(allocation=self.allocation,receipt='refund-fixture',key_id='rzp_test_fixture',amount=200000,
+            gateway_order_id='order_refundfixture',gateway_payment_id='pay_refundfixture',state='PAID')
+        target=self.maker[1].get(self.url+'targets/?action=CANCEL_UNPACKED_PAID').data['results'][0]
+        return {'order_id':target['order_id'],'expected_updated_at':target['expected_updated_at'],'expected_fingerprint':target['fingerprint']}
+
+    def refund_proposal(self):
+        target=self.paid_refund_fixture()
+        result=self.write(self.maker,self.url,{'action':'CANCEL_UNPACKED_PAID','payload':target,'reason':'Customer cancellation'})
+        self.assertEqual(result.status_code,201,result.data)
+        self.verify(result.data['id'])
+        return result.data['id']
+
+    def authorized_refund(self):
+        from .models import RazorpayRefund
+        pk=self.refund_proposal()
+        result=self.decision(self.approver,pk,'approve')
+        self.assertEqual(result.status_code,200,result.data)
+        self.assertEqual(result.data['status'],'APPLIED')
+        return RazorpayRefund.objects.get(approval_id=pk)
+
+    def remote_refund(self,row,status='processed'):
+        return {'id':'rfnd_fixture','payment_id':self.attempt.gateway_payment_id,'amount':row.amount,
+                'currency':'INR','receipt':row.receipt,'status':status}
+
+    def remote_payment(self,refunded=False):
+        return {'id':self.attempt.gateway_payment_id,'order_id':self.attempt.gateway_order_id,'amount':self.attempt.amount,
+                'currency':'INR','captured':True,'status':'refunded' if refunded else 'captured',
+                'amount_refunded':self.attempt.amount if refunded else 0,'refund_status':'full' if refunded else None}
+
+    def assert_refund_held(self):
+        self.order.refresh_from_db();self.product.refresh_from_db();self.allocation.refresh_from_db()
+        self.assertEqual((self.order.status,self.product.stock,self.allocation.state),('CONFIRMED',3,'COMMITTED'))
+        self.assertFalse(StockMovement.objects.filter(movement_type='CHECKOUT_CANCEL').exists())
+
+    def test_paid_refund_authorization_only_and_no_fulfillment(self):
+        with patch('crm.razorpay_service.gateway') as remote:
+            row=self.authorized_refund()
+            remote.assert_not_called()
+        self.assertEqual(row.state,'QUEUED');self.assert_refund_held()
+        self.assertEqual(self.maker[1].get(self.url+'targets/').data['results'],[])
+        self.assertEqual(self.maker[1].get(self.url+'targets/?action=CANCEL_UNPACKED_PAID').data['results'],[])
+
+    def test_refund_rejection_does_not_queue(self):
+        from .models import RazorpayRefund
+        pk=self.refund_proposal()
+        self.assertEqual(self.decision(self.approver,pk,'reject').status_code,200)
+        self.assertFalse(RazorpayRefund.objects.exists());self.assert_refund_held()
+
+    def test_verified_refund_restores_once(self):
+        from .razorpay_refunds import process_refund
+        row=self.authorized_refund(); remote=self.remote_refund(row)
+        with patch('crm.razorpay_service.gateway',side_effect=[self.remote_payment(),remote,remote,self.remote_payment(True)]) as calls:
+            self.assertTrue(process_refund(row.pk));self.assertFalse(process_refund(row.pk))
+            self.assertEqual(calls.call_count,4)
+            self.assertEqual(calls.call_args_list[1].args,('POST','payments/pay_refundfixture/refund',{'amount':200000,'speed':'normal','receipt':row.receipt}))
+        row.refresh_from_db();self.order.refresh_from_db();self.product.refresh_from_db();self.allocation.refresh_from_db()
+        self.assertEqual((row.state,self.order.status,self.product.stock,self.allocation.state),('PROCESSED','CANCELLED',5,'RELEASED'))
+        self.assertEqual(StockMovement.objects.filter(movement_type='CHECKOUT_CANCEL').count(),1)
+
+    def test_timeout_recovers_without_second_post(self):
+        from .models import RazorpayRefund
+        from .razorpay_refunds import process_refund
+        from .checkout_service import CheckoutUnavailable
+        row=self.authorized_refund();remote=self.remote_refund(row)
+        with patch('crm.razorpay_service.gateway',side_effect=[self.remote_payment(),CheckoutUnavailable()]):
+            self.assertFalse(process_refund(row.pk))
+        row.refresh_from_db();self.assertEqual(row.state,'CREATING');self.assert_refund_held()
+        RazorpayRefund.objects.filter(pk=row.pk).update(next_attempt_at=timezone.now())
+        with patch('crm.razorpay_service.gateway',side_effect=[{'count':1,'items':[remote]},remote,self.remote_payment(True)]) as calls:
+            self.assertTrue(process_refund(row.pk));self.assertTrue(all(c.args[0]=='GET' for c in calls.call_args_list))
+        row.refresh_from_db();self.assertEqual(row.state,'PROCESSED')
+
+    def test_wrong_refund_amount_keeps_stock_held(self):
+        from .razorpay_refunds import process_refund
+        row=self.authorized_refund();remote={**self.remote_refund(row),'amount':1}
+        with patch('crm.razorpay_service.gateway',side_effect=[self.remote_payment(),remote]):
+            self.assertFalse(process_refund(row.pk))
+        row.refresh_from_db();self.assertEqual(row.state,'REVIEW');self.assert_refund_held()
+
+    def test_pending_gateway_refund_keeps_stock_held(self):
+        from .razorpay_refunds import process_refund
+        row=self.authorized_refund();remote=self.remote_refund(row,'pending')
+        with patch('crm.razorpay_service.gateway',side_effect=[self.remote_payment(),remote,remote]):
+            self.assertFalse(process_refund(row.pk))
+        row.refresh_from_db();self.assertEqual(row.state,'PENDING');self.assert_refund_held()
+
+    @override_settings(SHIPMENT_APPROVAL_REQUIRED=True)
+    def test_packed_paid_refund_waits_for_verified_processing(self):
+        from .models import OrderShipment, RazorpayRefund
+        from .razorpay_refunds import process_refund
+        from .test_shipment_approvals import ShipmentApprovalTests
+        self.paid_refund_fixture()
+        self.fingerprint=self.maker[1].get(self.url+'targets/').data['results'][0]['fingerprint']
+        pk=self.proposal(); self.verify(pk)
+        self.assertEqual(self.decision(self.approver,pk,'approve').status_code,200)
+        sm,sr,sa=[ShipmentApprovalTests.actor(self,'packed-'+stage.lower(),role,stage,module='shipments') for role,stage in [('OPERATIONS','MAKER'),('SUPPORT','REVIEWER'),('FINANCE','APPROVER')]]
+        path='/api/crm/approvals/shipments/'
+        t=sm[1].get(path+'targets/').data['results'][0]
+        r=self.write(sm,path,{'action':'CONFIRM_PACKING','payload':{'order_id':t['order_id'],'expected_updated_at':t['expected_updated_at'],
+            'expected_fingerprint':t['fingerprint'],'carrier':'Test courier','tracking_number':'AWB-REFUND','packing_reference':'PACK-REFUND'},'reason':'Pack goods'})
+        self.assertEqual(r.status_code,201,r.data)
+        for actor,decision in [(sr,'verify'),(sa,'approve')]:
+            result=self.write(actor,f'{path}{r.data["id"]}/decision/',{'decision':decision,'note':'Checked'}); self.assertEqual(result.status_code,200,result.data)
+        cm,cr,ca=[self.actor('packed-cancel-'+stage.lower(),role,stage) for role,stage in [('OPERATIONS','MAKER'),('SUPPORT','REVIEWER'),('FINANCE','APPROVER')]]
+        t=cm[1].get(self.url+'targets/?action=CANCEL_PACKED_PAID').data['results'][0]
+        result=self.write(cm,self.url,{'action':'CANCEL_PACKED_PAID','payload':{'order_id':t['order_id'],'expected_updated_at':t['expected_updated_at'],
+            'expected_fingerprint':t['fingerprint'],'warehouse_reference':'UNPACK-REFUND','all_items_saleable':True},'reason':'Cancel packed paid order'})
+        self.assertEqual(result.status_code,201,result.data); pk=result.data['id']
+        self.assertEqual(self.decision(cr,pk,'verify').status_code,200)
+        self.assertEqual(self.decision(ca,pk,'approve').status_code,200)
+        row=RazorpayRefund.objects.get(approval_id=pk); self.product.refresh_from_db()
+        self.assertEqual((row.state,self.product.stock,OrderShipment.objects.get().status,Allocation.objects.get().state),('QUEUED',3,'PREPARING','COMMITTED'))
+        self.assertEqual(sm[1].get(path+'targets/').data['results'],[])
+        remote=self.remote_refund(row)
+        with patch('crm.razorpay_service.gateway',side_effect=[self.remote_payment(),remote,remote,self.remote_payment(True)]):
+            self.assertTrue(process_refund(row.pk)); self.assertFalse(process_refund(row.pk))
+        row.refresh_from_db(); self.product.refresh_from_db(); self.order.refresh_from_db()
+        self.assertEqual((row.state,self.product.stock,self.order.status,OrderShipment.objects.get().status,Allocation.objects.get().state),('PROCESSED',5,'CANCELLED','CANCELLED','RELEASED'))

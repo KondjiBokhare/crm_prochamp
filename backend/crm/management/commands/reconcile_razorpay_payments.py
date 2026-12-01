@@ -3,7 +3,9 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import close_old_connections
 from crm.razorpay_service import enabled
 from crm.razorpay_reconciliation import reconcile_batch
-from crm.models import RazorpayAttempt, RazorpayWebhookReceipt
+from crm.models import RazorpayAttempt, RazorpayWebhookReceipt, RazorpayRefund
+from crm.order_fulfillment_approvals import refund_enabled
+from crm.razorpay_refunds import reconcile_refunds
 
 
 class Command(BaseCommand):
@@ -23,6 +25,10 @@ class Command(BaseCommand):
             while True:
                 close_old_connections()
                 counts = reconcile_batch(options['limit'])
+                if refund_enabled():
+                    counts.update(reconcile_refunds(options['limit']))
+                    counts['refunds_review'] = RazorpayRefund.objects.filter(state='REVIEW').count()
+                    counts['refunds_unresolved'] = RazorpayRefund.objects.filter(state='CREATING').count()
                 review = RazorpayWebhookReceipt.objects.filter(state='REVIEW').count()
                 creating = RazorpayAttempt.objects.filter(state='CREATING').count()
                 self.stdout.write(f"{counts}; inbox review={review}; unresolved creation={creating}")

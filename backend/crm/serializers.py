@@ -222,6 +222,16 @@ class OrderSerializer(serializers.ModelSerializer):
             "updated_at",
         ]
 
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        from .models import RazorpayRefund
+        if data.get('storefront_managed'):
+            refund = RazorpayRefund.objects.filter(attempt__allocation__order=instance,
+                attempt__allocation__organization_id=instance.organization_id).values_list('state', flat=True).first()
+            if refund:
+                data['refund_state'] = refund
+        return data
+
     def get_storefront_managed(self, obj):
         details = obj.crm_data if isinstance(obj.crm_data, dict) else {}
         return bool(obj.source_user_id or details.get("source") in ("storefront-api", "legacy-browser-demo", "secure-checkout-v1"))
@@ -1553,6 +1563,8 @@ class OrderShipmentSerializer(serializers.ModelSerializer):
         instance = getattr(self, "instance", None)
         next_status = attrs.get("status", getattr(instance, "status", OrderShipment.Status.PREPARING))
         target_order = attrs.get("order", getattr(instance, "order", None))
+        if next_status == OrderShipment.Status.CANCELLED and (not instance or instance.status != next_status):
+            raise serializers.ValidationError({"status": "Shipment cancellation requires the authorized order workflow."})
         if target_order and target_order.status in {Order.OrderStatus.CANCELLED, Order.OrderStatus.REFUNDED} and next_status in {OrderShipment.Status.IN_TRANSIT, OrderShipment.Status.OUT_FOR_DELIVERY, OrderShipment.Status.DELIVERED}:
             raise serializers.ValidationError({"status": "A cancelled or refunded order cannot be marked as in transit or delivered."})
         if instance:
