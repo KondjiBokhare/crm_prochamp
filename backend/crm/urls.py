@@ -7,8 +7,10 @@ at `/api/storefront/account/` by the project URL configuration.
 from django.urls import path
 
 from . import views
+from .coupon_approvals import CouponApprovalView, CouponApprovalDecisionView, CouponApprovalCapabilitiesView
 from .business_approvals import CategoryApprovalView, CategoryApprovalDecisionView, CategoryApprovalCapabilitiesView
 from .product_approvals import ProductApprovalView, ProductApprovalDecisionView, ProductApprovalCapabilitiesView
+from .inventory_approvals import InventoryApprovalView, InventoryApprovalDecisionView, InventoryApprovalCapabilitiesView, InventoryApprovalTargetsView, InventorySummaryView
 
 
 # Tenant CRM: customer records, interactions, orders, campaigns, reporting.
@@ -48,7 +50,15 @@ urlpatterns = [
     path("products/", views.ProductListCreateView.as_view(), name="product-list-create"),
     path("products/<int:pk>/", views.ProductDetailView.as_view(), name="product-detail"),
     path("products/<int:pk>/status/", views.ProductStatusView.as_view(), name="product-status"),
+    path("approvals/inventory/capabilities/", InventoryApprovalCapabilitiesView.as_view(), name="inventory-approval-capabilities"),
+    path("approvals/inventory/products/", InventoryApprovalTargetsView.as_view(), name="inventory-approval-targets"),
+    path("approvals/inventory/", InventoryApprovalView.as_view(), name="inventory-approval-list"),
+    path("approvals/inventory/<int:pk>/decision/", InventoryApprovalDecisionView.as_view(), name="inventory-approval-decision"),
+    path("inventory/summary/", InventorySummaryView.as_view(), name="inventory-summary"),
     path("inventory/movements/", views.InventoryMovementsView.as_view(), name="inventory-movements"),
+    path("approvals/coupons/capabilities/", CouponApprovalCapabilitiesView.as_view(), name="coupon-approval-capabilities"),
+    path("approvals/coupons/", CouponApprovalView.as_view(), name="coupon-approval-list"),
+    path("approvals/coupons/<int:pk>/decision/", CouponApprovalDecisionView.as_view(), name="coupon-approval-decision"),
     path("coupons/", views.DiscountCouponListCreateView.as_view(), name="discount-coupon-list-create"),
     path("coupons/<int:pk>/", views.DiscountCouponDetailView.as_view(), name="discount-coupon-detail"),
     path("abandoned-carts/", views.AbandonedCartListView.as_view(), name="abandoned-cart-list"),

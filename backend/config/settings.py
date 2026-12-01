@@ -42,6 +42,7 @@ STAFF_TOTP_REQUIRED = os.getenv("STAFF_TOTP_REQUIRED", "false").lower() in {"tru
 CUSTOMER_EMAIL_OTP_REQUIRED = os.getenv("CUSTOMER_EMAIL_OTP_REQUIRED", "false").lower() in {"true", "1", "yes"}
 CATEGORY_CREATE_APPROVAL_REQUIRED = os.getenv("CATEGORY_CREATE_APPROVAL_REQUIRED", "false").lower() in {"true", "1", "yes"}
 PRODUCT_CREATE_APPROVAL_REQUIRED = os.getenv("PRODUCT_CREATE_APPROVAL_REQUIRED", "false").lower() in {"true", "1", "yes"}
+COUPON_APPROVAL_REQUIRED = os.getenv("COUPON_APPROVAL_REQUIRED", "false").lower() in {"true", "1", "yes"}
 ACTION_STEP_UP_REQUIRED = os.getenv("ACTION_STEP_UP_REQUIRED", "true" if STAFF_TOTP_REQUIRED else "false").lower() in {"true", "1", "yes"}
 MFA_ENCRYPTION_KEY = os.getenv("MFA_ENCRYPTION_KEY", "")
 

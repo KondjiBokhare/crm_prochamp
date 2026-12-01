@@ -677,7 +677,7 @@ function UserManagement() {
                 </div>
               </SectionCard>
             )}
-            <div className="crm-permission-warning">Category and product catalogue approvals are enforced when enabled. Inventory and other modules remain pending.</div>
+            <div className="crm-permission-warning">Category, product, inventory and coupon approvals are enforced when enabled. Other modules remain pending.</div>
 
             <div className="crm-permission-confirm">
             <label className="crm-form-field crm-permission-otp">

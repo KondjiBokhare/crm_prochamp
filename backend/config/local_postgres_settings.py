@@ -37,3 +37,4 @@ ACTION_QUOTA_KEY_PREFIX = 'techgear:local-postgres:action-quota:v1'
 CATEGORY_CREATE_APPROVAL_REQUIRED = True
 # Enable the backend-only product pilot explicitly until the UI is integrated.
 PRODUCT_CREATE_APPROVAL_REQUIRED = os.getenv("LOCAL_PRODUCT_CREATE_APPROVAL_REQUIRED", "false").lower() in {"true", "1", "yes"}
+COUPON_APPROVAL_REQUIRED = os.getenv("LOCAL_COUPON_APPROVAL_REQUIRED", "false").lower() in {"true", "1", "yes"}

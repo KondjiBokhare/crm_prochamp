@@ -1,6 +1,7 @@
 """Real PostgreSQL transaction tests. Skipped on SQLite, never production data."""
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
+from datetime import timedelta
 from unittest import skipUnless
 from unittest.mock import patch
 import uuid
@@ -16,7 +17,7 @@ from accounts.action_mfa import require_action_mfa
 from accounts.mfa_service import cipher
 from accounts.models import Organization, TotpDevice, User
 from accounts.views import issue_session_tokens
-from .models import ApprovalActionReceipt, AuditLog, BusinessApprovalRequest as Approval, Category, Product, StockMovement
+from .models import ApprovalActionReceipt, AuditLog, BusinessApprovalRequest as Approval, Category, Product, StockMovement, DiscountCoupon
 
 
 @skipUnless(connection.vendor == 'postgresql', 'Requires real PostgreSQL row locks')
@@ -31,7 +32,7 @@ class PostgresApprovalConcurrencyTests(TransactionTestCase):
 
     def actor(self, name, stage, module='categories'):
         user = User.objects.create_user(email=f'{name}@example.com', organization=self.org,
-            role='OPERATIONS', crm_permissions=[module], approval_authorities={module: stage})
+            role='MARKETING' if module == 'coupons' else 'OPERATIONS', crm_permissions=[module], approval_authorities={module: stage})
         secret = pyotp.random_base32()
         TotpDevice.objects.create(user=user, confirmed_at=timezone.now(),
             encrypted_secret=cipher().encrypt(secret.encode()).decode())
@@ -165,3 +166,60 @@ class PostgresApprovalConcurrencyTests(TransactionTestCase):
         self.assertEqual(Product.objects.count(),2)
         self.assertEqual(StockMovement.objects.count(),2)
         self.assertEqual(Approval.objects.filter(status='APPLIED').count(),1)
+
+    @override_settings(PRODUCT_CREATE_APPROVAL_REQUIRED=True)
+    def test_concurrent_inventory_makers_cannot_submit_same_product(self):
+        url='/api/crm/approvals/inventory/'
+        category=Category.objects.create(organization=self.org,name='Hardware')
+        product=Product.objects.create(organization=self.org,category=category,name='GPU',sku='GPU',brand='Demo',price=100,stock=20)
+        body={'payload':{'product_id':product.pk,'expected_updated_at':product.updated_at.isoformat(),'expected_stock':20,
+                         'direction':'ADD','quantity':5,'movement_type':'RESTOCK'},'reason':'Restock'}
+        calls=[(self.actor(f'inventory-maker-{i}','MAKER','inventory'),url,body,uuid.uuid4()) for i in range(2)]
+        self.assertEqual(self.race(calls),[201,409])
+        self.assertEqual(Approval.objects.filter(module='inventory').count(),1)
+        product.refresh_from_db();self.assertEqual(product.stock,20)
+        self.assertFalse(StockMovement.objects.exists())
+
+    @override_settings(PRODUCT_CREATE_APPROVAL_REQUIRED=True)
+    def test_concurrent_inventory_final_approval_applies_stock_once(self):
+        url='/api/crm/approvals/inventory/'
+        category=Category.objects.create(organization=self.org,name='Hardware')
+        product=Product.objects.create(organization=self.org,category=category,name='GPU',sku='GPU',brand='Demo',price=100,stock=20)
+        body={'payload':{'product_id':product.pk,'expected_updated_at':product.updated_at.isoformat(),'expected_stock':20,
+                         'direction':'REMOVE','quantity':5,'movement_type':'DAMAGE'},'reason':'Damage'}
+        created=self.post(self.actor('inventory-maker','MAKER','inventory'),url,body,uuid.uuid4())
+        self.assertEqual(created.status_code,201,created.data)
+        decision_url=f'{url}{created.data["id"]}/decision/'
+        verified=self.post(self.actor('inventory-reviewer','REVIEWER','inventory'),decision_url,{'decision':'verify','note':'Checked'},uuid.uuid4())
+        self.assertEqual(verified.status_code,200,verified.data)
+        calls=[(self.actor(f'inventory-approver-{i}','APPROVER','inventory'),decision_url,{'decision':'approve','note':'Approved'},uuid.uuid4()) for i in range(2)]
+        self.assertEqual(self.race(calls),[200,409])
+        product.refresh_from_db();self.assertEqual(product.stock,15)
+        self.assertEqual(StockMovement.objects.count(),1)
+        self.assertEqual(StockMovement.objects.get().quantity_delta,-5)
+        self.assertEqual(ApprovalActionReceipt.objects.count(),3)
+
+
+    @override_settings(COUPON_APPROVAL_REQUIRED=True)
+    def test_concurrent_coupon_makers_cannot_submit_same_code(self):
+        url='/api/crm/approvals/coupons/'
+        payload={'name':'Offer','discount_type':'FIXED','value':'100.00','usage_limit':100,'ends_at':(timezone.now()+timedelta(days=5)).isoformat()}
+        calls=[(self.actor(f'coupon-maker-{i}','MAKER','coupons'),url,{'action':'CREATE','payload':dict(payload,code=code),'reason':'Marketing'},uuid.uuid4()) for i,code in enumerate(['TECH10','tech10'])]
+        self.assertEqual(self.race(calls),[201,409])
+        self.assertEqual(Approval.objects.count(),1)
+        self.assertFalse(DiscountCoupon.objects.exists())
+
+    @override_settings(COUPON_APPROVAL_REQUIRED=True)
+    def test_concurrent_coupon_final_decisions_create_only_once(self):
+        url='/api/crm/approvals/coupons/'
+        maker=self.actor('coupon-maker','MAKER','coupons')
+        reviewer=self.actor('coupon-reviewer','REVIEWER','coupons')
+        payload={'name':'Offer','code':'TECH10','discount_type':'FIXED','value':'100.00','usage_limit':100,'ends_at':(timezone.now()+timedelta(days=5)).isoformat()}
+        response=self.post(maker,url,{'action':'CREATE','payload':payload,'reason':'Marketing'},uuid.uuid4())
+        self.assertEqual(response.status_code,201,response.data)
+        decision=f'{url}{response.data["id"]}/decision/'
+        self.assertEqual(self.post(reviewer,decision,{'decision':'verify','note':'Checked'},uuid.uuid4()).status_code,200)
+        calls=[(self.actor(f'coupon-approver-{i}','APPROVER','coupons'),decision,{'decision':'approve','note':'Approved'},uuid.uuid4()) for i in range(2)]
+        self.assertEqual(self.race(calls),[200,409])
+        self.assertEqual(DiscountCoupon.objects.count(),1)
+        self.assertEqual(AuditLog.objects.filter(entity_type='DiscountCoupon').count(),1)

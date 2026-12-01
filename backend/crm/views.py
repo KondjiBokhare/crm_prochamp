@@ -3058,6 +3058,8 @@ class InventoryMovementsView(APIView):
 
     def post(self, request):
         organization = _require_organization(request)
+        from .inventory_approvals import require_inventory_workflow
+        require_inventory_workflow()
         payload = _InventoryAdjustmentSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
         data = payload.validated_data
@@ -3121,6 +3123,8 @@ class  DiscountCouponListCreateView(APIView):
         return Response(_DiscountCouponSerializer(queryset[:300], many=True).data)
 
     def post(self, request):
+        from .coupon_approvals import require_coupon_workflow
+        require_coupon_workflow()
         organization = _require_organization(request)
         serializer = DiscountCouponSerializer(
             data=request.data,
@@ -3147,6 +3151,8 @@ class  DiscountCouponDetailView(APIView):
         return get_object_or_404(_DiscountCoupon, pk=pk, organization=_require_organization(request))
 
     def patch(self, request, pk):
+        from .coupon_approvals import require_coupon_workflow
+        require_coupon_workflow()
         coupon = self.get_object(request, pk)
         serializer = _DiscountCouponSerializer(coupon, data=request.data, partial=True, context={"organization": coupon.organization})
         serializer.is_valid(raise_exception=True)
@@ -3155,6 +3161,8 @@ class  DiscountCouponDetailView(APIView):
         return Response(_DiscountCouponSerializer(updated).data)
 
     def delete(self, request, pk):
+        from .coupon_approvals import require_coupon_workflow
+        require_coupon_workflow()
         coupon = self.get_object(request, pk)
         code, coupon_id = coupon.code, coupon.pk
         coupon.delete()
