@@ -370,6 +370,8 @@ ACTION_QUOTA_REDIS_URL = os.getenv("ACTION_QUOTA_REDIS_URL", "")
 ACTION_QUOTA_KEY_PREFIX = "techgear:action-quota:v1"
 ACTION_QUOTA_TOTAL_LIMIT = 25
 ACTION_QUOTA_ACTION_LIMITS = {}
+# Fixed server-side reserve for tenant security decisions, independent of business overrides.
+EMERGENCY_ACTION_QUOTA_LIMIT = 25
 
 # HTTPS configuration for Render
 # --------------------------------------------------

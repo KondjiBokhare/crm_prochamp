@@ -17,4 +17,8 @@ class MyActionQuotaView(APIView):
         if not settings.ACTION_QUOTA_ENABLED:
             raise QuotaUnavailable()
         result = quota_snapshot(request.user.pk, user_limit=request.user.action_quota_limit)
-        return Response({key: result[key] for key in ('limit', 'used', 'remaining', 'window_seconds')})
+        emergency = quota_snapshot(request.user.pk, emergency=True)
+        fields = ('limit', 'used', 'remaining', 'window_seconds')
+        return Response({key: result[key] for key in fields} | {
+            'emergency': {key: emergency[key] for key in fields},
+        })

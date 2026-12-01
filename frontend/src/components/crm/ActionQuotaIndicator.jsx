@@ -36,10 +36,12 @@ export default function ActionQuotaIndicator() {
   if (!actor) return null;
   const current = snapshot?.actor === actor ? snapshot : null;
   const data = current?.data;
+  const showEmergency = Boolean(user?.recoveryAuthority || user?.temporaryAdminExpiresAt);
   return (
     <div className="crm-action-quota" role="status" aria-live="polite">
       <span>{data ? `Hourly actions: ${data.used}/${data.limit} · ${data.remaining} remaining` : current?.error ? "Action quota unavailable" : "Checking action quota…"}</span>
-      {data?.remaining === 0 && <strong>Limit reached</strong>}
+      {data?.remaining === 0 && <strong>Normal limit reached</strong>}
+      {showEmergency && data?.emergency && <span>Emergency security actions: {data.emergency.used}/{data.emergency.limit} · {data.emergency.remaining} remaining{data.emergency.remaining === 0 ? " · Limit reached" : ""}</span>}
       <button type="button" className="crm-button crm-button-secondary" onClick={() => setRefreshKey((key) => key + 1)}>Refresh quota</button>
     </div>
   );

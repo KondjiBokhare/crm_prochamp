@@ -75,19 +75,26 @@ def _limits(action, user_limit=None):
     return total, min(action_limit, total)
 
 
-def quota_snapshot(user_id, action='overview', *, cost=0, user_limit=None):
+def quota_snapshot(user_id, action='overview', *, cost=0, user_limit=None, emergency=False):
     """Reserve a positive integer number of attempts, or inspect with cost=0.
 
     The global user key deliberately does not include tenant/role/session so changing
     them cannot reset the user's combined quota. Both keys share a Redis hash tag.
     """
-    total, action_limit = _limits(action, user_limit)
+    if emergency:
+        total = action_limit = settings.EMERGENCY_ACTION_QUOTA_LIMIT
+        if type(total) is not int or not 1 <= total <= 25:
+            raise QuotaUnavailable()
+    else:
+        total, action_limit = _limits(action, user_limit)
     if type(cost) is not int or cost < 0 or cost > min(total, action_limit):
         raise ValueError('Invalid action quota cost.')
     url = settings.ACTION_QUOTA_REDIS_URL
     if not url:
         raise QuotaUnavailable()
     prefix = f'{settings.ACTION_QUOTA_KEY_PREFIX}:{{staff:{int(user_id)}}}'
+    if emergency:
+        prefix += ':emergency'
     try:
         allowed, used, action_used, retry_ms = redis_client(url).eval(
             RESERVE_SCRIPT, 2, f'{prefix}:total', f'{prefix}:action:{action}',
@@ -122,6 +129,17 @@ def request_action(request):
     return f'{route}:{operation}'
 
 
+# Only these server-resolved POST endpoints use the emergency budget. No client
+# header, payload, role change or grant ID can choose a different quota bucket.
+EMERGENCY_WRITE_ROUTES = frozenset({'recovery-decision', 'security-lock-decision', 'temporary-admin'})
+
+
+def is_emergency_request(request):
+    match = request.resolver_match
+    return bool(request.method == 'POST' and request.path_info.startswith('/api/auth/')
+                and match and match.url_name in EMERGENCY_WRITE_ROUTES)
+
+
 def is_quota_actor(user):
     return bool(user and user.is_authenticated and user.is_active and user.role != 'CUSTOMER')
 
@@ -133,8 +151,10 @@ class StaffActionQuotaThrottle(BaseThrottle):
         action = request_action(request)
         if not action:
             return True
-        result = quota_snapshot(request.user.pk, action, cost=1, user_limit=request.user.action_quota_limit)
+        emergency = is_emergency_request(request)
+        result = quota_snapshot(request.user.pk, action, cost=1, user_limit=request.user.action_quota_limit, emergency=emergency)
         if not result['allowed']:
-            logger.info('Staff quota exhausted user_id=%s action=%s', request.user.pk, action)
-            raise Throttled(wait=max(1, result['retry_after']), detail='Hourly staff action quota reached.')
+            logger.info('Staff quota exhausted user_id=%s action=%s emergency=%s', request.user.pk, action, emergency)
+            detail = 'Hourly emergency security action quota reached.' if emergency else 'Hourly staff action quota reached.'
+            raise Throttled(wait=max(1, result['retry_after']), detail=detail)
         return True

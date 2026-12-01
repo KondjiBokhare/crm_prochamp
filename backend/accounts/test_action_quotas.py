@@ -1,18 +1,24 @@
 """Integration tests require a dedicated local Redis instance, never production."""
 from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
 from unittest.mock import patch
 from uuid import uuid4
 
+import pyotp
 from django.conf import settings
 from django.core.cache import cache
 from django.test import override_settings
+from django.utils import timezone
 from redis.exceptions import ConnectionError
 from rest_framework.test import APITestCase
 
 from .action_quotas import quota_snapshot, redis_client
-from .models import Organization, User
+from .mfa_service import cipher
+from .models import Organization, TotpDevice, User
+from .views import issue_session_tokens
 
 
+@override_settings(ACTION_STEP_UP_REQUIRED=True, STAFF_TOTP_REQUIRED=True)
 class ActionQuotaTests(APITestCase):
     def setUp(self):
         cache.clear()
@@ -26,8 +32,32 @@ class ActionQuotaTests(APITestCase):
         org = Organization.objects.create(name='Quota test tenant')
         self.admin = User.objects.create_user(email='quota-admin@example.com', role='ADMIN', organization=org, crm_permissions=['userManagement'])
         self.staff = User.objects.create_user(email='quota-staff@example.com', role='OPERATIONS', organization=org, crm_permissions=['products'])
-        self.client.force_authenticate(self.admin)
+        # A real persisted MFA-verified session, rather than bypassing JWT
+        # authentication for privileged writes with force_authenticate().
+        self.totp = pyotp.TOTP(pyotp.random_base32())
+        self.otp_time = timezone.now()
+        TotpDevice.objects.create(
+            user=self.admin,
+            encrypted_secret=cipher().encrypt(self.totp.secret.encode()).decode(),
+            confirmed_at=self.otp_time,
+        )
+        self.admin_access, _ = issue_session_tokens(self.admin, mfa_verified=True)
+        self.authenticate_admin()
         self.path = f'/api/auth/staff/{self.staff.pk}/'
+
+    def authenticate_admin(self):
+        self.client.force_authenticate(user=None)
+        self.client.credentials(HTTP_AUTHORIZATION='Bearer ' + self.admin_access)
+
+    def admin_patch(self, path, data):
+        # Advance only the action-MFA clock, not JWT, Redis, or Django's global
+        # clock. The quota test can submit 25 distinct TOTP counters without
+        # sleeping for 12+ minutes or disabling production replay protection.
+        self.otp_time += timedelta(seconds=self.totp.interval)
+        code = self.totp.at(self.otp_time)
+        with patch('accounts.action_mfa.timezone') as mfa_clock:
+            mfa_clock.now.return_value = self.otp_time
+            return self.client.patch(path, data, format='json', HTTP_X_ACTION_OTP=code)
 
     def remove_test_keys(self):
         keys = list(self.redis.scan_iter(match=f'{self.prefix}:*'))
@@ -36,9 +66,9 @@ class ActionQuotaTests(APITestCase):
 
     def test_25_allowed_26th_blocked_and_read_still_available(self):
         for _ in range(25):
-            response = self.client.patch(self.path, {'permissions': ['products']}, format='json')
+            response = self.admin_patch(self.path, {'permissions': ['products']})
             self.assertEqual(response.status_code, 200, response.data)
-        response = self.client.patch(self.path, {'permissions': []}, format='json')
+        response = self.admin_patch(self.path, {'permissions': []})
         self.assertEqual(response.status_code, 429, response.data)
         self.assertGreater(int(response['Retry-After']), 0)
         self.staff.refresh_from_db()
@@ -79,7 +109,7 @@ class ActionQuotaTests(APITestCase):
     def test_redis_outage_blocks_write_without_mutation(self):
         with patch('accounts.action_quotas.redis_client') as client:
             client.return_value.eval.side_effect = ConnectionError('test outage')
-            response = self.client.patch(self.path, {'permissions': []}, format='json')
+            response = self.admin_patch(self.path, {'permissions': []})
         self.assertEqual(response.status_code, 503, response.data)
         self.staff.refresh_from_db()
         self.assertEqual(self.staff.crm_permissions, ['products'])
@@ -96,7 +126,7 @@ class ActionQuotaTests(APITestCase):
 
     def test_admin_can_lower_staff_limit_without_resetting_usage(self):
         self.assertTrue(quota_snapshot(self.staff.pk, 'earlier', cost=7)['allowed'])
-        response = self.client.patch(self.path, {'action_quota_limit': 5}, format='json')
+        response = self.admin_patch(self.path, {'action_quota_limit': 5})
         self.assertEqual(response.status_code, 200, response.data)
         self.assertEqual(response.data['action_quota_limit'], 5)
         self.staff.refresh_from_db()
@@ -104,8 +134,8 @@ class ActionQuotaTests(APITestCase):
         summary = self.client.get('/api/auth/action-quota/').data
         self.assertEqual((summary['limit'], summary['used'], summary['remaining']), (5, 7, 0))
         self.assertFalse(quota_snapshot(self.staff.pk, 'new', cost=1, user_limit=self.staff.action_quota_limit)['allowed'])
-        self.client.force_authenticate(self.admin)
-        response = self.client.patch(self.path, {'action_quota_limit': None}, format='json')
+        self.authenticate_admin()
+        response = self.admin_patch(self.path, {'action_quota_limit': None})
         self.assertEqual(response.status_code, 200, response.data)
         self.staff.refresh_from_db()
         self.client.force_authenticate(self.staff)
@@ -114,19 +144,33 @@ class ActionQuotaTests(APITestCase):
 
     def test_limit_validation_and_admin_boundaries(self):
         for value in (0, -1, 26, 2.5, 'invalid'):
-            response = self.client.patch(self.path, {'action_quota_limit': value}, format='json')
+            response = self.admin_patch(self.path, {'action_quota_limit': value})
             self.assertEqual(response.status_code, 400, response.data)
         other = Organization.objects.create(name='Other quota tenant')
         foreign = User.objects.create_user(email='foreign-quota@example.com', role='OPERATIONS', organization=other)
-        response = self.client.patch(f'/api/auth/staff/{foreign.pk}/', {'action_quota_limit': 10}, format='json')
+        response = self.admin_patch(f'/api/auth/staff/{foreign.pk}/', {'action_quota_limit': 10})
         self.assertEqual(response.status_code, 404)
-        response = self.client.patch(f'/api/auth/staff/{self.admin.pk}/', {'action_quota_limit': 10}, format='json')
+        response = self.admin_patch(f'/api/auth/staff/{self.admin.pk}/', {'action_quota_limit': 10})
         self.assertIn(response.status_code, (400, 403))
         self.client.force_authenticate(self.staff)
         response = self.client.patch(self.path, {'action_quota_limit': 10}, format='json')
         self.assertEqual(response.status_code, 403)
         self.staff.refresh_from_db()
         self.assertIsNone(self.staff.action_quota_limit)
+
+    def test_missing_mfa_is_charged_without_mutation(self):
+        response = self.client.patch(self.path, {'action_quota_limit': 5}, format='json')
+        self.assertEqual(response.status_code, 403, response.data)
+        self.assertEqual(response.data['code'], 'step_up_required')
+        self.staff.refresh_from_db()
+        self.assertIsNone(self.staff.action_quota_limit)
+        self.assertEqual(quota_snapshot(self.admin.pk)['used'], 1)
+        response = self.admin_patch(self.path, {'action_quota_limit': 5})
+        self.assertEqual(response.status_code, 200, response.data)
+        self.staff.refresh_from_db()
+        self.assertEqual(self.staff.action_quota_limit, 5)
+        self.assertEqual(quota_snapshot(self.admin.pk)['used'], 2)
+        self.assertEqual(quota_snapshot(self.admin.pk, emergency=True)['used'], 0)
 
     def test_configured_limit_is_enforced_on_real_crm_write(self):
         self.staff.action_quota_limit = 2
