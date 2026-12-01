@@ -2,7 +2,7 @@
 // is stored here. A lost response can be retried after reload with the same key.
 const addressFields = ['name','phone','line','city','type','line2','state','postal_code','country'];
 export function checkoutPayload({items, address, paymentMethod, appliedCoupon, expectedTotal}) {
-  if (paymentMethod !== 'Cash on Delivery') throw new Error('Online payment is not available yet.');
+  if (!['Cash on Delivery','UPI','Credit / Debit Card'].includes(paymentMethod)) throw new Error('Invalid payment method.');
   if (!Number.isFinite(expectedTotal) || expectedTotal < 0) throw new Error('Invalid order total.');
   const lines = items.map(item => ({id: Number(item.id), quantity: Number(item.quantity ?? 1)})).sort((a,b)=>a.id-b.id);
   if (!lines.length || lines.length > 50 || new Set(lines.map(x=>x.id)).size !== lines.length || lines.some(x=>!Number.isSafeInteger(x.id)||x.id<1||!Number.isInteger(x.quantity)||x.quantity<1||x.quantity>100)) throw new Error('Invalid checkout items.');

@@ -2,7 +2,7 @@ import { Link } from "react-router-dom";
 import OrderTimeline from "./OrderTimeline";
 import OrderItemReview from "./OrderItemReview";
 
-function OrderCard({ order }) {
+function OrderCard({ order, onResumePayment, paymentBusy }) {
   return (
     <article className="order-card">
       <div className="order-card-header">
@@ -36,6 +36,7 @@ function OrderCard({ order }) {
           View Details
         </Link>
 
+        {onResumePayment && <button type="button" className="order-action-button" onClick={onResumePayment} disabled={paymentBusy}>{paymentBusy ? 'Checking…' : 'Resume / check test payment'}</button>}
         {order.action && (
           <button className={`order-action-button ${order.actionClass}`}>
             {order.action}
@@ -64,7 +65,8 @@ function OrderCard({ order }) {
           ))}
         </div>
 
-        {order.status !== "Cancelled" && (
+        {order.status === "Pending" && <p className="order-delivery-message">Payment pending; order not confirmed.</p>}
+        {order.status !== "Cancelled" && order.status !== "Pending" && (
           <div className="order-tracking">
             <OrderTimeline currentStep={order.currentStep} />
 

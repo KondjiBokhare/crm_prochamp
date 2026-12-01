@@ -411,3 +411,8 @@ if os.getenv("RENDER"):
 # Fail closed until the order lifecycle is explicitly enabled. No live online gateway yet.
 SECURE_CHECKOUT_ENABLED = False
 CHECKOUT_RESERVATION_TEST_MODE = False
+
+# Online payments disabled outside explicitly opted-in local PostgreSQL.
+RAZORPAY_TEST_ENABLED = False
+RAZORPAY_KEY_ID = ""
+RAZORPAY_KEY_SECRET = ""

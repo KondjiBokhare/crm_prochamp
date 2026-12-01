@@ -668,7 +668,11 @@ class StorefrontOrderListCreateView(APIView):
         if total > Decimal("9999999999.99") or total != data['expected_total']:
             raise CheckoutConflict('Order total changed or exceeds supported range. Refresh your cart before retrying.')
         payment_method = data['payment_method']
-        payment_status = 'Unpaid — local reservation test' if online else 'Pay on delivery'
+        from .razorpay_service import enabled as razorpay_enabled
+        gateway_online = online and razorpay_enabled()
+        if gateway_online and not Decimal('1.00') <= total <= Decimal('100000.00'):
+            raise ValidationError({'expected_total': 'Test payment must be between ₹1 and ₹1,00,000.'})
+        payment_status = ('Unpaid — Razorpay test reservation' if gateway_online else 'Unpaid — local reservation test') if online else 'Pay on delivery'
         now = timezone.now()
         order_number = f"TG-{now:%y%m%d}-{uuid.uuid4().hex[:7].upper()}"
         details = {
@@ -699,7 +703,7 @@ class StorefrontOrderListCreateView(APIView):
         allocate_stock(order, request.user, products, data['items'], coupon, key, digest, online)
         _audit_storefront_action(
             request, "CREATE", "Order", order.pk,
-            f"Customer created {'unpaid test reservation' if online else 'COD allocation'} {order.order_number}.", organization=organization,
+            f"Customer created {'unpaid reservation' if online else 'COD allocation'} {order.order_number}.", organization=organization,
         )
         return Response(_storefront_order_payload(order), status=status.HTTP_201_CREATED)
 

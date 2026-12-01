@@ -21,6 +21,7 @@ function CheckoutSummary({
   cartItems = [],
   address,
   paymentMethod,
+  onlineEnabled = false,
   customerEmail = "",
   authenticatedRequest,
   checkoutMode = "cart",
@@ -329,7 +330,7 @@ function CheckoutSummary({
         onClick={handlePlaceOrder}
         disabled={
           saving ||
-          (storefrontOrdersApiEnabled && paymentMethod !== "Cash on Delivery") ||
+          (storefrontOrdersApiEnabled && !onlineEnabled && paymentMethod !== "Cash on Delivery") ||
           couponBusy ||
           !cartItems.length ||
           Boolean(isBuyNow && directCoupon && !appliedCoupon)
@@ -338,12 +339,12 @@ function CheckoutSummary({
         {saving
           ? "Placing order…"
           : storefrontOrdersApiEnabled
-            ? "Place Order"
+            ? paymentMethod === "Cash on Delivery" ? "Place Order" : "Pay in Test Mode"
             : "Place Demo Order"}
       </button>
 
       <p className="checkout-demo-note">
-        {storefrontOrdersApiEnabled ? "The server verifies the total and allocates stock for cash on delivery. No online payment or courier booking occurs." : "Demo order only; no real payment or delivery."}
+        {storefrontOrdersApiEnabled ? "Server-validated checkout. Online payments, when enabled, use Razorpay Test Mode only. No courier is booked." : "Demo order only; no real payment or delivery."}
       </p>
 
       <div className="checkout-security">

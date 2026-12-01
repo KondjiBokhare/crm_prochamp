@@ -1,3 +1,4 @@
+import { completeTestPayment } from "../../services/razorpayCheckout";
 import { Search, ChevronDown } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
  
@@ -7,11 +8,11 @@ import { getDemoOrders } from "../../services/demoOrderService";
 import { useAuth } from "../../context/AuthContext";
 import { getStorefrontOrders, storefrontOrdersApiEnabled } from "../../services/storefrontOrderApiService";
 
-const ORDER_FILTERS = ["All Orders", "Processing", "Shipped", "Delivered", "Cancelled", "Returned"];
+const ORDER_FILTERS = ["All Orders", "Pending", "Processing", "Shipped", "Delivered", "Cancelled", "Returned"];
 
 function toOrderCard(order) {
   const rawStatus = String(order.fulfillmentStatus || order.status || "Processing").toLowerCase();
-  const status = rawStatus.includes("cancel") ? "Cancelled"
+  const status = rawStatus.includes("pending") ? "Pending" : rawStatus.includes("cancel") ? "Cancelled"
     : rawStatus.includes("return") ? "Returned"
       : rawStatus.includes("deliver") ? "Delivered"
         : rawStatus.includes("ship") ? "Shipped" : "Processing";
@@ -40,6 +41,8 @@ function MyOrders() {
   const [statusFilter, setStatusFilter] = useState("All Orders");
   const [period, setPeriod] = useState("all");
   const [loadError, setLoadError] = useState("");
+  const [paymentBusy, setPaymentBusy] = useState(false);
+  const [paymentError, setPaymentError] = useState("");
   const { user, authenticatedRequest } = useAuth();
   const [searchParams] = useSearchParams();
   const reviewOrderQuery = searchParams.get("reviewOrder") || "";
@@ -93,6 +96,13 @@ function MyOrders() {
     });
   }, [orders, search, statusFilter, period]);
 
+  const resumePayment = async (order) => {
+    if (paymentBusy) return;
+    setPaymentBusy(true); setPaymentError('');
+    try { await completeTestPayment(order.id, authenticatedRequest); await refreshOrders(); }
+    catch(error) { setPaymentError(error.message || 'Payment remains pending.'); }
+    finally { setPaymentBusy(false); }
+  };
   return (
     <div className="orders-page">
     
@@ -110,7 +120,8 @@ function MyOrders() {
         {loadError && <div className="crm-error-banner" role="alert">{loadError}</div>}
         {!storefrontOrdersApiEnabled && orders.some((order) => order.demoOnly) && <div className="crm-demo-notice">Demo orders are stored in this browser only. They are not real payments or shipments.</div>}
         <div className="orders-list">
-          {visibleOrders.map((order) => <OrderCard key={order.id} order={order}/>) }
+          {paymentError && <div role="alert" className="crm-error-banner">{paymentError}</div>}
+          {visibleOrders.map((order) => <OrderCard key={order.id} order={order} paymentBusy={paymentBusy} onResumePayment={order.backendStatus === 'PENDING' && order.paymentStatus === 'Unpaid — Razorpay test reservation' ? () => resumePayment(order) : undefined}/>)}
           {visibleOrders.length === 0 && <div className="orders-empty-state"><h3>{orders.length ? "No orders match these filters" : "No orders yet"}</h3><p>{orders.length ? "Try a different status, search term or date range." : (storefrontOrdersApiEnabled ? "Place an order from your signed-in customer account to create a CRM order." : "Place a demo order and it will appear here with its actual products and total.")}</p></div>}
         </div>
       </main>

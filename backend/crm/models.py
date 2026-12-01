@@ -1542,3 +1542,21 @@ class CheckoutAllocationLine(models.Model):
             models.UniqueConstraint(fields=['allocation', 'product'], name='crm_checkout_product_unique'),
             models.CheckConstraint(condition=models.Q(quantity__gt=0), name='crm_checkout_quantity_positive'),
         ]
+
+
+class RazorpayAttempt(models.Model):
+    """One durable gateway creation claim per stock allocation, test mode only."""
+    class State(models.TextChoices):
+        CREATING = 'CREATING', 'Creation unresolved'
+        READY = 'READY', 'Gateway order created'
+        PAID = 'PAID', 'Verified capture'
+
+    allocation = models.OneToOneField(CheckoutAllocation, on_delete=models.PROTECT, related_name='razorpay_attempt')
+    receipt = models.CharField(max_length=50, unique=True)
+    key_id = models.CharField(max_length=100)
+    amount = models.PositiveBigIntegerField()
+    gateway_order_id = models.CharField(max_length=80, unique=True, null=True, blank=True)
+    gateway_payment_id = models.CharField(max_length=80, unique=True, null=True, blank=True)
+    state = models.CharField(max_length=12, choices=State.choices)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)

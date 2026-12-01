@@ -41,3 +41,7 @@ COUPON_APPROVAL_REQUIRED = os.getenv("LOCAL_COUPON_APPROVAL_REQUIRED", "false").
 
 SECURE_CHECKOUT_ENABLED = os.getenv("LOCAL_SECURE_CHECKOUT_ENABLED", "false").lower() in {"true", "1", "yes"}
 CHECKOUT_RESERVATION_TEST_MODE = os.getenv("LOCAL_CHECKOUT_RESERVATION_TEST_MODE", "false").lower() in {"true", "1", "yes"}
+
+RAZORPAY_TEST_ENABLED = os.getenv("LOCAL_RAZORPAY_TEST_ENABLED", "false").lower() in {"true", "1", "yes"}
+RAZORPAY_KEY_ID = os.getenv("RAZORPAY_KEY_ID", "")
+RAZORPAY_KEY_SECRET = os.getenv("RAZORPAY_KEY_SECRET", "")

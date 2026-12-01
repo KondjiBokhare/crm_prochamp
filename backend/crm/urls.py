@@ -7,6 +7,7 @@ at `/api/storefront/account/` by the project URL configuration.
 from django.urls import path
 
 from . import views
+from .razorpay_service import RazorpayCapabilityView, RazorpayStartView, RazorpayVerifyView, RazorpayReconcileView
 from .coupon_approvals import CouponApprovalView, CouponApprovalDecisionView, CouponApprovalCapabilitiesView
 from .business_approvals import CategoryApprovalView, CategoryApprovalDecisionView, CategoryApprovalCapabilitiesView
 from .product_approvals import ProductApprovalView, ProductApprovalDecisionView, ProductApprovalCapabilitiesView
@@ -142,6 +143,10 @@ storefront_account_urlpatterns = [
     path("payment-methods/", views.StorefrontSavedPaymentMethodListCreateView.as_view(), name="storefront-customer-payment-method-list-create"),
     path("payment-methods/<int:pk>/", views.StorefrontSavedPaymentMethodDetailView.as_view(), name="storefront-customer-payment-method-detail"),
     path("orders/", views.StorefrontOrderListCreateView.as_view(), name="storefront-customer-order-list-create"),
+    path("payments/capabilities/", RazorpayCapabilityView.as_view(), name="razorpay-test-capability"),
+    path("orders/<str:order_number>/payment/start/", RazorpayStartView.as_view(), name="razorpay-test-start"),
+    path("orders/<str:order_number>/payment/verify/", RazorpayVerifyView.as_view(), name="razorpay-test-verify"),
+    path("orders/<str:order_number>/payment/reconcile/", RazorpayReconcileView.as_view(), name="razorpay-test-reconcile"),
     path("orders/import-legacy/", views.StorefrontLegacyOrderImportView.as_view(), name="storefront-customer-order-legacy-import"),
     path("orders/<str:order_number>/", views.StorefrontOrderDetailView.as_view(), name="storefront-customer-order-detail"),
     path("support-tickets/", views.StorefrontSupportTicketListCreateView.as_view(), name="storefront-customer-support-list-create"),

@@ -102,10 +102,11 @@ def check_new_checkout(org, user, method):
         raise CheckoutConflict('Checkout limit reached: 10 new orders per hour.')
     online = method != 'Cash on Delivery'
     if online:
-        if not (settings.DEBUG and getattr(settings, 'CHECKOUT_RESERVATION_TEST_MODE', False)):
+        from .razorpay_service import enabled
+        if not (enabled() or (settings.DEBUG and getattr(settings, 'CHECKOUT_RESERVATION_TEST_MODE', False))):
             raise CheckoutUnavailable('Online payments are unavailable until the gateway is connected. Use Cash on Delivery.')
         if Allocation.objects.filter(organization=org, actor=user, state=Allocation.State.HELD).exists():
-            raise CheckoutConflict('An unpaid test reservation already exists. Release expired reservations before retrying.')
+            raise CheckoutConflict('An unpaid reservation already exists. Resume or check the existing order in My Orders.')
     return online
 
 
@@ -113,7 +114,7 @@ def allocate_stock(order, user, products, lines, coupon, key, digest, online):
     """Caller owns the organization and product/coupon locks and atomic transaction."""
     record = Allocation.objects.create(organization=order.organization, actor=user, order=order, coupon=coupon,
         key=key, fingerprint=digest, state=Allocation.State.HELD if online else Allocation.State.COMMITTED,
-        expires_at=timezone.now()+timedelta(minutes=15) if online else None)
+        expires_at=timezone.now()+timedelta(minutes=15) if online and order.crm_data.get('paymentStatus') == 'Unpaid — local reservation test' else None)
     for line in lines:
         product = products[line['id']]
         qty = line['quantity']
@@ -143,7 +144,8 @@ def release_expired_reservation(org_id, allocation_id):
     if not record:
         return False
     order = Order.objects.select_for_update().get(pk=record.order_id, organization=org)
-    if order.status != Order.OrderStatus.PENDING or order.crm_data.get('paymentStatus') != 'Unpaid — local reservation test':
+    if (order.status != Order.OrderStatus.PENDING or order.crm_data.get('paymentStatus') != 'Unpaid — local reservation test'
+            or hasattr(record, 'razorpay_attempt')):
         raise CheckoutConflict('Reservation requires manual reconciliation; no stock released.')
     lines = list(record.lines.order_by('product_id'))
     products = {p.pk: p for p in Product.objects.select_for_update().filter(organization=org, pk__in=[l.product_id for l in lines]).order_by('pk')}

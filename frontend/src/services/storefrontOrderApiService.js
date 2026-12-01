@@ -1,3 +1,4 @@
+import { completeTestPayment } from "./razorpayCheckout";
 import { checkoutPayload, checkoutIdentity } from "./checkoutRequest";
 import { getDemoOrders } from "./demoOrderService";
 
@@ -83,8 +84,15 @@ export async function createStorefrontOrder(input, authenticatedRequest) {
   const body = checkoutPayload(input);
   const identity = await checkoutIdentity(body, input.customerEmail);
   const payload = await request(ORDERS_PATH, { method: "POST", body, idempotencyKey: identity.key });
-  const order = mapStorefrontOrder(payload);
+  let order = mapStorefrontOrder(payload);
   if (!order.id) throw new Error("Order response could not be verified. Retry the same checkout.");
+  if (body.payment_method !== 'Cash on Delivery') {
+    if (order.backendStatus === 'PENDING' && order.paymentStatus === 'Unpaid — Razorpay test reservation') {
+      try { order = mapStorefrontOrder(await completeTestPayment(order.id, request)); }
+      catch (error) { throw new Error(`${error.message} Order ${order.id}: resume from My Orders, not a new checkout.`); }
+    }
+    if (order.backendStatus !== 'CONFIRMED' || order.paymentStatus !== 'Paid — Razorpay Test Mode') throw new Error(`Payment not confirmed for ${order.id}. Check My Orders.`);
+  }
   identity.complete();
   return order;
 }

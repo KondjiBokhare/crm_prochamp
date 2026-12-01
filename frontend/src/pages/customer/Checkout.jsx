@@ -18,6 +18,7 @@ import { useAuth } from "../../context/AuthContext";
 import { useCart } from "../../context/CartContext";
 
 import { useProductCatalog } from "../../services/productCatalogService";
+import { storefrontOrdersApiEnabled } from "../../services/storefrontOrderApiService";
 import { recordCheckoutStarted } from "../../services/customerBehaviorService";
 
 function Checkout() {
@@ -99,6 +100,17 @@ function Checkout() {
 
   const [paymentMethod, setPaymentMethod] =
     useState("Cash on Delivery");
+  const [onlineEnabled, setOnlineEnabled] = useState(false);
+  useEffect(() => {
+    let active = true;
+    setOnlineEnabled(false);
+    if (storefrontOrdersApiEnabled && user?.role === 'CUSTOMER' && !isInitializing) {
+      authenticatedRequest('/api/storefront/account/payments/capabilities/', {method:'GET'})
+        .then(result => { if(active) setOnlineEnabled(result?.test_enabled === true); })
+        .catch(() => {});
+    }
+    return () => { active = false; };
+  }, [user?.email, user?.role, isInitializing, authenticatedRequest]);
 
   const [address, setAddress] = useState({
     name: user?.name || "",
@@ -273,6 +285,8 @@ function Checkout() {
             <PaymentSection
               selectedMethod={paymentMethod}
               onChange={setPaymentMethod}
+              onlineEnabled={onlineEnabled}
+              disabled={checkoutBusy}
             />
 
           </main>
@@ -286,6 +300,7 @@ function Checkout() {
   cartItems={checkoutItems}
   address={address}
   paymentMethod={paymentMethod}
+  onlineEnabled={onlineEnabled}
   customerEmail={user?.email || ""}
   authenticatedRequest={authenticatedRequest}
   checkoutMode={isBuyNow ? "buy_now" : "cart"}
