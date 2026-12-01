@@ -659,7 +659,7 @@ function UserManagement() {
                         <option value="">No authority</option>
                         {APPROVAL_STAGES.filter(stage => approvalCoverage(module) || stage === form.approvalAuthorities[module]).map((stage) => <option key={stage} value={stage}>{stage}</option>)}
                       </select>
-                      <small>{module === "products" ? "Creation, bulk, details and status" : approvalCoverage(module) || "Workflow pending"}</small>
+                      <small>{module === "products" ? "Creation, bulk, details, status and pricing" : approvalCoverage(module) || "Workflow pending"}</small>
                     </label>
                   ))}
                   {!Object.entries(APPROVAL_MODULE_ROLES).some(([module, roles]) => roles.includes(form.role) && form.permissions.includes(module)) && <small className="crm-permission-note">No eligible modules selected.</small>}
@@ -677,7 +677,7 @@ function UserManagement() {
                 </div>
               </SectionCard>
             )}
-            <div className="crm-permission-warning">Category and product catalogue approvals are enforced when enabled. Bulk, pricing, inventory and other modules remain pending.</div>
+            <div className="crm-permission-warning">Category and product catalogue approvals are enforced when enabled. Inventory and other modules remain pending.</div>
 
             <div className="crm-permission-confirm">
             <label className="crm-form-field crm-permission-otp">

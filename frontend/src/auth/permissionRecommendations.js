@@ -15,7 +15,7 @@ const RESTRICTED = new Set(['userManagement', 'storefrontSettings']);
 // These are implemented operations, NOT a claim of full module coverage.
 const LIVE_APPROVALS = {
   categories: 'Creation and status changes',
-  products: 'Creation, bulk, details and status; price/stock pending',
+  products: 'Creation, bulk, details and status, pricing; stock pending',
 };
 export function recommendedPages(role) {
   const normalized = normalizeRoleName(role);

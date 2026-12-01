@@ -30,3 +30,18 @@ test('read exact product version and send explicit update action',async()=>{
  const payload=productChangeProposal('SET_STATUS',existing,original,{...original,status:'Inactive'});
  await submitProductApproval(async(path,opts)=>{assert.equal(path,'/api/crm/approvals/products/');assert.deepEqual(opts.body,{action:'SET_STATUS',payload,reason:'reason'});},payload,'reason','123456','key','SET_STATUS');
 });
+
+const priced = {...existing,price:'5000.00',mrp:'6000.00'};
+const priceForm = productDetailsForm(priced,[{id:2,name:'Hardware'}]);
+test('pricing proposal includes only exact canonical prices and version',()=>{
+ assert.deepEqual(productChangeProposal('SET_PRICE',priced,priceForm,{...priceForm,price:'4500.5',mrp:'6000',stock:999,sku:'INJECT'}),{product_id:9,expected_updated_at:priced.updatedAt,price:'4500.50',mrp:'6000.00'});
+ assert.deepEqual(productChangeProposal('SET_PRICE',priced,priceForm,{...priceForm,mrp:''}),{product_id:9,expected_updated_at:priced.updatedAt,price:'5000.00',mrp:null});
+});
+test('pricing rejects invalid decimals, no-op and MRP below selling price',()=>{
+ for(const changed of [{price:'0'},{price:'-1'},{price:'1.001'},{price:'1e3'},{price:'10000000000'},{mrp:'4999'},{price:'5000',mrp:'6000.0'},{price:''}]) assert.throws(()=>productChangeProposal('SET_PRICE',priced,priceForm,{...priceForm,...changed}));
+});
+test('pricing sends dedicated action and allows correcting legacy zero price',async()=>{
+ const legacy={...priced,price:'0.00'};
+ const payload=productChangeProposal('SET_PRICE',legacy,priceForm,{...priceForm,price:'4500'});
+ await submitProductApproval(async(path,opts)=>{assert.equal(path,'/api/crm/approvals/products/');assert.deepEqual(opts.body,{action:'SET_PRICE',payload,reason:'price update'});},payload,'price update','123456','key','SET_PRICE');
+});

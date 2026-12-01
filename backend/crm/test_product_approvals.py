@@ -435,3 +435,79 @@ class ProductApprovalTests(APITestCase):
             self.assertEqual(self.decide(approver2, second.data['id'], 'approve').status_code, 409)
         self.assertEqual(Product.objects.count(), 2)
         self.assertEqual(Approval.objects.get(pk=second.data['id']).status, 'PENDING_APPROVAL')
+
+    def test_price_changes_only_after_final_approval_and_replay(self):
+        product = self.existing(mrp='6000.00')
+        response = self.submit(action='SET_PRICE', payload=self.change_payload(product, price='4500', mrp='6000'))
+        self.assertEqual(response.status_code, 201, response.data)
+        pk = response.data['id']
+        self.assertEqual(response.data['payload']['before'], {'price': '5000.00', 'mrp': '6000.00'})
+        self.assertEqual(response.data['payload']['changes'], {'price': '4500.00', 'mrp': '6000.00'})
+        self.assertEqual(self.approver[1].get(self.url).data['count'], 0)
+        product.refresh_from_db(); self.assertEqual(str(product.price), '5000.00')
+        self.verify(pk)
+        product.refresh_from_db(); self.assertEqual(str(product.price), '5000.00')
+        key = uuid.uuid4()
+        result = self.decide(self.approver, pk, 'approve', key=key)
+        self.assertEqual(result.status_code, 200, result.data)
+        self.assertEqual(result.data['status'], 'APPLIED')
+        product.refresh_from_db()
+        self.assertEqual((str(product.price), str(product.mrp), product.stock, product.sku), ('4500.00', '6000.00', 3, 'TG-EXISTING'))
+        self.assertEqual(self.decide(self.approver, pk, 'approve', key=key, code='')['Idempotency-Replayed'], 'true')
+        self.assertEqual(AuditLog.objects.filter(entity_type='Product').count(), 1)
+        self.assertFalse(StockMovement.objects.exists())
+
+    def test_price_invalid_fields_values_and_noop(self):
+        product = self.existing(mrp='6000.00')
+        invalid = [{'price':'0'}, {'price':'-1'}, {'price':'1.001'}, {'price':'10000000000.00'},
+                   {'mrp':'4999'}, {'stock':999}, {'sku':'NEW'}, {'discount':100}, {'price':'5000','mrp':'6000'}]
+        for index, changes in enumerate(invalid):
+            payload = self.change_payload(product, **dict({'price':'5000','mrp':'7000'}, **changes))
+            result = self.submit(self.actor(f'price-invalid-{index}', 'MAKER'), action='SET_PRICE', payload=payload)
+            self.assertEqual(result.status_code, 400, result.data)
+        self.assertFalse(Approval.objects.exists())
+
+    def test_price_can_remove_mrp(self):
+        product = self.existing(mrp='6000.00')
+        result = self.submit(action='SET_PRICE', payload=self.change_payload(product, price='5000', mrp=None))
+        self.assertEqual(result.status_code, 201, result.data)
+        pk = result.data['id']; self.verify(pk)
+        self.assertEqual(self.decide(self.approver, pk, 'approve').status_code, 200)
+        product.refresh_from_db(); self.assertIsNone(product.mrp)
+
+    def test_price_final_rejection_keeps_old_prices(self):
+        product = self.existing(mrp='6000.00')
+        result = self.submit(action='SET_PRICE', payload=self.change_payload(product, price='4500', mrp='6000'))
+        self.assertEqual(result.status_code, 201, result.data)
+        pk = result.data['id']; self.verify(pk)
+        self.assertEqual(self.decide(self.approver, pk, 'reject').status_code, 200)
+        product.refresh_from_db(); self.assertEqual(str(product.price), '5000.00')
+
+    def test_price_stale_snapshot_blocks_approval(self):
+        product = self.existing(mrp='6000.00')
+        result = self.submit(action='SET_PRICE', payload=self.change_payload(product, price='4500', mrp='6000'))
+        self.assertEqual(result.status_code, 201, result.data)
+        pk = result.data['id']; self.verify(pk)
+        product.price = '4800.00'; product.save(update_fields=['price','updated_at'])
+        result = self.decide(self.approver, pk, 'approve')
+        self.assertEqual(result.status_code, 409, result.data)
+        product.refresh_from_db(); self.assertEqual(str(product.price), '4800.00')
+
+    def test_price_cross_tenant_and_conflicting_live_change(self):
+        foreign_category = Category.objects.create(organization=self.other, name='Private category')
+        foreign = self.existing(organization=self.other, category=foreign_category)
+        result = self.submit(action='SET_PRICE', payload=self.change_payload(foreign, price='4500', mrp=None))
+        self.assertEqual(result.status_code, 409, result.data)
+        product = self.existing()
+        result = self.submit(self.actor('price-maker-2','MAKER'), action='SET_PRICE', payload=self.change_payload(product, price='4500', mrp=None))
+        self.assertEqual(result.status_code, 201, result.data)
+        duplicate = self.submit(self.actor('price-maker-3','MAKER'), action='SET_STATUS', payload=self.change_payload(product,status='Inactive'))
+        self.assertEqual(duplicate.status_code, 409, duplicate.data)
+
+    def test_price_direct_patch_and_put_are_blocked(self):
+        product = self.existing()
+        for actor in (self.maker, self.reviewer, self.approver):
+            for method in (actor[1].patch, actor[1].put):
+                response = method(f'{self.direct}{product.pk}/', {'price':'1.00','mrp':'2.00'}, format='json')
+                self.assertEqual(response.status_code,409,response.data)
+        product.refresh_from_db(); self.assertEqual(str(product.price),'5000.00')

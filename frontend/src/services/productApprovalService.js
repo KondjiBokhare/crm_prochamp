@@ -34,7 +34,7 @@ export function decideProductApproval(request, row, stage, decision, note, otp, 
   return request(`${BASE}${encodeURIComponent(row.id)}/decision/`, {method: "POST", body: {decision, note: note.trim()}, actionOtp: otp, idempotencyKey});
 }
 
-export const productActions = {CREATE: "Create product", BULK_CREATE: "Bulk create products (CSV)", UPDATE_DETAILS: "Edit product details", SET_STATUS: "Change product status"};
+export const productActions = {CREATE: "Create product", BULK_CREATE: "Bulk create products (CSV)", UPDATE_DETAILS: "Edit product details", SET_STATUS: "Change product status", SET_PRICE: "Change price / MRP"};
 export async function readProductChangeTarget(request, id) {
   const pk = Number(id);
   if (!Number.isSafeInteger(pk) || pk <= 0) throw new Error("Select a valid product.");
@@ -44,13 +44,30 @@ export async function readProductChangeTarget(request, id) {
 }
 export function productDetailsForm(product, categories) {
   const join = value => Array.isArray(value) ? value.join("\n") : "";
-  return {name:product.name || "", brand:product.brand || "", category_id:String(categories.find(c=>c.name===product.category)?.id || ""), subcategory:product.subcategory || "", short_description:product.shortDescription || "", specs:product.specs || "", images:join(product.images), highlights:join(product.highlights), tags:join(product.tags), status:product.status};
+  return {price: String(product.price ?? ""), mrp: String(product.mrp ?? ""), name:product.name || "", brand:product.brand || "", category_id:String(categories.find(c=>c.name===product.category)?.id || ""), subcategory:product.subcategory || "", short_description:product.shortDescription || "", specs:product.specs || "", images:join(product.images), highlights:join(product.highlights), tags:join(product.tags), status:product.status};
 }
 export function productChangeProposal(action, product, original, form) {
   const target = {product_id:Number(product.id), expected_updated_at:product.updatedAt};
   if (action === "SET_STATUS") {
     if (!["Draft","Active","Inactive"].includes(form.status) || form.status === product.status) throw new Error("Select a different product status.");
     return {...target, status:form.status};
+  }
+  if (action === "SET_PRICE") {
+    const money = (value, nullable=false) => {
+      const raw = String(value ?? "").trim();
+      if (nullable && !raw) return null;
+      if (!/^\d{1,10}(?:\.\d{1,2})?$/.test(raw)) throw new Error("Enter a positive amount with up to 10 whole digits and 2 decimal places.");
+      const [whole, fraction=""] = raw.split(".");
+      const cents = Number(whole)*100 + Number(fraction.padEnd(2,"0"));
+      if (cents <= 0) throw new Error("Price and MRP must be positive.");
+      return {cents, value:`${Math.floor(cents/100)}.${String(cents%100).padStart(2,"0")}`};
+    };
+    const price = money(form.price), mrp = money(form.mrp,true);
+    if (mrp && mrp.cents < price.cents) throw new Error("MRP cannot be lower than selling price.");
+    const samePrice=Number(product.price)===price.cents/100;
+    const sameMrp=mrp ? product.mrp != null && Number(product.mrp)===mrp.cents/100 : product.mrp == null;
+    if(samePrice && sameMrp) throw new Error("Change at least one price.");
+    return {...target, price:price.value, mrp:mrp?.value ?? null};
   }
   if (action !== "UPDATE_DETAILS") throw new Error("Unsupported product operation.");
   const changes = {};

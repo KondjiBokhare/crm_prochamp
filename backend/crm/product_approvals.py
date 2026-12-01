@@ -1,7 +1,7 @@
 """Product creation adapter for the shared three-person approval workflow.
 
 Only validated, immutable product proposals may reach this executor.
-Prices, SKU changes and stock adjustments remain separate workflows.
+Pricing has its own proposal action; SKU changes and stock adjustments remain separate workflows.
 """
 from datetime import timedelta
 from decimal import Decimal
@@ -25,6 +25,7 @@ from .services import create_audit_log
 
 EDIT_ACTION = 'UPDATE_DETAILS'
 BULK_ACTION = 'BULK_CREATE'
+PRICE_ACTION = 'SET_PRICE'
 BULK_MAX_ROWS = 100
 BULK_MAX_STOCK = 100000
 BULK_MAX_BYTES = 256 * 1024
@@ -34,7 +35,7 @@ BULK_HOURLY_ROWS = 100
 
 def require_product_creation_workflow():
     if settings.PRODUCT_CREATE_APPROVAL_REQUIRED:
-        raise ApprovalConflict('Product changes require independent approval. Use /api/crm/approvals/products/. Price and stock adjustment approval are not available yet.')
+        raise ApprovalConflict('Product changes require independent approval. Use /api/crm/approvals/products/. Stock adjustment approval is not available yet.')
 
 
 class ProductImageURL(serializers.URLField):
@@ -102,6 +103,19 @@ class ProductStatusProposal(ProductChangeTarget):
     status = serializers.ChoiceField(choices=Product.ProductStatus.choices)
 
 
+class ProductPriceProposal(ProductChangeTarget):
+    price = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal('0.01'))
+    mrp = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal('0.01'), allow_null=True)
+
+    def validate(self, attrs):
+        if attrs['mrp'] is not None and attrs['mrp'] < attrs['price']:
+            raise ValidationError({'mrp': 'MRP cannot be lower than the selling price.'})
+        attrs['price'] = format(attrs['price'], '.2f')
+        if attrs['mrp'] is not None:
+            attrs['mrp'] = format(attrs['mrp'], '.2f')
+        return attrs
+
+
 class BulkProductPayload(StrictSerializer):
     products = serializers.ListField(child=serializers.DictField(), min_length=1, max_length=BULK_MAX_ROWS)
 
@@ -131,13 +145,13 @@ class BulkProductPayload(StrictSerializer):
 
 
 class SubmitProductProposal(StrictSerializer):
-    action = serializers.ChoiceField(choices=(ACTION, EDIT_ACTION, STATUS_ACTION, BULK_ACTION), default=ACTION)
+    action = serializers.ChoiceField(choices=(ACTION, EDIT_ACTION, STATUS_ACTION, BULK_ACTION, PRICE_ACTION), default=ACTION)
     payload = serializers.DictField()
     reason = serializers.CharField(max_length=500)
 
     def validate(self, attrs):
         cls = {ACTION: ProductCreationPayload, EDIT_ACTION: ProductDetailsProposal,
-               STATUS_ACTION: ProductStatusProposal, BULK_ACTION: BulkProductPayload}[attrs['action']]
+               STATUS_ACTION: ProductStatusProposal, BULK_ACTION: BulkProductPayload, PRICE_ACTION: ProductPriceProposal}[attrs['action']]
         serializer = cls(data=attrs['payload'])
         serializer.is_valid(raise_exception=True)
         data = dict(serializer.validated_data)
@@ -151,12 +165,20 @@ def _product_change_snapshot(action, submitted, org_id):
     product = Product.objects.select_for_update().filter(pk=submitted['product_id'], organization_id=org_id).first()
     if not product or product.updated_at != parse_datetime(submitted['expected_updated_at']):
         raise ApprovalConflict('Product unavailable or changed. Refresh and submit a new proposal.')
-    changes = dict(submitted['changes']) if action == EDIT_ACTION else {'status': submitted['status']}
-    before = {field: getattr(product, field) for field in changes}
-    changes = {field: value for field, value in changes.items() if before[field] != value}
-    if not changes:
-        raise ValidationError({'changes': 'Requested values must differ from current values.'})
-    before = {field: before[field] for field in changes}
+    if action == PRICE_ACTION:
+        # Keep both prices in the immutable evidence, even if one is unchanged.
+        changes = {field: submitted[field] for field in ('price', 'mrp')}
+        before = {field: format(getattr(product, field), '.2f') if getattr(product, field) is not None else None
+                  for field in changes}
+        if before == changes:
+            raise ValidationError({'price': 'Requested prices must differ from current prices.'})
+    else:
+        changes = dict(submitted['changes']) if action == EDIT_ACTION else {'status': submitted['status']}
+        before = {field: getattr(product, field) for field in changes}
+        changes = {field: value for field, value in changes.items() if before[field] != value}
+        if not changes:
+            raise ValidationError({'changes': 'Requested values must differ from current values.'})
+        before = {field: before[field] for field in changes}
     category = Category.objects.select_for_update().filter(
         pk=changes.get('category_id', product.category_id), organization_id=org_id).first()
     if not category or (changes.get('status', product.status) == Product.ProductStatus.ACTIVE and not category.is_active):
@@ -247,7 +269,7 @@ class ProductApprovalCapabilitiesView(CategoryApprovalCapabilitiesView):
 class ProductApprovalView(CategoryApprovalView):
     crm_page_permission = 'products'
     policy_setting = 'PRODUCT_CREATE_APPROVAL_REQUIRED'
-    actions = (ACTION, EDIT_ACTION, STATUS_ACTION, BULK_ACTION)
+    actions = (ACTION, EDIT_ACTION, STATUS_ACTION, BULK_ACTION, PRICE_ACTION)
     submit_serializer = SubmitProductProposal
     label = 'product'
 
@@ -266,8 +288,8 @@ class ProductApprovalView(CategoryApprovalView):
         return _creation_snapshot(submitted, org_id)
 
     def check_duplicate(self, candidates, action, payload):
-        if action in (EDIT_ACTION, STATUS_ACTION):
-            if candidates.filter(action__in=(EDIT_ACTION, STATUS_ACTION), payload__product_id=payload['product_id']).exists():
+        if action in (EDIT_ACTION, STATUS_ACTION, PRICE_ACTION):
+            if candidates.filter(action__in=(EDIT_ACTION, STATUS_ACTION, PRICE_ACTION), payload__product_id=payload['product_id']).exists():
                 raise ApprovalConflict('A live change proposal already exists for this product.')
             return
         incoming = payload['products'] if action == BULK_ACTION else [payload]
@@ -296,9 +318,12 @@ class ProductApprovalView(CategoryApprovalView):
             submitted = {'product_id': payload['product_id'], 'expected_updated_at': payload['expected_updated_at']}
             if row.action == EDIT_ACTION:
                 submitted['changes'] = payload['changes']
+            elif row.action == PRICE_ACTION:
+                submitted.update({field: payload['changes'][field] for field in ('price', 'mrp')})
             else:
                 submitted['status'] = payload['changes']['status']
-            cls = ProductDetailsProposal if row.action == EDIT_ACTION else ProductStatusProposal
+            cls = {EDIT_ACTION: ProductDetailsProposal, STATUS_ACTION: ProductStatusProposal,
+                   PRICE_ACTION: ProductPriceProposal}[row.action]
             serializer = cls(data=submitted)
             serializer.is_valid(raise_exception=True)
             data = dict(serializer.validated_data)
