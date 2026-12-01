@@ -19,12 +19,12 @@ SESSION_SECONDS = 1800
 
 
 @transaction.atomic
-def verify_platform_totp(user, code, expected_role=User.Role.PLATFORM_ADMIN, *, action_session=None):
+def verify_platform_totp(user, code, expected_role=User.Role.PLATFORM_ADMIN, *, action_session=None, console_root=False):
     """Consume a fresh TOTP and create a server-side proof; no JWT issued."""
     from .platform_admin import is_platform_identity
-    from .admin_sites import is_root
+    from .admin_sites import is_root, root_identity
     actor = User.objects.select_for_update().filter(pk=user.pk).first()
-    identity_ok = actor and (is_root(actor) if expected_role is None else is_platform_identity(actor, expected_role))
+    identity_ok = actor and ((root_identity(actor) if console_root else is_root(actor)) if expected_role is None else is_platform_identity(actor, expected_role))
     if not identity_ok or actor.password != user.password:
         return None
     now = timezone.now()

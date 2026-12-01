@@ -492,3 +492,10 @@ class PlatformOperatorRecovery(models.Model):
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=['target'], condition=models.Q(recovered_at__isnull=True), name='one_open_platform_operator_recovery')]
+
+
+class BreakGlassCodeUse(models.Model):
+    """One-time consumption of an offline emergency credential; never stores plaintext."""
+    digest = models.CharField(max_length=64, unique=True, editable=False)
+    recovery = models.ForeignKey(PlatformOperatorRecovery, on_delete=models.PROTECT, related_name='break_glass_uses')
+    used_at = models.DateTimeField(auto_now_add=True)
