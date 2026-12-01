@@ -1,5 +1,6 @@
 """Local PostgreSQL shipment authorization tests; no real courier or payment calls."""
 import uuid
+from datetime import timedelta
 from unittest import skipUnless
 from unittest.mock import patch
 from django.db import connection
@@ -11,11 +12,11 @@ from . import test_order_fulfillment_approvals as fixtures
 from .test_checkout_allocation import CheckoutFixtures
 from .models import Order, OrderShipment, CheckoutAllocation as Allocation, BusinessApprovalRequest as Approval, StockMovement, OrderActivityEvent
 from .order_fulfillment_approvals import _snapshot, ACTION
-from .shipment_approvals import PACK, DISPATCH
+from .shipment_approvals import PACK, DISPATCH, OUT_FOR_DELIVERY, DELIVER, EXCEPTION
 
 
 @skipUnless(connection.vendor == 'postgresql', 'Requires PostgreSQL checkout locks')
-@override_settings(SHIPMENT_APPROVAL_REQUIRED=True, ORDER_FULFILLMENT_APPROVAL_REQUIRED=True, SECURE_CHECKOUT_ENABLED=True,
+@override_settings(DELIVERY_APPROVAL_REQUIRED=False, SHIPMENT_APPROVAL_REQUIRED=True, ORDER_FULFILLMENT_APPROVAL_REQUIRED=True, SECURE_CHECKOUT_ENABLED=True,
     PRODUCT_CREATE_APPROVAL_REQUIRED=True, COUPON_APPROVAL_REQUIRED=True, ACTION_QUOTA_ENABLED=False,
     RAZORPAY_TEST_ENABLED=False, RAZORPAY_WEBHOOK_ENABLED=False, CHECKOUT_RESERVATION_TEST_MODE=False, STAFF_TOTP_REQUIRED=True)
 class ShipmentApprovalTests(CheckoutFixtures, APITestCase):
@@ -152,3 +153,105 @@ class ShipmentApprovalTests(CheckoutFixtures, APITestCase):
             self.assertEqual(self.maker[1].get(self.url+'capabilities/').data,{'enabled':False,'stage':None})
             self.assertEqual(self.submit().status_code,404)
             self.assertEqual(self.maker[1].post('/api/crm/shipments/',{'order':self.order.pk,'carrier':'Test','tracking_number':'ABC'},format='json').status_code,409)
+
+    def delivery_actors(self, label):
+        return (self.actor(label+'-maker','OPERATIONS','MAKER'), self.actor(label+'-reviewer','SUPPORT','REVIEWER'), self.actor(label+'-approver','FINANCE','APPROVER'))
+
+    def dispatched(self):
+        shipment=self.packed(); maker, reviewer, approver=self.dispatch_actors()
+        target=self.targets(maker)[0]; pk=self.proposal(actor=maker,target=target);self.verify(pk,reviewer)
+        response=self.decision(approver,pk,'approve');self.assertEqual(response.status_code,200,response.data)
+        shipment.refresh_from_db();return shipment
+
+    def delivery_request(self, action, actors, **fields):
+        target=self.targets(actors[0])[0]
+        payload={k:v for k,v in self.payload(target).items() if k in ('order_id','expected_updated_at','expected_fingerprint')}
+        payload.update(delivery_reference='COURIER-REF',**fields)
+        return self.submit(actor=actors[0],target=target,action=action,payload=payload)
+
+    def delivery_apply(self, action, actors, **fields):
+        response=self.delivery_request(action,actors,**fields);self.assertEqual(response.status_code,201,response.data)
+        pk=response.data['id'];self.verify(pk,actors[1]);response=self.decision(actors[2],pk,'approve')
+        self.assertEqual(response.status_code,200,response.data);return pk
+
+    @override_settings(DELIVERY_APPROVAL_REQUIRED=True)
+    def test_delivery_lifecycle_cod_evidence_and_customer_projection(self):
+        shipment=self.dispatched();actors=self.delivery_actors('out');self.delivery_apply(OUT_FOR_DELIVERY,actors)
+        shipment.refresh_from_db();self.order.refresh_from_db();self.assertEqual((shipment.status,self.order.status),('OUT_FOR_DELIVERY','SHIPPED'))
+        response=self.client.get('/api/storefront/account/orders/');self.assertEqual(response.status_code,200,response.data)
+        self.assertEqual(response.data[0]['shipment']['status'],'OUT_FOR_DELIVERY')
+        actors=self.delivery_actors('delivered');result=self.delivery_request(DELIVER,actors,cod_collected_amount='2000.00',cod_collection_reference='COD-001')
+        self.assertEqual(result.status_code,201,result.data);pk=result.data['id'];self.verify(pk,actors[1]);shipment.refresh_from_db();self.assertIsNone(shipment.delivered_at)
+        key=uuid.uuid4();result=self.decision(actors[2],pk,'approve',key=key);self.assertEqual(result.status_code,200,result.data)
+        result=self.decision(actors[2],pk,'approve',key=key,otp=False);self.assertEqual(result.status_code,200,result.data)
+        shipment.refresh_from_db();self.order.refresh_from_db();self.product.refresh_from_db()
+        self.assertEqual((shipment.status,self.order.status,self.product.stock),('DELIVERED','DELIVERED',3));self.assertIsNotNone(shipment.delivered_at)
+        self.assertEqual(self.order.crm_data['paymentStatus'],'COD collected — staff attested');self.assertEqual(self.order.crm_data['codCollectionApprovalId'],pk)
+        self.assertEqual(Allocation.objects.get().state,'COMMITTED');self.assertEqual(StockMovement.objects.count(),1)
+        self.assertEqual(self.targets(actors[0]),[]);self.assertEqual(OrderActivityEvent.objects.filter(order=self.order,event_type='SHIPMENT').count(),4)
+
+    @override_settings(DELIVERY_APPROVAL_REQUIRED=True)
+    def test_delivery_exception_retry_never_releases_stock(self):
+        shipment=self.dispatched();self.delivery_apply(EXCEPTION,self.delivery_actors('exception'))
+        shipment.refresh_from_db();self.order.refresh_from_db();self.product.refresh_from_db()
+        self.assertEqual((shipment.status,self.order.status,self.product.stock),('EXCEPTION','SHIPPED',3));self.assertIsNone(shipment.delivered_at)
+        self.assertEqual(self.order.crm_data['paymentStatus'],'Pay on delivery');self.assertEqual(Allocation.objects.get().state,'COMMITTED')
+        actors=self.delivery_actors('retry');self.assertEqual(self.targets(actors[0])[0]['allowed_actions'],[OUT_FOR_DELIVERY]);self.delivery_apply(OUT_FOR_DELIVERY,actors)
+        shipment.refresh_from_db();self.assertEqual(shipment.status,'OUT_FOR_DELIVERY')
+
+    @override_settings(DELIVERY_APPROVAL_REQUIRED=True)
+    def test_cannot_skip_out_for_delivery(self):
+        self.dispatched();actors=self.delivery_actors('skip')
+        result=self.delivery_request(DELIVER,actors,cod_collected_amount='2000.00',cod_collection_reference='COD-002')
+        self.assertEqual(result.status_code,409,result.data)
+
+    @override_settings(DELIVERY_APPROVAL_REQUIRED=True)
+    def test_cod_collection_missing_or_wrong_amount_blocks_delivery(self):
+        self.dispatched();self.delivery_apply(OUT_FOR_DELIVERY,self.delivery_actors('out'))
+        for label,fields in [('missing',{}),('wrong',{'cod_collected_amount':'1999.99','cod_collection_reference':'COD-003'})]:
+            result=self.delivery_request(DELIVER,self.delivery_actors(label),**fields);self.assertEqual(result.status_code,409,result.data)
+        self.order.refresh_from_db();self.assertEqual(self.order.status,'SHIPPED')
+
+    @override_settings(DELIVERY_APPROVAL_REQUIRED=True)
+    def test_delivery_reject_and_stale_shipment(self):
+        shipment=self.dispatched();actors=self.delivery_actors('reject')
+        result=self.delivery_request(OUT_FOR_DELIVERY,actors);self.assertEqual(result.status_code,201,result.data)
+        self.verify(result.data['id'],actors[1]);result=self.decision(actors[2],result.data['id'],'reject');self.assertEqual(result.status_code,200,result.data)
+        shipment.refresh_from_db();self.assertEqual(shipment.status,'IN_TRANSIT')
+        actors=self.delivery_actors('stale');result=self.delivery_request(OUT_FOR_DELIVERY,actors);self.assertEqual(result.status_code,201,result.data);pk=result.data['id'];self.verify(pk,actors[1])
+        OrderShipment.objects.filter(pk=shipment.pk).update(updated_at=timezone.now()+timedelta(seconds=1))
+        self.assertEqual(self.decision(actors[2],pk,'approve').status_code,409)
+
+    @override_settings(DELIVERY_APPROVAL_REQUIRED=True)
+    def test_delivery_requires_historical_dispatch_receipt(self):
+        self.dispatched();Approval.objects.filter(action=DISPATCH).update(status='REJECTED')
+        self.assertEqual(self.targets(self.delivery_actors('missing-dispatch')[0]),[])
+
+    @override_settings(DELIVERY_APPROVAL_REQUIRED=True)
+    def test_delivery_audit_failure_rolls_back_status_and_cod(self):
+        shipment=self.dispatched();self.delivery_apply(OUT_FOR_DELIVERY,self.delivery_actors('out'));actors=self.delivery_actors('rollback')
+        result=self.delivery_request(DELIVER,actors,cod_collected_amount='2000.00',cod_collection_reference='COD-ROLLBACK');self.assertEqual(result.status_code,201,result.data);pk=result.data['id'];self.verify(pk,actors[1])
+        with patch('crm.shipment_approvals.create_audit_log',side_effect=RuntimeError('audit unavailable')):
+            with self.assertRaises(RuntimeError):self.decision(actors[2],pk,'approve')
+        shipment.refresh_from_db();self.order.refresh_from_db();self.assertEqual((shipment.status,self.order.status),('OUT_FOR_DELIVERY','SHIPPED'));self.assertIsNone(shipment.delivered_at)
+        self.assertEqual(self.order.crm_data['paymentStatus'],'Pay on delivery')
+
+    def test_pending_cancellation_blocks_packing_and_final_release_prevents_dispatch(self):
+        # Start packing, then submit cancellation before any physical packing record.
+        pack_id=self.proposal();self.verify(pack_id)
+        path='/api/crm/approvals/orders/'
+        cm=self.actor('cancel-maker','OPERATIONS','MAKER',module='orders')
+        cr=self.actor('cancel-reviewer','SUPPORT','REVIEWER',module='orders')
+        ca=self.actor('cancel-approver','FINANCE','APPROVER',module='orders')
+        targets=cm[1].get(path+'targets/?action=CANCEL_UNPACKED_COD').data['results'];self.assertEqual(len(targets),1);t=targets[0]
+        response=self.write(cm,path,{'action':'CANCEL_UNPACKED_COD','payload':{'order_id':t['order_id'],
+            'expected_updated_at':t['expected_updated_at'],'expected_fingerprint':t['fingerprint']},'reason':'Physical stock saleable; cancel before packing'})
+        self.assertEqual(response.status_code,201,response.data);pk=response.data['id']
+        self.assertEqual(self.targets(),[])
+        self.assertEqual(self.decision(self.approver,pack_id,'approve').status_code,409)
+        for actor,decision in ((cr,'verify'),(ca,'approve')):
+            response=self.write(actor,f'{path}{pk}/decision/',{'decision':decision,'note':'Checked physical goods'})
+            self.assertEqual(response.status_code,200,response.data)
+        self.order.refresh_from_db();self.product.refresh_from_db()
+        self.assertEqual((self.order.status,self.product.stock),('CANCELLED',5))
+        self.assertFalse(OrderShipment.objects.exists())

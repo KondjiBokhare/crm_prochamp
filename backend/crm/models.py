@@ -1294,6 +1294,7 @@ class StockMovement(models.Model):
         CHECKOUT_COD = "CHECKOUT_COD", "Cash on delivery allocation"
         CHECKOUT_HOLD = "CHECKOUT_HOLD", "Checkout stock reservation"
         CHECKOUT_RELEASE = "CHECKOUT_RELEASE", "Expired reservation release"
+        CHECKOUT_CANCEL = "CHECKOUT_CANCEL", "Approved COD cancellation release"
 
     organization = models.ForeignKey(
         Organization, on_delete=models.CASCADE, related_name="stock_movements"

@@ -51,3 +51,4 @@ RAZORPAY_WEBHOOK_SECRET = os.getenv("RAZORPAY_WEBHOOK_SECRET", "")
 RAZORPAY_WEBHOOK_ENABLED = os.getenv("LOCAL_RAZORPAY_WEBHOOK_ENABLED", "false").lower() in {"true", "1", "yes"}
 
 SHIPMENT_APPROVAL_REQUIRED = os.getenv("LOCAL_SHIPMENT_APPROVAL_REQUIRED", "false").lower() in {"true", "1", "yes"}
+DELIVERY_APPROVAL_REQUIRED = os.getenv("LOCAL_DELIVERY_APPROVAL_REQUIRED", "false").lower() in {"true", "1", "yes"}

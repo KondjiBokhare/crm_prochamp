@@ -150,12 +150,12 @@ function Orders() {
   }
 
   return <div className="crm-page crm-orders-page">
-    <PageHeader title="Order Management" description={isApiOrdersMode ? "Manage orders and fulfillment approvals." : "Manage customer orders and fulfillment."} action={!showApprovals && <button type="button" className="crm-button crm-button-secondary" onClick={exportCsv} disabled={!visibleOrders.length}><Download size={15}/> Export CSV</button>}/>
+    <PageHeader title="Order Management" description={isApiOrdersMode ? "Manage orders, fulfillment and eligible COD cancellations." : "Manage customer orders and fulfillment."} action={!showApprovals && <button type="button" className="crm-button crm-button-secondary" onClick={exportCsv} disabled={!visibleOrders.length}><Download size={15}/> Export CSV</button>}/>
     {!isApiOrdersMode && crmDataMode === "mock" && <div className="crm-demo-notice">Demo mode · changes stay local.</div>}
     {notice && <div className="crm-success-banner" role="status">{notice}</div>}{error && <div className="crm-error-banner" role="alert">{error}</div>}
     {isApiOrdersMode && <div className="crm-orders-navigation" role="group" aria-label="Order management views">
       <button type="button" aria-pressed={!showApprovals} onClick={() => setOrderView("orders")}><ListOrdered size={16}/> All orders</button>
-      {hasApprovalWorkspace && <button type="button" aria-pressed={showApprovals} onClick={() => setOrderView("approvals")}><ClipboardCheck size={16}/> Fulfillment approvals <span className="crm-orders-role">{fulfillmentPolicy.stage.toLowerCase()}</span></button>}
+      {hasApprovalWorkspace && <button type="button" aria-pressed={showApprovals} onClick={() => setOrderView("approvals")}><ClipboardCheck size={16}/> Order approvals <span className="crm-orders-role">{fulfillmentPolicy.stage.toLowerCase()}</span></button>}
       {!hasApprovalWorkspace && <span className="crm-orders-readonly">{fulfillmentPolicy ? "Read-only fulfillment" : "Approval access unavailable or loading"}</span>}
     </div>}
     {hasApprovalWorkspace && <div className="crm-orders-view" hidden={!showApprovals}><OrderFulfillmentWorkspace key={fulfillmentPolicy.stage} stage={fulfillmentPolicy.stage} request={authenticatedRequest} onApplied={()=>setReloadKey(v=>v+1)} onPolicyRefresh={()=>setPolicyReload(v=>v+1)} onInspect={async number=>{try{const order=await getManagedOrderById(number,authenticatedRequest);if(!order)throw new Error("Order unavailable.");setOrders(old=>[...old.filter(o=>o.id!==order.id),order]);setSelectedOrderId(order.id);}catch(e){setError(e.message||"Could not inspect order.");}}}/></div>}

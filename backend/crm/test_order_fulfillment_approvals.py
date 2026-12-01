@@ -147,3 +147,71 @@ class FulfillmentTests(CheckoutFixtures, APITestCase):
         with override_settings(ORDER_FULFILLMENT_APPROVAL_REQUIRED=False):
             self.assertEqual(self.maker[1].get(self.url+'capabilities/').data,{'enabled':False,'stage':None})
             self.assertEqual(self.submit().status_code,404)
+
+    def cancellation_target(self):
+        response=self.maker[1].get(self.url+'targets/?action=CANCEL_UNPACKED_COD')
+        self.assertEqual(response.status_code,200,response.data)
+        return next(t for t in response.data['results'] if t['order_id']==self.order.pk)
+
+    def cancel_submit(self, target=None, **kw):
+        t=target or self.cancellation_target()
+        return self.write(self.maker,self.url,{'action':'CANCEL_UNPACKED_COD',
+            'payload':{'order_id':t['order_id'],'expected_updated_at':t['expected_updated_at'],'expected_fingerprint':t['fingerprint']},
+            'reason':'Customer requested cancellation; physical goods saleable'},**kw)
+
+    def test_cancellation_three_stages_restores_stock_and_coupon_once(self):
+        from .models import Notification
+        coupon=self.coupon()
+        result=self.send(self.body(coupon_code='SAVE',expected_total='1900.00'));self.assertEqual(result.status_code,201,result.data)
+        self.order=Order.objects.exclude(pk=self.order.pk).get();self.allocation=Allocation.objects.get(order=self.order)
+        response=self.cancel_submit();self.assertEqual(response.status_code,201,response.data);pk=response.data['id']
+        self.verify(pk);self.product.refresh_from_db();coupon.refresh_from_db();self.order.refresh_from_db()
+        self.assertEqual((self.order.status,self.product.stock,coupon.used_count),('CONFIRMED',1,1))
+        key=uuid.uuid4();response=self.decision(self.approver,pk,'approve',key=key);self.assertEqual(response.status_code,200,response.data)
+        replay=self.decision(self.approver,pk,'approve',key=key,otp=False);self.assertEqual(replay.status_code,200,replay.data)
+        self.product.refresh_from_db();coupon.refresh_from_db();self.order.refresh_from_db();self.allocation.refresh_from_db()
+        self.assertEqual((self.order.status,self.product.stock,coupon.used_count,self.allocation.state),('CANCELLED',3,0,'RELEASED'))
+        self.assertEqual(self.order.crm_data['paymentStatus'],'Cancelled — no COD collection')
+        self.assertEqual(StockMovement.objects.filter(movement_type='CHECKOUT_CANCEL').count(),1)
+        self.assertEqual(Notification.objects.filter(source='order-status',metadata__order_id=self.order.pk,metadata__order_status='CANCELLED').count(),1)
+        self.assertFalse(any(t['order_id']==self.order.pk for t in self.maker[1].get(self.url+'targets/?action=CANCEL_UNPACKED_COD').data['results']))
+
+    def test_cancellation_rejection_leaves_allocation_committed(self):
+        result=self.cancel_submit();self.assertEqual(result.status_code,201,result.data);pk=result.data['id'];self.verify(pk)
+        self.assertEqual(self.decision(self.approver,pk,'reject').status_code,200)
+        self.order.refresh_from_db();self.allocation.refresh_from_db();self.product.refresh_from_db()
+        self.assertEqual((self.order.status,self.allocation.state,self.product.stock),('CONFIRMED','COMMITTED',3))
+
+    def test_cancellation_stale_order_cannot_restore_stock(self):
+        result=self.cancel_submit();self.assertEqual(result.status_code,201,result.data);pk=result.data['id'];self.verify(pk)
+        Order.objects.filter(pk=self.order.pk).update(status='PROCESSING')
+        self.assertEqual(self.decision(self.approver,pk,'approve').status_code,409)
+        self.product.refresh_from_db();self.assertEqual(self.product.stock,3)
+        self.assertFalse(StockMovement.objects.filter(movement_type='CHECKOUT_CANCEL').exists())
+
+    def test_paid_cancellation_requires_refund_reconciliation(self):
+        target=self.cancellation_target()
+        d={**self.order.crm_data,'paymentMethod':'UPI','paymentStatus':'Paid — Razorpay Test Mode','paymentProvider':'Razorpay','paymentTestMode':True}
+        Order.objects.filter(pk=self.order.pk).update(crm_data=d)
+        RazorpayAttempt.objects.create(allocation=self.allocation,receipt='cancel-paid-fixture',key_id='rzp_test_fixture',amount=200000,
+            gateway_order_id='order_cancelpaid',gateway_payment_id='pay_cancelpaid',state='PAID')
+        self.assertEqual(self.maker[1].get(self.url+'targets/?action=CANCEL_UNPACKED_COD').data['results'],[])
+        self.assertEqual(self.cancel_submit(target).status_code,409)
+        self.allocation.refresh_from_db();self.product.refresh_from_db()
+        self.assertEqual((self.allocation.state,self.product.stock),('COMMITTED',3))
+
+    def test_existing_packing_record_blocks_cancellation(self):
+        from .models import OrderShipment
+        target=self.cancellation_target()
+        OrderShipment.objects.create(organization=self.org,order=self.order,carrier='Test',tracking_number='CANCEL-BLOCK',status='PREPARING')
+        self.assertEqual(self.cancel_submit(target).status_code,409)
+        self.assertEqual(self.maker[1].get(self.url+'targets/?action=CANCEL_UNPACKED_COD').data['results'],[])
+
+    def test_cancellation_audit_failure_rolls_back_stock_and_status(self):
+        result=self.cancel_submit();self.assertEqual(result.status_code,201,result.data);pk=result.data['id'];self.verify(pk)
+        with patch('crm.order_fulfillment_approvals.create_audit_log',side_effect=RuntimeError('audit unavailable')):
+            with self.assertRaises(RuntimeError):self.decision(self.approver,pk,'approve')
+        self.order.refresh_from_db();self.product.refresh_from_db();self.allocation.refresh_from_db()
+        self.assertEqual((self.order.status,self.product.stock,self.allocation.state),('CONFIRMED',3,'COMMITTED'))
+        self.assertEqual(Approval.objects.get(pk=pk).status,'PENDING_APPROVAL')
+        self.assertFalse(StockMovement.objects.filter(movement_type='CHECKOUT_CANCEL').exists())

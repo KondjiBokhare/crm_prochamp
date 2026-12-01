@@ -22,7 +22,7 @@ function toOrderCard(order) {
     date: new Date(order.createdAt).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" }),
     status,
     statusClass,
-    currentStep: status === "Delivered" ? 5 : status === "Shipped" ? 3 : status === "Processing" ? 1 : 0,
+    currentStep: status === "Delivered" ? 5 : status === "Shipped" ? (order.shipmentStatus === "OUT_FOR_DELIVERY" ? 4 : 3) : status === "Processing" ? (order.backendStatus === "PROCESSING" ? 2 : 1) : 0,
     deliveryMessage: order.demoOnly ? "Demo order only — shipment has not been booked." : (order.deliveryMessage || "Check your latest order status."),
     action: null,
     items: (order.items || []).map((item, index) => ({

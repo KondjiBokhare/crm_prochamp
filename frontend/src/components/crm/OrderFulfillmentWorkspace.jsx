@@ -2,11 +2,12 @@ import {useEffect,useRef,useState} from 'react';
 import {ArrowRight, RefreshCw, ShieldCheck} from 'lucide-react';
 import {SectionCard,EmptyState,StatusBadge} from './CrmUI';
 import {createWriteRequestIdentity} from '../../services/writeRequestIdentity';
-import {listFulfillmentTargets,listFulfillmentApprovals,fulfillmentPayload,submitFulfillment,fulfillmentDecisions,decideFulfillment} from '../../services/orderFulfillmentApproval';
+import {listFulfillmentTargets,listFulfillmentApprovals,fulfillmentPayload,submitFulfillment,fulfillmentDecisions,decideFulfillment,orderApprovalAction,FULFILLMENT_ACTION,CANCEL_ACTION} from '../../services/orderFulfillmentApproval';
 import '../../styles/category-approval.css';
 
-const labels={MAKER:'Order Maker · Fulfillment requests',REVIEWER:'Order Reviewer · Verification queue',APPROVER:'Order Approver · Final authorization'};
-const decisions={verify:'Verify and forward',approve:'Authorize fulfillment',reject:'Reject'};
+const labels={MAKER:'Order Maker · Fulfillment & cancellation',REVIEWER:'Order Reviewer · Verification queue',APPROVER:'Order Approver · Final authorization'};
+const decisionLabel=(decision,data)=>decision==='approve'?(data?.action===CANCEL_ACTION?'Authorize cancellation':'Authorize fulfillment'):decision==='verify'?'Verify and forward':decision==='reject'?'Reject':'Submit decision';
+const stateLabel=value=>String(value||'').toLowerCase().replace(/^./,c=>c.toUpperCase());
 const expired=row=>Date.parse(row.expires_at)<=Date.now();
 function Evidence({data,onInspect}) {
   return <div className="crm-approval-evidence crm-fulfillment-evidence">
@@ -17,23 +18,25 @@ function Evidence({data,onInspect}) {
     </div>
     <p><strong>Destination</strong> {[data.city,data.state,data.postal_code].filter(Boolean).join(', ')}</p>
     <div className="crm-table-wrap"><table className="crm-table crm-fulfillment-items"><thead><tr><th>Product / SKU</th><th>Qty</th></tr></thead><tbody>{data.items?.map(item=><tr key={item.id}><td>{item.name}<small>{item.sku}</small></td><td>{item.quantity}</td></tr>)}</tbody></table></div>
-    <div className="crm-fulfillment-transition"><StatusBadge status="Confirmed"/><ArrowRight size={15}/><StatusBadge status="Processing"/></div>
+    {data.action===CANCEL_ACTION&&<div className="crm-fulfillment-facts"><div><span>Stock to restore</span><strong>{data.restore_units} units</strong></div><div><span>Coupon usage</span><strong>{data.coupon_id?"Release one redemption":"No coupon"}</strong><small>No payment refund required for COD.</small></div></div>}
+    <div className="crm-fulfillment-transition"><StatusBadge status={stateLabel(data.before)}/><ArrowRight size={15}/><StatusBadge status={stateLabel(data.after)}/></div>
   </div>;
 }
 function Pager({page,data,busy,change}){return <div className="crm-approval-pagination"><button type="button" className="crm-button crm-button-secondary" disabled={busy||page<=1} onClick={()=>change(page-1)}>Previous</button><span>Page {page}</span><button type="button" className="crm-button crm-button-secondary" disabled={busy||!data?.next} onClick={()=>change(page+1)}>Next</button></div>;}
 export default function OrderFulfillmentWorkspace({stage,request,onApplied,onPolicyRefresh,onInspect}){
+  const [operation,setOperation]=useState(FULFILLMENT_ACTION);
   const [search,setSearch]=useState(''),[query,setQuery]=useState(''),[targetPage,setTargetPage]=useState(1),[targets,setTargets]=useState(null),[target,setTarget]=useState(null);
   const [queue,setQueue]=useState(null),[page,setPage]=useState(1),[reload,setReload]=useState(0),[selected,setSelected]=useState(null),[decision,setDecision]=useState('');
   const [note,setNote]=useState(''),[otp,setOtp]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
   const inFlight=useRef(false),identity=useRef(null);if(!identity.current)identity.current=createWriteRequestIdentity();
   useEffect(()=>{let live=true;setQueue(null);listFulfillmentApprovals(request,page).then(d=>{if(live)setQueue(d);}).catch(e=>{if(live)setError(e.message||'Queue unavailable.');});return()=>{live=false;};},[request,page,reload,stage]);
-  useEffect(()=>{if(stage!=='MAKER')return;let live=true;setTargets(null);listFulfillmentTargets(request,query,targetPage).then(d=>{if(live)setTargets(d);}).catch(e=>{if(live)setError(e.message||'Orders unavailable.');});return()=>{live=false;};},[request,query,targetPage,reload,stage]);
+  useEffect(()=>{if(stage!=='MAKER')return;let live=true;setTargets(null);listFulfillmentTargets(request,query,targetPage,operation).then(d=>{if(live)setTargets(d);}).catch(e=>{if(live)setError(e.message||'Orders unavailable.');});return()=>{live=false;};},[request,query,targetPage,reload,stage,operation]);
   function clear(){setSelected(null);setTarget(null);setDecision('');setNote('');setOtp('');}
   function refresh(){clear();setReload(v=>v+1);setPage(1);setTargetPage(1);}
   const allowed=selected&&!expired(selected)?fulfillmentDecisions(stage,selected.status):[];
   async function submit(event){event.preventDefault();if(inFlight.current||!note.trim()||!/^\d{6}$/.test(otp)|| (stage==='MAKER'?!target:!allowed.includes(decision)))return;
     inFlight.current=true;setBusy(true);setError('');setNotice('');
-    try{const key=identity.current.keyFor(stage,stage==='MAKER'?[fulfillmentPayload(target),note.trim()]:[selected.id,decision,note.trim()]);
+    try{const key=identity.current.keyFor(stage,stage==='MAKER'?[orderApprovalAction(target),fulfillmentPayload(target),note.trim()]:[selected.id,decision,note.trim()]);
       const result=stage==='MAKER'?await submitFulfillment(request,target,note,otp,key):await decideFulfillment(request,selected,stage,decision,note,otp,key);
       identity.current.clear();setNotice(`Request #${result.id}: ${result.status.replaceAll('_',' ')}`);refresh();if(result.status==='APPLIED')onApplied();
     }catch(e){const uncertain=e.status===0||e.status>=500||e.payload?.code==='write_contention';setError(uncertain?'Outcome uncertain. Check the queue or retry the unchanged request with a fresh OTP.':e.message||'Request failed.');if(!uncertain&&(e.status===409||e.status===404)){refresh();onPolicyRefresh();}}
@@ -48,25 +51,27 @@ export default function OrderFulfillmentWorkspace({stage,request,onApplied,onPol
       <div className="crm-fulfillment-columns">
         <section className="crm-fulfillment-panel">
           {stage==='MAKER'&&<div className="crm-fulfillment-picker">
-            <h3>New fulfillment request</h3>
+            <h3>New order request</h3>
+            <label className="crm-form-field"><span>Operation</span><select value={operation} disabled={busy} onChange={e=>{clear();setTargets(null);setTargetPage(1);setOperation(e.target.value);}}><option value={FULFILLMENT_ACTION}>Authorize fulfillment</option><option value={CANCEL_ACTION}>Cancel unpacked COD order</option></select></label>
+            {operation===CANCEL_ACTION&&<p className="crm-fulfillment-hint">Only confirmed or processing COD orders without a packing record. Verify all goods are still saleable and physically available before requesting cancellation. Paid and packed orders need separate reconciliation.</p>}
             <form className="crm-fulfillment-search" onSubmit={e=>{e.preventDefault();clear();setQuery(search.trim());setTargetPage(1);setReload(v=>v+1);}}><label className="crm-form-field"><span>Search order number</span><input placeholder="Order number" maxLength={50} value={search} disabled={busy} onChange={e=>setSearch(e.target.value)}/></label><button className="crm-button crm-button-secondary" disabled={busy}>Search</button></form>
-            <label className="crm-form-field"><span>Confirmed allocated order *</span><select value={target?.order_id||''} disabled={busy||!targets} onChange={e=>{clear();setTarget(targets.results.find(t=>String(t.order_id)===e.target.value)||null);}}><option value="">Select order</option>{targets?.results.map(t=><option key={t.order_id} value={t.order_id}>{t.order_number} · ₹{t.amount}</option>)}</select></label>
+            <label className="crm-form-field"><span>Eligible allocated order *</span><select value={target?.order_id||''} disabled={busy||!targets} onChange={e=>{clear();setTarget(targets.results.find(t=>String(t.order_id)===e.target.value)||null);}}><option value="">Select order</option>{targets?.results.map(t=><option key={t.order_id} value={t.order_id}>{t.order_number} · ₹{t.amount}</option>)}</select></label>
             {targets&&!targets.results.length&&<p className="crm-fulfillment-hint">No eligible orders found.</p>}
             <Pager page={targetPage} data={targets} busy={busy||!targets} change={p=>{clear();setTargetPage(p);}}/>
           </div>}
           <div className="crm-fulfillment-panel-heading"><h3>{stage==='MAKER'?'My requests':'Awaiting your decision'}</h3>{queue&&<span>{queue.count} requests</span>}</div>
-          {!queue?<p role="status" className="crm-fulfillment-hint">Loading requests or unavailable.</p>:!queue.results.length?<EmptyState title="No requests" message="Refresh to check for requests."/>:<div className="crm-table-wrap crm-approval-table-wrap" tabIndex={0} aria-label="Fulfillment requests"><table className="crm-table crm-fulfillment-queue"><thead><tr><th>Order / request</th><th>Status</th><th>Action</th></tr></thead><tbody>{queue.results.map(row=><tr key={row.id} className={selected?.id===row.id?'is-selected':''}><td><strong>{row.payload.order_number}</strong><small>#{row.id} · {row.payload.payment}</small></td><td><StatusBadge status={row.status.replaceAll('_',' ')}/></td><td><button type="button" className="crm-button crm-button-secondary" aria-pressed={selected?.id===row.id} disabled={busy} onClick={()=>{clear();setSelected(row);}}>Inspect</button></td></tr>)}</tbody></table></div>}
+          {!queue?<p role="status" className="crm-fulfillment-hint">Loading requests or unavailable.</p>:!queue.results.length?<EmptyState title="No requests" message="Refresh to check for requests."/>:<div className="crm-table-wrap crm-approval-table-wrap" tabIndex={0} aria-label="Fulfillment requests"><table className="crm-table crm-fulfillment-queue"><thead><tr><th>Order / request</th><th>Status</th><th>Action</th></tr></thead><tbody>{queue.results.map(row=><tr key={row.id} className={selected?.id===row.id?'is-selected':''}><td><strong>{row.payload.order_number}</strong><small>#{row.id} · {row.action===CANCEL_ACTION?"Cancellation":"Fulfillment"} · {row.payload.payment}</small></td><td><StatusBadge status={row.status.replaceAll('_',' ')}/></td><td><button type="button" className="crm-button crm-button-secondary" aria-pressed={selected?.id===row.id} disabled={busy} onClick={()=>{clear();setSelected(row);}}>Inspect</button></td></tr>)}</tbody></table></div>}
           {queue&&<Pager page={page} data={queue} busy={busy} change={p=>{clear();setPage(p);}}/>}
         </section>
         <section className="crm-fulfillment-panel crm-fulfillment-detail" aria-label="Selected fulfillment request">
-          {!target&&!selected&&<EmptyState title="Select an order or request" message={stage==='MAKER'?'Choose an eligible order to prepare a fulfillment request.':'Inspect a request from the queue to review the evidence and make a decision.'}/>}
-          {target&&stage==='MAKER'&&<form className="crm-approval-form" onSubmit={submit}><h3>Prepare request</h3><Evidence data={target} onInspect={onInspect}/>{proof}<div className="crm-approval-actions"><button className="crm-button crm-button-primary" disabled={busy||!note.trim()||otp.length!==6}>{busy?'Submitting…':'Submit for review'}</button></div></form>}
+          {!target&&!selected&&<EmptyState title="Select an order or request" message={stage==='MAKER'?'Choose an eligible order to prepare a request.':'Inspect a request from the queue to review the evidence and make a decision.'}/>}
+          {target&&stage==='MAKER'&&<form className="crm-approval-form" onSubmit={submit}><h3>{target.action===CANCEL_ACTION?"Prepare cancellation":"Prepare fulfillment"}</h3><Evidence data={target} onInspect={onInspect}/>{proof}<div className="crm-approval-actions"><button className="crm-button crm-button-primary" disabled={busy||!note.trim()||otp.length!==6}>{busy?'Submitting…':'Submit for review'}</button></div></form>}
           {selected&&<form className="crm-approval-form" onSubmit={submit}>
             <div className="crm-fulfillment-panel-heading"><h3>Request #{selected.id}</h3><StatusBadge status={selected.status.replaceAll('_',' ')}/></div>
             <Evidence data={selected.payload} onInspect={onInspect}/>
             <div className="crm-approval-evidence crm-fulfillment-history"><p><strong>Maker #{selected.maker_id}</strong> {selected.maker_reason}</p>{selected.reviewer_id&&<p><strong>Reviewer #{selected.reviewer_id}</strong> {selected.review_note}</p>}{selected.approver_id&&<p><strong>Approver #{selected.approver_id}</strong> {selected.approval_note}</p>}<p>Expires {new Date(selected.expires_at).toLocaleString()}</p></div>
-            {allowed.length>0&&<><label className="crm-form-field"><span>Decision *</span><select required value={decision} disabled={busy} onChange={e=>setDecision(e.target.value)}><option value="">Choose decision</option>{allowed.map(d=><option key={d} value={d}>{decisions[d]}</option>)}</select></label>{proof}<p className="crm-fulfillment-hint"><ShieldCheck size={15}/> {stage==='APPROVER'?'Final approval moves this order to Processing.':'Verification forwards the request to an independent approver.'}</p></>}
-            <div className="crm-approval-actions"><button type="button" className="crm-button crm-button-secondary" disabled={busy} onClick={clear}>Close</button>{allowed.length>0&&<button type="submit" className={`crm-button crm-button-primary${decision==='reject'?' crm-approval-reject':''}`} disabled={busy||!allowed.includes(decision)||!note.trim()||otp.length!==6}>{busy?'Submitting…':decisions[decision]||'Submit decision'}</button>}</div>
+            {allowed.length>0&&<><label className="crm-form-field"><span>Decision *</span><select required value={decision} disabled={busy} onChange={e=>setDecision(e.target.value)}><option value="">Choose decision</option>{allowed.map(d=><option key={d} value={d}>{decisionLabel(d,selected.payload)}</option>)}</select></label>{proof}<p className="crm-fulfillment-hint"><ShieldCheck size={15}/> {stage==='APPROVER'?(selected.action===CANCEL_ACTION?'Final approval cancels this COD order and restores allocated stock and coupon usage. Confirm physical stock is saleable before approving.':'Final approval moves this order to Processing.'):'Verification forwards the request to an independent approver.'}</p></>}
+            <div className="crm-approval-actions"><button type="button" className="crm-button crm-button-secondary" disabled={busy} onClick={clear}>Close</button>{allowed.length>0&&<button type="submit" className={`crm-button crm-button-primary${decision==='reject'?' crm-approval-reject':''}`} disabled={busy||!allowed.includes(decision)||!note.trim()||otp.length!==6}>{busy?'Submitting…':decisionLabel(decision,selected.payload)}</button>}</div>
           </form>}
         </section>
       </div>

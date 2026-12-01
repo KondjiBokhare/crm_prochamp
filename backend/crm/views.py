@@ -3482,6 +3482,10 @@ def _create_customer_order_notification(
     """Create one persistent, account-specific customer order notification."""
 
     notification_content = {
+        Order.OrderStatus.CANCELLED: (
+            "Order Cancelled",
+            f"Your order {order.order_number} has been cancelled.",
+        ),
         Order.OrderStatus.CONFIRMED: (
             "Order Confirmed",
             f"Your order {order.order_number} has been confirmed.",

@@ -1,5 +1,6 @@
 import { completeTestPayment } from "./razorpayCheckout";
 import { checkoutPayload, checkoutIdentity } from "./checkoutRequest";
+import { customerShipmentSummary } from "./customerShipmentSummary";
 import { getDemoOrders } from "./demoOrderService";
 
 const configuredOrdersMode = String(import.meta.env.VITE_STOREFRONT_ORDERS_MODE || "").trim().toLowerCase();
@@ -36,6 +37,7 @@ export function mapStorefrontOrder(raw = {}) {
       ? raw.storefront_data
       : {};
   const amount = Number(raw.amount ?? details.total ?? 0);
+  const shipment = customerShipmentSummary(raw.status, raw.shipment);
   return {
     id: String(raw.order_number || raw.id || ""),
     apiId: raw.id,
@@ -59,7 +61,8 @@ export function mapStorefrontOrder(raw = {}) {
     delivery: Number(details.delivery) || 0,
     demoOnly: Boolean(details.demoOnly),
     legacyImported: Boolean(details.legacyImported),
-    deliveryMessage: details.demoOnly ? "Imported browser demo order — no payment or shipment was processed." : details.source === "secure-checkout-v1" ? "Stock allocation recorded. No courier has been booked." : "Legacy order — payment and stock history require reconciliation.",
+    shipmentStatus: shipment?.status || null,
+    deliveryMessage: shipment?.message || (details.demoOnly ? "Imported browser demo order — no payment or shipment was processed." : details.source === "secure-checkout-v1" ? "Stock allocation recorded. No courier has been booked." : "Legacy order — payment and stock history require reconciliation."),
     statusHistory: Array.isArray(details.statusHistory) ? details.statusHistory : [],
     source: "django-api",
     serverBacked: true,
