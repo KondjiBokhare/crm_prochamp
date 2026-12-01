@@ -144,6 +144,14 @@ class UserSerializer(serializers.ModelSerializer):
         read_only=True,
     )
 
+    temporary_admin_expires_at = serializers.SerializerMethodField()
+
+    def get_temporary_admin_expires_at(self, obj):
+        from .temporary_admin import current_grant, session_eligible
+        request = self.context.get('request')
+        grant = current_grant(obj)
+        return grant.expires_at.isoformat() if request and session_eligible(request, obj, grant) else None
+
     recovery_authority = serializers.SerializerMethodField()
 
     def get_recovery_authority(self, obj):
@@ -175,6 +183,7 @@ class UserSerializer(serializers.ModelSerializer):
             "permissions",
             "approval_authorities",
             "recovery_authority",
+            "temporary_admin_expires_at",
             "organization_id",
         ]
 

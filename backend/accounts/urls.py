@@ -21,8 +21,10 @@ from .mfa_views import verify_mfa_login
 from .recovery_authorization import RecoveryQueueView, RecoveryDecisionView
 
 from .emergency_lock import SecurityLockQueueView, SecurityLockDecisionView
+from .temporary_admin import TemporaryAdminView
 
 urlpatterns = [
+    path("temporary-admin/", TemporaryAdminView.as_view(), name="temporary-admin"),
     path("security-locks/", SecurityLockQueueView.as_view(), name="security-lock-queue"),
     path("security-locks/<int:pk>/decision/", SecurityLockDecisionView.as_view(), name="security-lock-decision"),
     path("recovery-requests/", RecoveryQueueView.as_view(), name="recovery-queue"),

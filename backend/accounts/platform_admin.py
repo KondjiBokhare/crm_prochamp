@@ -66,7 +66,9 @@ class PlatformAdminSite(AdminSite):
         from .permission_rollback import rollback_view
         from .staff_remediation import remediation_view
         from .staff_restoration import restoration_view
-        return [path("staff-restoration/", self.admin_view(restoration_view(self)), name="staff_restoration"),
+        from .temporary_admin import grant_view
+        return [path("temporary-admin/", self.admin_view(grant_view(self)), name="temporary_admin"),
+                path("staff-restoration/", self.admin_view(restoration_view(self)), name="staff_restoration"),
                 path("staff-remediation/", self.admin_view(remediation_view(self)), name="staff_remediation"),
                 path("permission-rollback/", self.admin_view(rollback_view(self)), name="permission_rollback"),
                 path("investigation/", self.admin_view(investigation_view(self)), name="incident_investigation"),

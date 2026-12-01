@@ -126,3 +126,15 @@ test("admin retains normal landing and can explicitly open recovery review", () 
   assert.equal(getPermittedCrmPath(admin, "/crm/account-recovery"), "/crm/account-recovery");
   assert.equal(canAccessPage(admin, "orders"), false);
 });
+
+test("temporary administration is separate, time-limited and never grants user management", () => {
+  const delegate = employee({role:"MANAGEMENT",temporaryAdminExpiresAt:new Date(Date.now()+60000).toISOString()});
+  assert.equal(canAccessPage(delegate,"temporaryAdmin"),true);
+  assert.equal(getPermittedCrmPath(delegate),"/crm/temporary-admin");
+  assert.equal(getPermittedCrmPath(delegate,"/crm/temporary-admin?x=1"),"/crm/temporary-admin?x=1");
+  assert.equal(canAccessPage(delegate,"userManagement"),false);
+  assert.equal(canAccessPage(delegate,"accountRecovery"),false);
+  for (const user of [{...delegate,role:"SALES"},{...delegate,temporaryAdminExpiresAt:new Date(Date.now()-1000).toISOString()},{...delegate,active:false}]) {
+    assert.equal(canAccessPage(user,"temporaryAdmin"),false);
+  }
+});

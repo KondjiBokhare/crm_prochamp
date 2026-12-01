@@ -233,6 +233,7 @@ export function normaliseBackendUser(rawUser) {
     permissions,
 
     recoveryAuthority: rawUser.recovery_authority || "",
+    temporaryAdminExpiresAt: rawUser.temporary_admin_expires_at || null,
     organizationId: rawUser.organization_id ?? null,
 
     isSuperAdmin:

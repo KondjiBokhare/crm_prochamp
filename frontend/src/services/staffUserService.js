@@ -25,7 +25,15 @@ export function canAccessAccountRecovery(user) {
     ));
 }
 
+export const TEMPORARY_ADMIN_PATH = "/crm/temporary-admin";
+
+export function canAccessTemporaryAdmin(user) {
+  return Boolean(user?.isAuthenticated === true && user?.active === true && user?.role === "MANAGEMENT" &&
+    user?.organizationId && !user?.isSuperAdmin && Date.parse(user?.temporaryAdminExpiresAt) > Date.now());
+}
+
 export function canUserAccessPage(user, pageKey) {
+  if (pageKey === "temporaryAdmin") return canAccessTemporaryAdmin(user);
   if (pageKey === "accountRecovery") return canAccessAccountRecovery(user);
   if (
     !user ||
@@ -92,6 +100,8 @@ export function getPermittedCrmPath(user, requestedPath = "") {
   const requested = String(requestedPath || "");
   const requestedPathOnly = requested.split(/[?#]/)[0].replace(/\/+$/, "") || "/crm";
 
+  if (requestedPathOnly === TEMPORARY_ADMIN_PATH && canAccessTemporaryAdmin(user)) return requested;
+
   if (requestedPathOnly === ACCOUNT_RECOVERY_PATH && canAccessAccountRecovery(user)) {
     return requested;
   }
@@ -120,7 +130,7 @@ export function getPermittedCrmPath(user, requestedPath = "") {
       Boolean(page.sidebar) && canUserAccessPage(user, pageKey)
   );
 
-  return firstAllowedPage?.[1]?.route ||
+  return (canAccessTemporaryAdmin(user) ? TEMPORARY_ADMIN_PATH : null) || firstAllowedPage?.[1]?.route ||
     (canAccessAccountRecovery(user) ? ACCOUNT_RECOVERY_PATH : "/unauthorized");
 }
 

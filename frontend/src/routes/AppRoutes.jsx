@@ -58,6 +58,7 @@ const StoreInfoPage = lazy(
 );
 
 // CRM pages
+const TemporaryAdmin = lazy(() => import("../pages/crm/TemporaryAdmin"));
 const AccountRecovery = lazy(() => import("../pages/crm/AccountRecovery"));
 const Dashboard = lazy(() => import("../pages/crm/Dashboard"));
 const Customers = lazy(() => import("../pages/crm/Customers"));
@@ -264,6 +265,7 @@ function AppRouteContent() {
               </ProtectedRoute>
             }
           >
+            <Route path="temporary-admin" element={<RoleGuard pageKey="temporaryAdmin"><TemporaryAdmin /></RoleGuard>} />
             <Route path="account-recovery" element={<RoleGuard pageKey="accountRecovery"><AccountRecovery /></RoleGuard>} />
             <Route
               index

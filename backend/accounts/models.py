@@ -455,3 +455,25 @@ class StaffAccountRestoration(models.Model):
     class Meta:
         constraints = [models.UniqueConstraint(fields=['remediation'], condition=models.Q(status='PENDING_APPROVAL'), name='one_pending_staff_restoration'),
                        models.UniqueConstraint(fields=['remediation'], condition=models.Q(status='APPROVED'), name='one_applied_staff_restoration')]
+
+
+class TemporaryAdminGrant(models.Model):
+    """Expiring emergency authority; never changes a user's permanent role."""
+    organization = models.ForeignKey(Organization, on_delete=models.PROTECT)
+    incident = models.ForeignKey(PrivilegedAccountIncident, on_delete=models.PROTECT)
+    delegate = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='temporary_admin_grants')
+    requested_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='+')
+    requested_at = models.DateTimeField(auto_now_add=True)
+    request_note = models.CharField(max_length=500)
+    account_digest = models.CharField(max_length=64, editable=False)
+    status = models.CharField(max_length=24, default='PENDING_APPROVAL')
+    decided_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='+', null=True, blank=True)
+    decided_at = models.DateTimeField(null=True, blank=True)
+    decision_note = models.CharField(max_length=500, blank=True)
+    expires_at = models.DateTimeField(null=True, blank=True)
+    revoked_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='+', null=True, blank=True)
+    revoked_at = models.DateTimeField(null=True, blank=True)
+    revoke_note = models.CharField(max_length=500, blank=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['organization'], condition=models.Q(status__in=['PENDING_APPROVAL', 'ACTIVE']), name='one_open_temporary_admin_grant')]
