@@ -17,7 +17,7 @@ from accounts.views import issue_session_tokens
 
 
 @override_settings(
-    PLATFORM_ADMIN_ENABLED=True,
+    PLATFORM_ADMIN_ENABLED=True, ROOT_ADMIN_ENABLED=False,
     ACTION_QUOTA_ENABLED=False, PLATFORM_LOGIN_LIMIT_ENABLED=False,
     JWT_SIGNING_KEY="test-only-platform-key-not-for-production-1234567890",
     CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}},
@@ -69,7 +69,7 @@ class PlatformAdminTests(TestCase):
         self.assertEqual(self.client.get(reverse('platform_admin:index')).status_code, 200)
         self.client.logout()
         response = self.client.post(reverse('admin:login'), {'username': self.platform.email, 'password': self.password})
-        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.status_code, 404)
         self.assertNotIn('_auth_user_id', self.client.session)
 
     def test_password_only_session_is_not_platform_authorized(self):
@@ -146,12 +146,12 @@ class PlatformAdminTests(TestCase):
 
     def test_django_panels_are_separate(self):
         self.client.force_login(self.platform)
-        self.assertEqual(self.client.get(reverse("admin:index")).status_code, 302)
+        self.assertEqual(self.client.get(reverse("admin:index")).status_code, 404)
         self.client.force_login(self.org_admin)
         self.assertEqual(self.client.get(reverse("platform_admin:index")).status_code, 302)
-        self.assertEqual(self.client.get(reverse("admin:index")).status_code, 302)
+        self.assertEqual(self.client.get(reverse("admin:index")).status_code, 404)
         self.client.force_login(self.root)
-        self.assertEqual(self.client.get(reverse("admin:index")).status_code, 200)
+        self.assertEqual(self.client.get(reverse("admin:index")).status_code, 404)
         self.assertEqual(self.client.get(reverse("platform_admin:index")).status_code, 302)
 
     @override_settings(PLATFORM_ADMIN_ENABLED=False)

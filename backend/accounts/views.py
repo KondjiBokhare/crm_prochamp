@@ -476,7 +476,7 @@ def custom_login(request):
             status=status.HTTP_401_UNAUTHORIZED,
         )
 
-    if user.role in (User.Role.PLATFORM_ADMIN, User.Role.PLATFORM_SECURITY_OFFICER):
+    if user.is_superuser or user.role in (User.Role.PLATFORM_ADMIN, User.Role.PLATFORM_SECURITY_OFFICER):
         return Response({"detail": "Invalid email or password."}, status=status.HTTP_401_UNAUTHORIZED)
 
     if request.data.get('locked_recovery') is True:
@@ -503,7 +503,7 @@ def custom_login(request):
 
     with transaction.atomic():
         locked = User.objects.select_for_update().get(pk=user.pk)
-        if not locked.is_active or locked.security_locked_at or locked.password != user.password or locked.role != user.role:
+        if not locked.is_active or locked.security_locked_at or locked.is_superuser or locked.password != user.password or locked.role != user.role:
             return Response({"detail": "Sign in again."}, status=403)
         access_token, refresh_token = issue_session_tokens(locked)
         record_successful_login(locked, request)
@@ -578,7 +578,7 @@ def custom_refresh(request):
 
         user = stored_token.user
 
-        if user.role in (User.Role.PLATFORM_ADMIN, User.Role.PLATFORM_SECURITY_OFFICER):
+        if user.is_superuser or user.role in (User.Role.PLATFORM_ADMIN, User.Role.PLATFORM_SECURITY_OFFICER):
             return Response({"detail": "Invalid refresh token."}, status=status.HTTP_401_UNAUTHORIZED)
 
         if not user.is_active or user.security_locked_at:
@@ -672,7 +672,7 @@ def verify_email(request):
 
     try:
         user_id = read_email_verification_token(token)
-        user = User.objects.get(pk=user_id, role=User.Role.CUSTOMER)
+        user = User.objects.get(pk=user_id, role=User.Role.CUSTOMER, is_superuser=False)
     except (signing.BadSignature, User.DoesNotExist):
         return Response(
             {"detail": "This verification link is invalid or has expired."},
@@ -699,7 +699,7 @@ def resend_verification_email(request):
     email = str(request.data.get("email", "")).strip().lower()
 
     if email:
-        user = User.objects.filter(email__iexact=email, is_active=False, role=User.Role.CUSTOMER).first()
+        user = User.objects.filter(email__iexact=email, is_active=False, role=User.Role.CUSTOMER, is_superuser=False).first()
         if user:
             send_verification_email(user)
 

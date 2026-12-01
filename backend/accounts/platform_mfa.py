@@ -22,8 +22,10 @@ SESSION_SECONDS = 1800
 def verify_platform_totp(user, code, expected_role=User.Role.PLATFORM_ADMIN, *, action_session=None):
     """Consume a fresh TOTP and create a server-side proof; no JWT issued."""
     from .platform_admin import is_platform_identity
+    from .admin_sites import is_root
     actor = User.objects.select_for_update().filter(pk=user.pk).first()
-    if not actor or not is_platform_identity(actor, expected_role) or actor.password != user.password:
+    identity_ok = actor and (is_root(actor) if expected_role is None else is_platform_identity(actor, expected_role))
+    if not identity_ok or actor.password != user.password:
         return None
     now = timezone.now()
     if action_session is not None and not AuthSession.objects.filter(pk=action_session, user=actor,
@@ -54,7 +56,7 @@ def verify_platform_totp(user, code, expected_role=User.Role.PLATFORM_ADMIN, *, 
         logger.info("Platform action MFA verified user_id=%s", actor.pk)
         return str(action_session)
     session = AuthSession.objects.create(user=actor, mfa_verified_at=now,
-                                         expires_at=now + timedelta(seconds=SESSION_SECONDS))
+                                         expires_at=now + timedelta(seconds=600 if expected_role is None else SESSION_SECONDS))
     logger.info('Platform MFA verified user_id=%s', actor.pk)
     return str(session.pk)
 

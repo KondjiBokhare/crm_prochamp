@@ -19,7 +19,7 @@ from .platform_mfa import SECURITY_SESSION_KEY, SESSION_KEY
 from .views import issue_session_tokens
 
 
-@override_settings(PLATFORM_ADMIN_ENABLED=True, ACTION_QUOTA_ENABLED=False, PLATFORM_LOGIN_LIMIT_ENABLED=False,
+@override_settings(PLATFORM_ADMIN_ENABLED=True, ROOT_ADMIN_ENABLED=False, ACTION_QUOTA_ENABLED=False, PLATFORM_LOGIN_LIMIT_ENABLED=False,
                    CACHES={'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache'}})
 class PlatformSecurityOfficerTests(TestCase):
     password = 'Officer-Test-Password!9283'
@@ -52,7 +52,7 @@ class PlatformSecurityOfficerTests(TestCase):
         self.assertIn(SECURITY_SESSION_KEY, self.client.session)
         self.assertNotIn(SESSION_KEY, self.client.session)
         self.assertEqual(self.client.get(reverse('platform_admin:index')).status_code, 302)
-        self.assertEqual(self.client.get(reverse('admin:index')).status_code, 302)
+        self.assertEqual(self.client.get(reverse('admin:index')).status_code, 404)
         self.assertEqual(self.client.post(reverse('platform_admin:accounts_organization_add'),
                                           {'name': 'Forbidden'}).status_code, 302)
         self.assertFalse(Organization.objects.filter(name='Forbidden').exists())

@@ -81,6 +81,12 @@ class AuditLogAPITests(APITestCase):
         self.audit_url = "/api/crm/audit-logs/"
 
     def authenticate(self, user):
+        # Audit view contract fixtures only. Real root JWT access is denied;
+        # accounts.test_root_hardening covers the authentication boundary.
+        if user.is_superuser:
+            self.client.force_authenticate(user=user)
+            return
+        self.client.force_authenticate(user=None)
         access_token = issue_session_tokens(user)[0]
 
         self.client.credentials(

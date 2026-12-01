@@ -57,7 +57,7 @@ class CustomJWTAuthentication(BaseAuthentication):
                 "User associated with this token was not found."
             )
 
-        if user.role in (User.Role.PLATFORM_ADMIN, User.Role.PLATFORM_SECURITY_OFFICER):
+        if user.is_superuser or user.role in (User.Role.PLATFORM_ADMIN, User.Role.PLATFORM_SECURITY_OFFICER):
             raise AuthenticationFailed("Invalid or expired access token.")
 
         if not user.is_active or user.security_locked_at:

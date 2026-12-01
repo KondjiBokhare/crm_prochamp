@@ -78,7 +78,7 @@ def start_login_challenge(user):
     from .account_recovery import eligible as recovery_eligible
     # Lock the account to serialize challenge issuance and verification in PostgreSQL.
     locked = User.objects.select_for_update().get(pk=user.pk)
-    if not locked.is_active or locked.security_locked_at or locked.password != user.password or locked.role in (User.Role.PLATFORM_ADMIN, User.Role.PLATFORM_SECURITY_OFFICER):
+    if not locked.is_active or locked.security_locked_at or locked.password != user.password or (locked.is_superuser or locked.role in (User.Role.PLATFORM_ADMIN, User.Role.PLATFORM_SECURITY_OFFICER)):
         return reply({'detail': 'Sign in again.'}, 401)
     now = timezone.now()
     try:
@@ -144,7 +144,7 @@ def complete_login_challenge(raw, code, request, *, recovery=False, regenerate=F
     if not user_id:
         return reply({'detail': 'Invalid or expired challenge. Sign in again.'}, 401)
     user = User.objects.select_for_update().filter(pk=user_id).first()
-    if not user or not user.is_active or user.role in (User.Role.PLATFORM_ADMIN, User.Role.PLATFORM_SECURITY_OFFICER):
+    if not user or not user.is_active or user.is_superuser or user.role in (User.Role.PLATFORM_ADMIN, User.Role.PLATFORM_SECURITY_OFFICER):
         return reply({'detail': 'Invalid or expired challenge. Sign in again.'}, 401)
     if user.security_locked_at and (not (recovery or assisted) or regenerate):
         return reply({'detail': 'Invalid or expired challenge. Sign in again.'}, 401)
