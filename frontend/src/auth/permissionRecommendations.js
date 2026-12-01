@@ -1,0 +1,44 @@
+import { PAGE_PERMISSION_REGISTRY, normalizeRoleName } from './roles.js';
+import { APPROVAL_MODULE_ROLES, APPROVAL_STAGES } from './approvalAuthorities.js';
+
+// Suggestions only: neither role selection nor these helpers grants access.
+const RECOMMENDED = {
+  OPERATIONS: ['products', 'categories', 'inventory', 'orders', 'shipments', 'returns'],
+  SALES: ['customers', 'customerDetails', 'leads', 'orders', 'interactions'],
+  SUPPORT: ['support', 'customers', 'customerDetails', 'orders', 'returns', 'orderActivity', 'productReviews'],
+  MARKETING: ['campaigns', 'coupons', 'banners', 'homepagePromotions', 'communications', 'segments'],
+  FINANCE: ['orders', 'returns', 'analytics'],
+  MANAGEMENT: ['dashboard', 'analytics', 'auditLogs'],
+  ANALYST: ['analytics', 'abandonedCarts'],
+};
+const RESTRICTED = new Set(['userManagement', 'storefrontSettings']);
+// These are implemented operations, NOT a claim of full module coverage.
+const LIVE_APPROVALS = {
+  categories: 'Creation and status changes',
+  products: 'Creation only; edit/status/stock APIs still pending',
+};
+export function recommendedPages(role) {
+  const normalized = normalizeRoleName(role);
+  return (Object.hasOwn(RECOMMENDED, normalized) ? RECOMMENDED[normalized] : []).filter(key =>
+    Object.hasOwn(PAGE_PERMISSION_REGISTRY, key) && !RESTRICTED.has(key));
+}
+export function approvalCoverage(module) {
+  return Object.hasOwn(LIVE_APPROVALS, module) ? LIVE_APPROVALS[module] : null;
+}
+export function eligibleLiveApprovalModules(role) {
+  return Object.keys(LIVE_APPROVALS).filter(key => APPROVAL_MODULE_ROLES[key]?.includes(normalizeRoleName(role)));
+}
+export function replaceSuggestedPages(form) {
+  const permissions = recommendedPages(form.role);
+  return { ...form, permissions, approvalAuthorities: Object.fromEntries(
+    Object.entries(form.approvalAuthorities || {}).filter(([key, stage]) =>
+      permissions.includes(key) && APPROVAL_MODULE_ROLES[key]?.includes(normalizeRoleName(form.role)) && APPROVAL_STAGES.includes(stage))
+  ) };
+}
+// Explicitly replaces the draft scope, never persists it. Only existing staff can
+// receive a stage in the current API contract; invitations still assign pages only.
+export function singleModuleDraft(form, module, stage, editing) {
+  if (!eligibleLiveApprovalModules(form.role).includes(module)) return form;
+  if (editing && !APPROVAL_STAGES.includes(stage)) return form;
+  return { ...form, permissions: [module], approvalAuthorities: editing ? { [module]: stage } : {} };
+}

@@ -5,6 +5,8 @@ import { compressProductImage, productImageLimits } from "../../utils/productIma
 import { useCategories } from "../../services/siteSettingsService";
 import { Link } from "react-router-dom";
 import { useAuth } from "../../context/AuthContext";
+import ProductApprovalWorkspace from "../../components/crm/ProductApprovalWorkspace";
+import { readProductApprovalPolicy } from "../../services/productApprovalService";
 
 import {
   useCallback,
@@ -310,7 +312,7 @@ function parseProductCsv(text) {
   });
 }
 
-function ProductManagement() {
+function ProductManagement({ readOnly = false, approvalPanel = null, approvalRefresh = 0 }) {
   const { authenticatedRequest } = useAuth();
   const [products, setProducts] = useState([]);
   const categoryRecords = useCategories({ includeInactive: true, authenticatedRequest });
@@ -340,7 +342,7 @@ function ProductManagement() {
     } finally {
       setLoading(false);
     }
-  }, [search, status, category, reloadKey, authenticatedRequest]);
+  }, [search, status, category, reloadKey, approvalRefresh, authenticatedRequest]);
 
   useEffect(() => { refresh(); }, [refresh]);
 
@@ -557,7 +559,7 @@ async function handleBulkImport(event) {
       <PageHeader
   title="Product Management"
   description="Manage the company's product catalogue, pricing, stock and storefront visibility. Only Active products are displayed to customers."
-  action={
+  action={readOnly ? null :
     <div
       style={{
         display: "flex",
@@ -604,10 +606,11 @@ async function handleBulkImport(event) {
     </div>
   }
 />
-      {crmProductsMode === "mock" && <div className="crm-demo-notice">Demo mode · product changes are saved in this browser and shared with the customer storefront. They are not saved to PostgreSQL.</div>}
+      {!readOnly && crmProductsMode === "mock" && <div className="crm-demo-notice">Demo mode · product changes are saved in this browser and shared with the customer storefront. They are not saved to PostgreSQL.</div>}
       {notice && <div className="crm-success-banner" role="status">{notice}</div>}
       {error && !showEditor && <div className="crm-error-banner" role="alert">{error}</div>}
 
+      {approvalPanel}
       <div className="crm-metrics-grid crm-product-metrics">
         <MetricCard label="Catalogue products" value={metrics.total} note="All statuses" tone="blue" />
         <MetricCard label="Active products" value={metrics.active} note="Visible in storefront" tone="green" />
@@ -615,7 +618,7 @@ async function handleBulkImport(event) {
         <MetricCard label="Drafts" value={metrics.drafts} note="Not yet published" tone="purple" />
       </div>
 
-      <SectionCard title="Product catalogue" subtitle="Add new items, update pricing and stock, or hide products from the storefront." action={<button type="button" className="crm-button crm-button-secondary crm-button-small" onClick={() => setReloadKey((value) => value + 1)}><RefreshCw size={13} /> Refresh</button>}>
+      <SectionCard title="Product catalogue" subtitle={readOnly ? "Read-only catalogue. Product changes must use the approved workflow when available." : "Add new items, update pricing and stock, or hide products from the storefront."} action={<button type="button" className="crm-button crm-button-secondary crm-button-small" onClick={() => setReloadKey((value) => value + 1)}><RefreshCw size={13} /> Refresh</button>}>
         <div className="crm-toolbar">
           <label className="crm-search-field"><span className="sr-only">Search products</span><Search size={15} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search name, SKU, brand or category…" /></label>
           <label className="crm-filter-field"><span>Status</span><select value={status} onChange={(event) => setStatus(event.target.value)}><option value="All">All statuses</option><option>Active</option><option>Draft</option><option>Inactive</option></select></label>
@@ -636,7 +639,7 @@ async function handleBulkImport(event) {
                   <td><span className={Number(product.stock) <= 5 ? "crm-product-low-stock" : ""}>{product.stock}</span></td>
                   <td><StatusBadge status={product.status} /></td>
                   <td>{dateLabel(product.updatedAt)}</td>
-                  <td><div className="crm-product-actions"><button type="button" className="crm-button crm-button-secondary crm-button-small" onClick={() => openEdit(product)}><Pencil size={12} /> Edit</button><button type="button" className="crm-button crm-button-secondary crm-button-small" onClick={() => handleStatusChange(product)} title={product.status === "Active" ? "Hide from storefront" : "Make active and publish"}><Power size={12} /> {product.status === "Active" ? "Hide" : "Activate"}</button></div></td>
+                  <td>{readOnly ? <span>Read only</span> : <div className="crm-product-actions"><button type="button" className="crm-button crm-button-secondary crm-button-small" onClick={() => openEdit(product)}><Pencil size={12} /> Edit</button><button type="button" className="crm-button crm-button-secondary crm-button-small" onClick={() => handleStatusChange(product)} title={product.status === "Active" ? "Hide from storefront" : "Make active and publish"}><Power size={12} /> {product.status === "Active" ? "Hide" : "Activate"}</button></div>}</td>
                 </tr>
               ))}</tbody>
             </table>
@@ -644,7 +647,7 @@ async function handleBulkImport(event) {
         )}
       </SectionCard>
 
-      {showEditor && <Modal title={editing ? "Edit product" : "Add product"} description={crmProductsMode === "api" ? "Manage product details, inventory and image sources in the CRM catalogue." : "Demo mode changes are stored in this browser and shared with the customer storefront."} width="780px" onClose={() => setShowEditor(false)}>
+      {!readOnly && showEditor && <Modal title={editing ? "Edit product" : "Add product"} description={crmProductsMode === "api" ? "Manage product details, inventory and image sources in the CRM catalogue." : "Demo mode changes are stored in this browser and shared with the customer storefront."} width="780px" onClose={() => setShowEditor(false)}>
         <form className="crm-form" onSubmit={handleSave}>
           <div className="crm-form-grid">
             <label className="crm-form-field"><span>Product name *</span><input name="name" required maxLength={160} value={form.name} onChange={changeForm} placeholder="e.g. TechGear Wireless Mouse" /></label>
@@ -734,4 +737,15 @@ async function handleBulkImport(event) {
   );
 }
 
-export default ProductManagement;
+// Match the catalogue service: API is the default; explicit mock mode is development-only.
+const useProductApi = import.meta.env.PROD || String(import.meta.env.VITE_CRM_PRODUCTS_MODE || "api").trim().toLowerCase() === "api";
+function ProductApprovalPage() {
+  const {authenticatedRequest} = useAuth();
+  const [policy,setPolicy] = useState(null), [error,setError] = useState(""), [version,setVersion] = useState(0), [catalogueVersion,setCatalogueVersion] = useState(0);
+  useEffect(()=>{let active=true; setError(""); readProductApprovalPolicy(authenticatedRequest).then(data=>{if(active)setPolicy(data);}).catch(err=>{if(active){setPolicy(null);setError(err.message || "Policy unavailable.");}}); return()=>{active=false;};},[authenticatedRequest,version]);
+  const refreshPolicy = useCallback(()=>setVersion(v=>v+1),[]);
+  const refreshCatalogue = useCallback(()=>setCatalogueVersion(v=>v+1),[]);
+  const panel = policy?.enabled && policy.stage ? <ProductApprovalWorkspace key={policy.stage} stage={policy.stage} categories={policy.categories || []} request={authenticatedRequest} onApplied={refreshCatalogue} onPolicyRefresh={refreshPolicy}/> : <div className="crm-error-banner" role="status">{error || (!policy ? "Checking product approval policy…" : !policy.enabled ? "Product approval policy is disabled. Enable the local policy to submit proposals." : "Read-only access: no product approval authority assigned.")} <button type="button" className="crm-button crm-button-secondary" onClick={refreshPolicy}>Retry policy check</button></div>;
+  return <ProductManagement readOnly approvalPanel={panel} approvalRefresh={catalogueVersion}/>;
+}
+export default function Products() { return useProductApi ? <ProductApprovalPage/> : <ProductManagement/>; }

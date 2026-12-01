@@ -196,10 +196,21 @@ class ProductApprovalTests(APITestCase):
 
     def test_capabilities_and_feature_flag(self):
         for actor, stage in ((self.maker, 'MAKER'), (self.reviewer, 'REVIEWER'), (self.approver, 'APPROVER')):
-            self.assertEqual(actor[1].get(self.url + 'capabilities/').data, {'enabled': True, 'stage': stage})
+            expected = {'enabled': True, 'stage': stage}
+            if stage == 'MAKER':
+                expected['categories'] = [{'id': self.category.pk, 'name': self.category.name, 'active': self.category.is_active}]
+            self.assertEqual(actor[1].get(self.url + 'capabilities/').data, expected)
         reader = self.actor('product-reader', None)
         self.assertEqual(reader[1].get(self.url + 'capabilities/').data, {'enabled': True, 'stage': None})
         self.assertEqual(reader[1].get(self.url).status_code, 403)
         with override_settings(PRODUCT_CREATE_APPROVAL_REQUIRED=False):
             self.assertEqual(self.maker[1].get(self.url + 'capabilities/').data, {'enabled': False, 'stage': None})
             self.assertEqual(self.maker[1].get(self.url).status_code, 404)
+
+    def test_maker_category_choices_are_tenant_scoped(self):
+        Category.objects.create(organization=self.other, name="Private category")
+        inactive = Category.objects.create(organization=self.org, name="Inactive category", is_active=False)
+        data = self.maker[1].get(self.url + "capabilities/").data
+        self.assertEqual({row["id"] for row in data["categories"]}, {self.category.pk, inactive.pk})
+        self.assertFalse(next(row["active"] for row in data["categories"] if row["id"] == inactive.pk))
+        self.assertNotIn("categories", self.reviewer[1].get(self.url + "capabilities/").data)

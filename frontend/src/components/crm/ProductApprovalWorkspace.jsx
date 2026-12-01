@@ -1,0 +1,71 @@
+import { useEffect, useRef, useState } from "react";
+import { ClipboardCheck, FilePlus2, RefreshCw, ShieldCheck } from "lucide-react";
+import { EmptyState, SectionCard, StatusBadge } from "./CrmUI";
+import { createWriteRequestIdentity } from "../../services/writeRequestIdentity";
+import { listProductApprovals, productProposal, submitProductApproval, decideProductApproval, allowedProductDecisions } from "../../services/productApprovalService";
+import "../../styles/category-approval.css";
+import "../../styles/product-approval.css";
+
+const blank = () => ({name:"", sku:"", brand:"", category_id:"", subcategory:"", price:"", mrp:"", stock:"0", status:"Draft", images:"", short_description:"", specs:"", highlights:"", tags:""});
+const titles = {MAKER:"Maker · My proposals", REVIEWER:"Reviewer · Verification queue", APPROVER:"Approver · Final approval queue"};
+const labels = {verify:"Verify and forward", approve:"Approve and create", reject:"Reject request"};
+const date = value => value ? new Date(value).toLocaleString() : "—";
+const expired = row => ["PENDING_REVIEW", "PENDING_APPROVAL"].includes(row.status) && Date.parse(row.expires_at) <= Date.now();
+function Evidence({row}) {
+  const p = row.payload;
+  return <div className="crm-product-approval-evidence">
+    <dl>{[["Product",p.name],["SKU",p.sku],["Brand",p.brand],["Category",`${p.category_name} (#${p.category_id})`],["Subcategory",p.subcategory],["Selling price (INR)",p.price],["MRP (INR)",p.mrp],["Opening stock",p.stock],["Proposed status",p.status],["Category snapshot",date(p.category_updated_at)]].map(([label,value]) => <div key={label}><dt>{label}</dt><dd>{value ?? "—"}</dd></div>)}</dl>
+    {[["Description",p.short_description],["Specifications",p.specs],["Highlights",p.highlights],["Tags",p.tags],["Image URLs",p.images],["Maker justification",row.maker_reason],["Reviewer evidence",row.review_note],["Final decision note",row.approval_note]].map(([label,value]) => <div className="crm-product-approval-detail" key={label}><strong>{label}</strong><p>{Array.isArray(value) ? value.join("\n") || "—" : value || "—"}</p></div>)}
+  </div>;
+}
+export default function ProductApprovalWorkspace({stage, request, categories = [], onApplied, onPolicyRefresh}) {
+  const [form,setForm] = useState(blank), [queue,setQueue] = useState(null), [page,setPage] = useState(1), [reload,setReload] = useState(0);
+  const [selected,setSelected] = useState(null), [decision,setDecision] = useState(""), [note,setNote] = useState(""), [otp,setOtp] = useState("");
+  const [busy,setBusy] = useState(false), [error,setError] = useState(""), [notice,setNotice] = useState("");
+  const inFlight = useRef(false), identity = useRef(null);
+  if (!identity.current) identity.current = createWriteRequestIdentity();
+  useEffect(() => { let current=true; setQueue(null); listProductApprovals(request,page).then(data=>{if(current)setQueue(data);}).catch(err=>{if(current)setError(err.message || "Queue unavailable.");}); return ()=>{current=false;}; },[request,page,reload,stage]);
+  const target = categories.find(c => String(c.id) === form.category_id);
+  function clearDecision(){setSelected(null);setDecision("");setNote("");setOtp("");}
+  function refresh(){clearDecision();setPage(1);setReload(v=>v+1);}
+  function field(name,label,props={}) { return <label className="crm-form-field"><span>{label}</span><input {...props} value={form[name]} disabled={busy} onChange={e=>setForm(f=>({...f,[name]:e.target.value}))}/></label>; }
+  function area(name,label,limit,placeholder="") {return <label className="crm-form-field"><span>{label}</span><textarea rows={3} maxLength={limit} placeholder={placeholder} disabled={busy} value={form[name]} onChange={e=>setForm(f=>({...f,[name]:e.target.value}))}/></label>;}
+  async function save(event){
+    event.preventDefault();
+    if(inFlight.current || !note.trim() || !/^\d{6}$/.test(otp) || (stage === "MAKER" ? (!target || (form.status === "Active" && !target.active)) : (!selected || expired(selected) || !allowedProductDecisions(stage,selected.status).includes(decision)))) return;
+    inFlight.current=true;setBusy(true);setError("");setNotice("");
+    try {
+      const payload = stage === "MAKER" ? productProposal(form) : null;
+      const key = identity.current.keyFor(stage,stage === "MAKER" ? [payload,note.trim()] : [selected.id,decision,note.trim()]);
+      const result = stage === "MAKER" ? await submitProductApproval(request,payload,note,otp,key) : await decideProductApproval(request,selected,stage,decision,note,otp,key);
+      identity.current.clear(); if(stage === "MAKER")setForm(blank());
+      setNotice(`Request #${result.id}: ${result.status.replaceAll("_"," ")}${result.status === "APPLIED" ? " — product created." : "."}`);
+      if(result.status === "APPLIED")onApplied(); refresh();
+    } catch(err) {
+      setError(err.status === 0 || err.status >= 500 || err.payload?.code === "write_contention" ? "Outcome may be uncertain. Check the queue or retry the unchanged request with a fresh OTP; the same request ID will be used." : err.message || "Request failed.");
+      if(err.status === 404 || (err.status === 409 && err.payload?.code !== "write_contention") || (err.status === 403 && !String(err.payload?.code || "").startsWith("step_up"))){refresh();onPolicyRefresh();}
+    } finally{setOtp("");inFlight.current=false;setBusy(false);}
+  }
+  const proof = <><label className="crm-form-field"><span>{stage === "MAKER" ? "Business justification" : "Decision note"} *</span><textarea required maxLength={500} rows={3} value={note} disabled={busy} onChange={e=>setNote(e.target.value)}/></label><label className="crm-form-field"><span>Fresh authenticator code *</span><input required type="password" autoComplete="one-time-code" inputMode="numeric" pattern="[0-9]{6}" maxLength={6} value={otp} disabled={busy} onChange={e=>setOtp(e.target.value.replace(/\D/g,"").slice(0,6))}/></label><p className="crm-approval-security-note"><ShieldCheck size={18}/><span>Three independent employees must act. Use a fresh authenticator code. Requests expire after 24 hours.</span></p></>;
+  return <SectionCard className="crm-approval-workspace crm-product-approval" title={titles[stage]} subtitle="Only independent final approval creates the product and opening-stock record." action={<button type="button" className="crm-button crm-button-secondary" disabled={busy} onClick={()=>{setError("");refresh();onPolicyRefresh();}}><RefreshCw size={14}/> Refresh queue and policy</button>}>
+    <div className="crm-approval-body">
+      <ol className="crm-approval-steps" aria-label="Approval workflow">{["MAKER","REVIEWER","APPROVER"].map((role,i)=><li key={role} className={role===stage?"is-current":""} aria-current={role===stage?"step":undefined}><span className="crm-approval-step-number">{i+1}</span><span><strong>{["Maker","Reviewer","Approver"][i]}</strong><small>{["Submit product","Verify evidence","Final decision"][i]}</small></span></li>)}</ol>
+      {error && <div className="crm-error-banner" role="alert">{error}</div>}{notice && <div className="crm-success-banner" role="status">{notice}</div>}
+      {stage === "MAKER" && <form className="crm-approval-form" onSubmit={save}>
+        <div className="crm-approval-panel-heading"><FilePlus2 size={20}/><div><h3>New product proposal</h3><p>Draft is the default. An Active proposal requires an active category.</p></div></div>
+        {!categories.length && <p role="status">No categories available. Create a category through its approval workflow first, then refresh.</p>}
+        <div className="crm-product-approval-fields">{field("name","Product name *",{required:true,maxLength:200})}{field("sku","SKU *",{required:true,maxLength:64})}{field("brand","Brand *",{required:true,maxLength:120})}
+        <label className="crm-form-field"><span>Category *</span><select required value={form.category_id} disabled={busy} onChange={e=>setForm(f=>({...f,category_id:e.target.value}))}><option value="">Select category</option>{categories.map(c=><option key={c.id} value={c.id}>{c.name}{c.active?"":" (Inactive)"}</option>)}</select></label>
+        {field("subcategory","Subcategory",{maxLength:120})}<label className="crm-form-field"><span>Proposed status *</span><select value={form.status} disabled={busy} onChange={e=>setForm(f=>({...f,status:e.target.value}))}>{["Draft","Active","Inactive"].map(v=><option key={v}>{v}</option>)}</select></label>
+        {field("price","Selling price (₹) *",{required:true,type:"number",min:"0.01",step:"0.01"})}{field("mrp","MRP (₹)",{type:"number",min:"0.01",step:"0.01"})}{field("stock","Opening stock *",{required:true,type:"number",min:0,max:100000,step:1})}</div>
+        {target && !target.active && form.status === "Active" && <div className="crm-error-banner">Select an active category or a different proposed status.</div>}
+        {area("images","Product image URLs (up to 5)",10244,"One HTTP(S) URL per line; file uploads not supported yet")}{area("short_description","Short description",4000)}{area("specs","Specifications",8000)}<div className="crm-product-approval-fields">{area("highlights","Highlights (one per line, max 20)",6020)}{area("tags","Tags (one per line, max 20)",1620)}</div>
+        {proof}<div className="crm-approval-actions"><button className="crm-button crm-button-primary" disabled={busy || !target || (form.status === "Active" && !target.active) || !note.trim() || otp.length!==6} type="submit">{busy?"Submitting…":"Submit for review"}</button></div>
+      </form>}
+      <div className="crm-approval-queue-heading"><h3>{stage === "MAKER"?"My proposal history":"Awaiting your decision"}</h3>{queue && <span>{queue.count} requests</span>}</div>
+      {!queue ? <p role="status">Queue loading or unavailable. Refresh to retry.</p> : !queue.results.length ? <EmptyState title="No proposals" message="Refresh to check for new requests."/> : <div className="crm-table-wrap crm-approval-table-wrap" role="region" aria-label="Product approval queue" tabIndex={0}><table className="crm-table crm-approval-table"><thead><tr><th>Request</th><th>Product / SKU</th><th>Price / stock</th><th>Status / expiry</th><th>Details</th></tr></thead><tbody>{queue.results.map(row=><tr key={row.id} className={selected?.id===row.id?"is-selected":""}><td>#{row.id}<br/>{date(row.created_at)}</td><td><strong>{row.payload.name}</strong><br/>{row.payload.sku}</td><td>₹{row.payload.price}<br/>{row.payload.stock} units</td><td><StatusBadge status={expired(row)?"Expired":row.status.replaceAll("_"," ")}/><br/>{date(row.expires_at)}{row.result_id && <><br/>Product #{row.result_id}</>}</td><td><button type="button" className="crm-button crm-button-secondary" disabled={busy} onClick={()=>{clearDecision();setSelected(row);}}>{stage !== "MAKER" && !expired(row) && allowedProductDecisions(stage,row.status).length?"Inspect and decide":"Inspect"}</button></td></tr>)}</tbody></table></div>}
+      {queue && <div className="crm-approval-pagination"><button type="button" className="crm-button crm-button-secondary" disabled={busy || page<=1} onClick={()=>{clearDecision();setPage(p=>p-1);}}>Previous</button><span>Page {page} · {queue.count} requests</span><button type="button" className="crm-button crm-button-secondary" disabled={busy || !queue.next} onClick={()=>{clearDecision();setPage(p=>p+1);}}>Next</button></div>}
+      {selected && <form className="crm-approval-form crm-approval-decision" onSubmit={save}><div className="crm-approval-panel-heading"><ClipboardCheck size={20}/><div><h3>Proposal #{selected.id} — {selected.payload.name}</h3><p>Maker #{selected.maker_id}{selected.reviewer_id ? ` · Reviewer #${selected.reviewer_id}` : ""}{selected.approver_id ? ` · Approver #${selected.approver_id}` : ""}</p></div></div><Evidence row={selected}/>{stage !== "MAKER" && !expired(selected) && allowedProductDecisions(stage,selected.status).length>0 && <><label className="crm-form-field"><span>Decision *</span><select required value={decision} disabled={busy} onChange={e=>setDecision(e.target.value)}><option value="">Choose decision</option>{allowedProductDecisions(stage,selected.status).map(v=><option value={v} key={v}>{labels[v]}</option>)}</select></label>{proof}</>}<div className="crm-approval-actions"><button className="crm-button crm-button-secondary" type="button" disabled={busy} onClick={clearDecision}>Close details</button>{stage !== "MAKER" && !expired(selected) && allowedProductDecisions(stage,selected.status).length>0 && <button className={`crm-button crm-button-primary${decision==="reject"?" crm-approval-reject":""}`} type="submit" disabled={busy || !decision || !note.trim() || otp.length!==6}>{busy?"Processing…":labels[decision]||"Submit decision"}</button>}</div></form>}
+    </div>
+  </SectionCard>;
+}

@@ -18,6 +18,8 @@ import {
 
 import { APPROVAL_MODULE_ROLES, APPROVAL_STAGES } from "../../auth/approvalAuthorities.js";
 import { CRM_ROLES, ROLE_LABELS } from "../../auth/roles";
+import { approvalCoverage, eligibleLiveApprovalModules, recommendedPages, replaceSuggestedPages, singleModuleDraft } from "../../auth/permissionRecommendations.js";
+import "../../styles/permission-recommendations.css";
 import { PAGE_PERMISSION_LABELS } from "../../services/staffUserService";
 
 import {
@@ -66,6 +68,10 @@ function UserManagement() {
 
   const [form, setForm] = useState(blankForm);
   const [actionOtp, setActionOtp] = useState("");
+  const [presetModule, setPresetModule] = useState("");
+  const [presetStage, setPresetStage] = useState("");
+  const recommended = recommendedPages(form.role);
+  const liveModules = eligibleLiveApprovalModules(form.role);
 
   const [loading, setLoading] = useState(true);
 
@@ -143,6 +149,8 @@ function UserManagement() {
 
     setEditing(null);
     setActionOtp("");
+    setPresetModule("");
+    setPresetStage("");
     setForm(blankForm());
     setError("");
     setNotice("");
@@ -161,6 +169,8 @@ function UserManagement() {
 
     setEditing(record);
     setActionOtp("");
+    setPresetModule("");
+    setPresetStage("");
 
     setForm({
       ...blankForm(),
@@ -181,6 +191,13 @@ function UserManagement() {
   }
 
   function updateField(name, value) {
+    if (name === "role") {
+      setPresetModule("");
+      setPresetStage("");
+      // A department change must not silently carry forward the old role's draft grants.
+      setForm(current => ({ ...current, role: value, permissions: [], approvalAuthorities: {} }));
+      return;
+    }
     setForm((current) => ({
       ...current,
       [name]: value,
@@ -526,11 +543,7 @@ function UserManagement() {
       {showEditor && (
         <Modal
           title={editorTitle}
-          description={
-            editing
-              ? "Select only the CRM pages this staff member is allowed to access."
-              : "Invite a staff member and explicitly choose their page permissions."
-          }
+          description={editing ? ROLE_LABELS[form.role] || form.role : undefined}
           onClose={() => {
             if (!busy) {
               setShowEditor(false);
@@ -553,7 +566,7 @@ function UserManagement() {
 
             {!editing && (
               <>
-                <div className="crm-form-grid">
+                <div className="crm-form-grid crm-permission-identity">
                   <label className="crm-form-field">
                     Full name *
 
@@ -599,80 +612,78 @@ function UserManagement() {
 
                 </div>
 
-                <div className="crm-demo-notice">
-                  Staff will receive an activation code and choose their own password. Their organization is assigned automatically.
-                </div>
               </>
             )}
 
             <SectionCard
-              title="Page access permissions"
-              subtitle={`${form.permissions.length} page(s) selected. Roles do not grant access; unselected pages will be denied.`}
+              title="Page permissions"
+              subtitle={`${form.permissions.length} selected`}
+              className="crm-permission-section"
+              action={recommended.length > 0 && (
+                <button type="button" disabled={busy} className="crm-button crm-button-secondary" onClick={() => { setForm(replaceSuggestedPages); setActionOtp(""); }}>Replace with recommended</button>
+              )}
             >
-              <div
-                style={{
-                  display: "grid",
-                  gridTemplateColumns:
-                    "repeat(auto-fit, minmax(220px, 1fr))",
-                  gap: "12px",
-                }}
-              >
-                {PERMISSION_OPTIONS.map(([key, label]) => (
-                  <label
-                    key={key}
-                    className="crm-user-active-toggle"
-                  >
-                    <input
-                      type="checkbox"
-                      checked={form.permissions.includes(key)}
-                      onChange={(event) =>
-                        togglePermission(
-                          key,
-                          event.target.checked
-                        )
-                      }
-                    />
-
-                    <span>
+              <div className="crm-permission-body">
+                {recommended.length > 0 && <div className="crm-permission-legend"><span aria-hidden="true" /> Recommended for {ROLE_LABELS[form.role] || form.role}</div>}
+                <div className="crm-permission-grid">
+                  {PERMISSION_OPTIONS.map(([key, label]) => (
+                    <label key={key} className={`crm-user-active-toggle crm-permission-option${recommended.includes(key) ? " crm-permission-recommended" : ""}${form.permissions.includes(key) ? " is-selected" : ""}`}>
+                      <input type="checkbox" checked={form.permissions.includes(key)} disabled={busy} onChange={event => togglePermission(key, event.target.checked)} />
                       <strong>{label}</strong>
-                    </span>
-                  </label>
-                ))}
+                    </label>
+                  ))}
+                </div>
               </div>
             </SectionCard>
 
-            {editing && (
-              <SectionCard title="Hourly action limit" subtitle="One combined rolling 60-minute budget across controlled staff writes. Blank uses the platform limit.">
-                <label className="crm-form-field">
-                  Maximum actions per hour (platform maximum: {editing.actionQuotaCeiling})
-                  <input type="number" min="1" max={editing.actionQuotaCeiling} step="1" value={form.actionQuotaLimit} placeholder={String(editing.actionQuotaCeiling)} onChange={(event) => updateField("actionQuotaLimit", event.target.value)} />
-                </label>
-                <p>Changing the limit does not reset actions already used. Individual action caps still apply.</p>
+            {liveModules.length > 0 && (
+              <SectionCard title="Single-module access" className="crm-permission-section">
+                <div className="crm-permission-body">
+                  <div className="crm-permission-preset-grid">
+                    <label className="crm-form-field">Module<select value={presetModule} disabled={busy} onChange={e => setPresetModule(e.target.value)}><option value="">Choose module</option>{liveModules.map(key => <option key={key} value={key}>{PAGE_PERMISSION_LABELS[key]}</option>)}</select></label>
+                    {editing && <label className="crm-form-field">Stage<select value={presetStage} disabled={busy} onChange={e => setPresetStage(e.target.value)}><option value="">Choose stage</option>{APPROVAL_STAGES.map(stage => <option key={stage} value={stage}>{stage}</option>)}</select></label>}
+                    <button type="button" disabled={busy || !presetModule || (editing && !presetStage)} className="crm-button crm-button-secondary" onClick={() => { setForm(current => singleModuleDraft(current, presetModule, presetStage, Boolean(editing))); setActionOtp(""); }}>Replace draft</button>
+                  </div>
+                  {!editing && <small className="crm-permission-note">Assign approval stage after activation.</small>}
+                </div>
               </SectionCard>
             )}
-            {editing && (
-              <SectionCard title="Approval authorities" subtitle="Assign one independent stage per module. Page access and department eligibility are required. Workflow enforcement will be added separately.">
-                {Object.entries(APPROVAL_MODULE_ROLES).filter(([module, roles]) => roles.includes(form.role) && form.permissions.includes(module)).map(([module]) => (
-                  <label key={module} className="crm-form-field">
-                    {PAGE_PERMISSION_LABELS[module] || module}
-                    <select value={form.approvalAuthorities[module] || ""} onChange={(event) => setAuthority(module, event.target.value)}>
-                      <option value="">No authority</option>
-                      {APPROVAL_STAGES.map((stage) => <option key={stage} value={stage}>{stage}</option>)}
-                    </select>
-                  </label>
-                ))}
-                {!Object.entries(APPROVAL_MODULE_ROLES).some(([module, roles]) => roles.includes(form.role) && form.permissions.includes(module)) && <p>No eligible approval modules selected.</p>}
-              </SectionCard>
-            )}
-            <div className="crm-demo-notice">
-              Access is assigned per page. Django must independently
-              enforce these permissions for API requests.
-            </div>
 
-            <label className="crm-form-field">
+            {editing && (
+              <SectionCard title="Approval authorities" className="crm-permission-section">
+                <div className="crm-permission-body crm-authority-grid">
+                  {Object.entries(APPROVAL_MODULE_ROLES).filter(([module, roles]) => roles.includes(form.role) && form.permissions.includes(module)).map(([module]) => (
+                    <label key={module} className="crm-form-field crm-authority-field">
+                      <span>{PAGE_PERMISSION_LABELS[module] || module}</span>
+                      <select disabled={busy || (!approvalCoverage(module) && !form.approvalAuthorities[module])} value={form.approvalAuthorities[module] || ""} onChange={(event) => setAuthority(module, event.target.value)}>
+                        <option value="">No authority</option>
+                        {APPROVAL_STAGES.filter(stage => approvalCoverage(module) || stage === form.approvalAuthorities[module]).map((stage) => <option key={stage} value={stage}>{stage}</option>)}
+                      </select>
+                      <small>{module === "products" ? "Creation only" : approvalCoverage(module) || "Workflow pending"}</small>
+                    </label>
+                  ))}
+                  {!Object.entries(APPROVAL_MODULE_ROLES).some(([module, roles]) => roles.includes(form.role) && form.permissions.includes(module)) && <small className="crm-permission-note">No eligible modules selected.</small>}
+                </div>
+              </SectionCard>
+            )}
+            {editing && (
+              <SectionCard title="Hourly action limit" className="crm-permission-section">
+                <div className="crm-permission-body crm-permission-quota">
+                  <label className="crm-form-field">
+                    Actions per hour (max {editing.actionQuotaCeiling})
+                    <input type="number" min="1" max={editing.actionQuotaCeiling} step="1" value={form.actionQuotaLimit} placeholder={String(editing.actionQuotaCeiling)} onChange={(event) => updateField("actionQuotaLimit", event.target.value)} />
+                  </label>
+                  <small className="crm-permission-note">Blank uses platform limit; used actions do not reset.</small>
+                </div>
+              </SectionCard>
+            )}
+            <div className="crm-permission-warning">Only category creation/status and product creation have approval enforcement when enabled. Other operations may allow direct writes.</div>
+
+            <div className="crm-permission-confirm">
+            <label className="crm-form-field crm-permission-otp">
               Fresh authenticator code *
               <input type="password" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required disabled={busy} value={actionOtp} onChange={(event) => setActionOtp(event.target.value.replace(/[^0-9]/g, "").slice(0, 6))} />
-              <small>Use a new six-digit code, not the code used to sign in or a recovery code. Each code works only once.</small>
+              <small>Use a new 6-digit code.</small>
             </label>
             <div className="crm-form-actions">
               <button
@@ -700,6 +711,7 @@ function UserManagement() {
                     ? "Save permissions"
                     : "Invite staff member"}
               </button>
+            </div>
             </div>
           </form>
         </Modal>

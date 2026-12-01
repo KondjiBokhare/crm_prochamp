@@ -1,0 +1,11 @@
+.crm-product-approval-fields { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 14px; }
+.crm-product-approval-fields > *, .crm-product-approval-evidence > * { min-width: 0; }
+.crm-product-approval .crm-form-field textarea { width: 100%; resize: vertical; }
+.crm-product-approval-evidence { display: grid; gap: 12px; }
+.crm-product-approval-evidence dl { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 10px; margin: 0; }
+.crm-product-approval-evidence dl > div, .crm-product-approval-detail { padding: 12px; border: 1px solid #dbe5f1; border-radius: 9px; background: #fff; color: #202c40; overflow-wrap: anywhere; }
+.crm-product-approval-evidence dt, .crm-product-approval-detail strong { font-size: 12px; font-weight: 700; color: #52637a; }
+.crm-product-approval-evidence dd { margin: 5px 0 0; font-size: 14px; font-weight: 600; }
+.crm-product-approval-detail p { margin: 6px 0 0; font-size: 13px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 900px) { .crm-product-approval-fields, .crm-product-approval-evidence dl { grid-template-columns: repeat(2,minmax(0,1fr)); } }
+@media (max-width: 560px) { .crm-product-approval-fields, .crm-product-approval-evidence dl { grid-template-columns: minmax(0,1fr); } }

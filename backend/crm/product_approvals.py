@@ -88,6 +88,16 @@ class ProductApprovalCapabilitiesView(CategoryApprovalCapabilitiesView):
     crm_page_permission = 'products'
     policy_setting = 'PRODUCT_CREATE_APPROVAL_REQUIRED'
 
+    def get(self, request):
+        response = super().get(request)
+        if response.data['stage'] == 'MAKER':
+            response.data['categories'] = [
+                {'id': row['id'], 'name': row['name'], 'active': row['is_active']}
+                for row in Category.objects.filter(organization_id=request.user.organization_id)
+                    .order_by('name', 'pk').values('id', 'name', 'is_active')
+            ]
+        return response
+
 
 class ProductApprovalView(CategoryApprovalView):
     crm_page_permission = 'products'
