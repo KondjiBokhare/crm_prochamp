@@ -2,11 +2,13 @@
 import hashlib
 import hmac
 import re
+from datetime import timedelta
 
 import requests
 from django.conf import settings
 from django.db import connection, transaction
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from rest_framework import serializers
 from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
@@ -99,6 +101,8 @@ def start_payment(record):
                     raise CheckoutConflict('Gateway account changed; reconciliation required.')
                 return {'checkout': payment_config(existing)}
             raise CheckoutConflict('Gateway creation is unresolved. Contact support; no second gateway order was created.')
+        if allocation.created_at <= timezone.now() - timedelta(minutes=15):
+            raise CheckoutConflict('Unstarted reservation expired. Wait for reservation release.')
         attempt = RazorpayAttempt.objects.create(allocation=allocation, amount=paise(order),
             key_id=settings.RAZORPAY_KEY_ID, receipt=order.order_number, state=RazorpayAttempt.State.CREATING)
     remote = gateway('POST', 'orders', {'amount': attempt.amount, 'currency': 'INR',
@@ -218,24 +222,29 @@ class RazorpayReconcileView(APIView):
         if request.data != {}:
             raise ValidationError({'payment': 'No client payment parameters are accepted.'})
         record = owned_allocation(request, order_number)
-        attempt = get_object_or_404(RazorpayAttempt, allocation=record)
-        if attempt.key_id != settings.RAZORPAY_KEY_ID or not attempt.gateway_order_id:
-            raise CheckoutConflict('Gateway creation requires operator reconciliation.')
-        if attempt.state == RazorpayAttempt.State.PAID:
-            return Response({'paid': True, 'order': _storefront_order_payload(record.order)})
-        check_hold(record, record.order)
-        result = gateway('GET', f'orders/{attempt.gateway_order_id}/payments')
-        items = result.get('items')
-        if not isinstance(items, list) or result.get('count') != len(items) or len(items) >= 10 or any(not isinstance(p, dict) for p in items):
-            raise CheckoutConflict('Payment list requires operator reconciliation.')
-        captured = [p for p in items if p.get('status') == 'captured']
-        if len(captured) == 1:
-            payment_id = captured[0].get('id')
-            if not isinstance(payment_id, str) or not re.fullmatch(r'pay_[A-Za-z0-9]{1,64}', payment_id):
-                raise CheckoutConflict('Gateway payment identity invalid.')
-            remote = gateway('GET', f'payments/{payment_id}')
-            validate_capture(attempt, remote, payment_id)
-            return Response({'paid': True, 'order': commit_capture(record, remote, payment_id)})
-        if captured or any(p.get('status') != 'failed' for p in items):
-            raise CheckoutConflict('Payment is pending or uncertain; check status again, do not pay another order.')
-        return Response({'paid': False})
+        return Response(reconcile_payment(record))
+
+
+def reconcile_payment(record):
+    """Shared trusted reconciliation for customer and local worker."""
+    attempt = get_object_or_404(RazorpayAttempt, allocation=record)
+    if attempt.key_id != settings.RAZORPAY_KEY_ID or not attempt.gateway_order_id:
+        raise CheckoutConflict('Gateway creation requires operator reconciliation.')
+    if attempt.state == RazorpayAttempt.State.PAID:
+        return {'paid': True, 'order': _storefront_order_payload(Order.objects.get(pk=record.order_id))}
+    check_hold(record, record.order)
+    result = gateway('GET', f'orders/{attempt.gateway_order_id}/payments')
+    items = result.get('items')
+    if not isinstance(items, list) or result.get('count') != len(items) or len(items) >= 10 or any(not isinstance(p, dict) for p in items):
+        raise CheckoutConflict('Payment list requires operator reconciliation.')
+    captured = [p for p in items if p.get('status') == 'captured']
+    if len(captured) == 1:
+        payment_id = captured[0].get('id')
+        if not isinstance(payment_id, str) or not re.fullmatch(r'pay_[A-Za-z0-9]{1,64}', payment_id):
+            raise CheckoutConflict('Gateway payment identity invalid.')
+        remote = gateway('GET', f'payments/{payment_id}')
+        validate_capture(attempt, remote, payment_id)
+        return {'paid': True, 'order': commit_capture(record, remote, payment_id)}
+    if captured or any(p.get('status') != 'failed' for p in items):
+        raise CheckoutConflict('Payment is pending or uncertain; check status again, do not pay another order.')
+    return {'paid': False}

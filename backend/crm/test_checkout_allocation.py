@@ -45,7 +45,7 @@ class CheckoutFixtures:
 
 
 @skipUnless(connection.vendor == 'postgresql', 'Requires PostgreSQL checkout row locks')
-@override_settings(SECURE_CHECKOUT_ENABLED=True, CHECKOUT_RESERVATION_TEST_MODE=False, PRODUCT_CREATE_APPROVAL_REQUIRED=True, COUPON_APPROVAL_REQUIRED=True, ACTION_QUOTA_ENABLED=False)
+@override_settings(SECURE_CHECKOUT_ENABLED=True, CHECKOUT_RESERVATION_TEST_MODE=False, PRODUCT_CREATE_APPROVAL_REQUIRED=True, COUPON_APPROVAL_REQUIRED=True, ACTION_QUOTA_ENABLED=False, RAZORPAY_TEST_ENABLED=False, RAZORPAY_WEBHOOK_ENABLED=False)
 class CheckoutAllocationTests(CheckoutFixtures, APITestCase):
     def test_cod_allocates_stock_and_coupon_once_with_retry(self):
         coupon = self.coupon(); key = uuid.uuid4()
@@ -105,6 +105,9 @@ class CheckoutAllocationTests(CheckoutFixtures, APITestCase):
         coupon = self.coupon(); key = uuid.uuid4(); body = self.body(payment_method='UPI',coupon_code='SAVE',expected_total='1900.00')
         response = self.send(body,key); self.assertEqual(response.status_code,201,response.data)
         record = Allocation.objects.get(); self.assertEqual(record.state,'HELD'); self.assertEqual(record.order.status,'PENDING')
+        self.assertEqual(record.order.crm_data['paymentStatus'], 'Unpaid — local reservation test')
+        self.assertIsNotNone(record.expires_at)
+        self.assertFalse(hasattr(record, 'razorpay_attempt'))
         self.assertEqual(self.send(body).status_code,409)
         self.product.refresh_from_db(); coupon.refresh_from_db(); self.assertEqual((self.product.stock,coupon.used_count),(3,1))
         self.assertFalse(release_expired_reservation(self.org.pk,record.pk))
@@ -168,7 +171,7 @@ class CheckoutAllocationTests(CheckoutFixtures, APITestCase):
 
 
 @skipUnless(connection.vendor == 'postgresql', 'Requires PostgreSQL checkout row locks')
-@override_settings(SECURE_CHECKOUT_ENABLED=True, PRODUCT_CREATE_APPROVAL_REQUIRED=True, COUPON_APPROVAL_REQUIRED=True, ACTION_QUOTA_ENABLED=False)
+@override_settings(SECURE_CHECKOUT_ENABLED=True, PRODUCT_CREATE_APPROVAL_REQUIRED=True, COUPON_APPROVAL_REQUIRED=True, ACTION_QUOTA_ENABLED=False, CHECKOUT_RESERVATION_TEST_MODE=False, RAZORPAY_TEST_ENABLED=False, RAZORPAY_WEBHOOK_ENABLED=False)
 class CheckoutConcurrencyTests(CheckoutFixtures, TransactionTestCase):
     client_class = APIClient
 

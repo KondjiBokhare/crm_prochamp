@@ -1,6 +1,7 @@
 import uuid
 from django.db import models
 from django.conf import settings
+from django.utils import timezone
 from accounts.models import Organization
 
 
@@ -1560,3 +1561,22 @@ class RazorpayAttempt(models.Model):
     state = models.CharField(max_length=12, choices=State.choices)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+    last_checked_at = models.DateTimeField(null=True, blank=True)
+
+
+class RazorpayWebhookReceipt(models.Model):
+    """Verified test event inbox; store metadata only, never card/customer payloads."""
+    event_id = models.CharField(max_length=128, unique=True)
+    body_digest = models.CharField(max_length=64, unique=True)
+    key_id = models.CharField(max_length=100)
+    event_type = models.CharField(max_length=32)
+    gateway_order_id = models.CharField(max_length=80)
+    gateway_payment_id = models.CharField(max_length=80)
+    state = models.CharField(max_length=12, default='PENDING', choices=[
+        ('PENDING', 'Pending'), ('DONE', 'Processed'), ('REVIEW', 'Needs review')])
+    attempts = models.PositiveIntegerField(default=0)
+    next_attempt_at = models.DateTimeField(default=timezone.now)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        indexes = [models.Index(fields=['state', 'next_attempt_at'], name='crm_rzp_inbox_due_idx')]

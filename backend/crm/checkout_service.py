@@ -147,6 +147,28 @@ def release_expired_reservation(org_id, allocation_id):
     if (order.status != Order.OrderStatus.PENDING or order.crm_data.get('paymentStatus') != 'Unpaid — local reservation test'
             or hasattr(record, 'razorpay_attempt')):
         raise CheckoutConflict('Reservation requires manual reconciliation; no stock released.')
+    return _release_locked(org, record, order)
+
+
+@transaction.atomic
+def release_unstarted_gateway_reservation(org_id, allocation_id):
+    """Only an old hold with NO durable creation claim can be safely released."""
+    org = Organization.objects.select_for_update().get(pk=org_id)
+    record = Allocation.objects.select_for_update().filter(pk=allocation_id, organization=org,
+        state=Allocation.State.HELD, expires_at__isnull=True,
+        created_at__lte=timezone.now()-timedelta(minutes=15)).first()
+    if not record:
+        return False
+    order = Order.objects.select_for_update().get(pk=record.order_id, organization=org)
+    if (order.status != Order.OrderStatus.PENDING
+            or order.crm_data.get('paymentStatus') != 'Unpaid — Razorpay test reservation'
+            or hasattr(record, 'razorpay_attempt')):
+        return False
+    return _release_locked(org, record, order)
+
+
+def _release_locked(org, record, order):
+    org_id = org.pk
     lines = list(record.lines.order_by('product_id'))
     products = {p.pk: p for p in Product.objects.select_for_update().filter(organization=org, pk__in=[l.product_id for l in lines]).order_by('pk')}
     if len(products) != len(lines) or not lines:
