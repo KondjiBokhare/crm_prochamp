@@ -17,6 +17,7 @@ from .platform_mfa import (SESSION_KEY, SESSION_SECONDS, verify_platform_totp,
 
 from .models import Organization, User
 from .action_quotas import QuotaUnavailable
+from .platform_login_limits import reserve_platform_login
 from .platform_quotas import platform_quota_snapshot, platform_quota_error, reserve_platform_write
 
 
@@ -117,6 +118,9 @@ class PlatformAdminSite(AdminSite):
     def login(self, request, extra_context=None):
         if not settings.PLATFORM_ADMIN_ENABLED:
             raise Http404
+        blocked = reserve_platform_login(request)
+        if blocked is not None:
+            return blocked
         response = super().login(request, extra_context=extra_context)
         proof = getattr(request, 'platform_mfa_proof', None)
         if request.method == 'POST' and response.status_code == 302 and proof and is_platform_identity(request.user, self.expected_role):

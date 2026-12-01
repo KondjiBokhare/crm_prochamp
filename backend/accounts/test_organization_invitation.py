@@ -15,7 +15,7 @@ from .models import Organization, OrganizationAdminInvitation, User
 from .organization_invitation import issue_invitation, accept_invitation, digest_code
 
 
-@override_settings(PLATFORM_ADMIN_ENABLED=True, ACTION_QUOTA_ENABLED=False, EMAIL_PROVIDER='smtp',
+@override_settings(PLATFORM_ADMIN_ENABLED=True, ACTION_QUOTA_ENABLED=False, PLATFORM_LOGIN_LIMIT_ENABLED=False, EMAIL_PROVIDER='smtp',
                    EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend',
                    ORGANIZATION_INVITATION_URL='https://example.com/organization-admin/activate/')
 class OrganizationInvitationTests(TestCase):

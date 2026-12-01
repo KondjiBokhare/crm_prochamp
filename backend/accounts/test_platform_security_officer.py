@@ -19,7 +19,7 @@ from .platform_mfa import SECURITY_SESSION_KEY, SESSION_KEY
 from .views import issue_session_tokens
 
 
-@override_settings(PLATFORM_ADMIN_ENABLED=True, ACTION_QUOTA_ENABLED=False,
+@override_settings(PLATFORM_ADMIN_ENABLED=True, ACTION_QUOTA_ENABLED=False, PLATFORM_LOGIN_LIMIT_ENABLED=False,
                    CACHES={'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache'}})
 class PlatformSecurityOfficerTests(TestCase):
     password = 'Officer-Test-Password!9283'

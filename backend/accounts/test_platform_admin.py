@@ -18,7 +18,7 @@ from accounts.views import issue_session_tokens
 
 @override_settings(
     PLATFORM_ADMIN_ENABLED=True,
-    ACTION_QUOTA_ENABLED=False,
+    ACTION_QUOTA_ENABLED=False, PLATFORM_LOGIN_LIMIT_ENABLED=False,
     JWT_SIGNING_KEY="test-only-platform-key-not-for-production-1234567890",
     CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}},
 )

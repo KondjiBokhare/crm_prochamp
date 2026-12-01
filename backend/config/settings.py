@@ -375,6 +375,11 @@ EMERGENCY_ACTION_QUOTA_LIMIT = 25
 # Separate combined budget for authenticated platform control-plane writes.
 PLATFORM_ACTION_QUOTA_LIMIT = 25
 
+# Independent pre-authentication limits; never tied to write-quota switches.
+PLATFORM_LOGIN_LIMIT_ENABLED = True
+PLATFORM_LOGIN_ACCOUNT_LIMIT = 8
+PLATFORM_LOGIN_PEER_LIMIT = 30
+
 # HTTPS configuration for Render
 # --------------------------------------------------
 
