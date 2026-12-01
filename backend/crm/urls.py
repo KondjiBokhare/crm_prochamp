@@ -7,6 +7,8 @@ at `/api/storefront/account/` by the project URL configuration.
 from django.urls import path
 
 from . import views
+from .shipment_approvals import ShipmentCapabilitiesView, ShipmentTargetsView, ShipmentApprovalView, ShipmentDecisionView
+from .order_fulfillment_approvals import FulfillmentCapabilitiesView, FulfillmentTargetsView, FulfillmentApprovalView, FulfillmentDecisionView
 from .razorpay_service import RazorpayCapabilityView, RazorpayStartView, RazorpayVerifyView, RazorpayReconcileView
 from .coupon_approvals import CouponApprovalView, CouponApprovalDecisionView, CouponApprovalCapabilitiesView
 from .business_approvals import CategoryApprovalView, CategoryApprovalDecisionView, CategoryApprovalCapabilitiesView
@@ -16,6 +18,14 @@ from .inventory_approvals import InventoryApprovalView, InventoryApprovalDecisio
 
 # Tenant CRM: customer records, interactions, orders, campaigns, reporting.
 urlpatterns = [
+    path("approvals/shipments/capabilities/", ShipmentCapabilitiesView.as_view(), name="shipment-approval-capabilities"),
+    path("approvals/shipments/targets/", ShipmentTargetsView.as_view(), name="shipment-approval-targets"),
+    path("approvals/shipments/", ShipmentApprovalView.as_view(), name="shipment-approval-list"),
+    path("approvals/shipments/<int:pk>/decision/", ShipmentDecisionView.as_view(), name="shipment-approval-decision"),
+    path("approvals/orders/capabilities/", FulfillmentCapabilitiesView.as_view(), name="fulfillment-capabilities"),
+    path("approvals/orders/targets/", FulfillmentTargetsView.as_view(), name="fulfillment-targets"),
+    path("approvals/orders/", FulfillmentApprovalView.as_view(), name="fulfillment-approval-list"),
+    path("approvals/orders/<int:pk>/decision/", FulfillmentDecisionView.as_view(), name="fulfillment-approval-decision"),
     path("customers/", views.CustomerListCreateView.as_view(), name="customer-list-create"),
     path("customers/<int:pk>/", views.CustomerDetailView.as_view(), name="customer-detail"),
     path("customers/<int:customer_id>/profile-overview/", views.CustomerProfileOverviewView.as_view(), name="customer-profile-overview"),

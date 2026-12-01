@@ -39,6 +39,7 @@ CATEGORY_CREATE_APPROVAL_REQUIRED = True
 PRODUCT_CREATE_APPROVAL_REQUIRED = os.getenv("LOCAL_PRODUCT_CREATE_APPROVAL_REQUIRED", "false").lower() in {"true", "1", "yes"}
 COUPON_APPROVAL_REQUIRED = os.getenv("LOCAL_COUPON_APPROVAL_REQUIRED", "false").lower() in {"true", "1", "yes"}
 
+ORDER_FULFILLMENT_APPROVAL_REQUIRED = os.getenv("LOCAL_ORDER_FULFILLMENT_APPROVAL_REQUIRED", "false").lower() in {"true", "1", "yes"}
 SECURE_CHECKOUT_ENABLED = os.getenv("LOCAL_SECURE_CHECKOUT_ENABLED", "false").lower() in {"true", "1", "yes"}
 CHECKOUT_RESERVATION_TEST_MODE = os.getenv("LOCAL_CHECKOUT_RESERVATION_TEST_MODE", "false").lower() in {"true", "1", "yes"}
 
@@ -48,3 +49,5 @@ RAZORPAY_KEY_SECRET = os.getenv("RAZORPAY_KEY_SECRET", "")
 
 RAZORPAY_WEBHOOK_SECRET = os.getenv("RAZORPAY_WEBHOOK_SECRET", "")
 RAZORPAY_WEBHOOK_ENABLED = os.getenv("LOCAL_RAZORPAY_WEBHOOK_ENABLED", "false").lower() in {"true", "1", "yes"}
+
+SHIPMENT_APPROVAL_REQUIRED = os.getenv("LOCAL_SHIPMENT_APPROVAL_REQUIRED", "false").lower() in {"true", "1", "yes"}

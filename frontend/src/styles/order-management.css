@@ -1,0 +1,65 @@
+/* Orders only: leave the shared CRM card and approval styles unchanged. */
+.crm-orders-page { min-width: 0; }
+.crm-orders-view { min-width: 0; container-type: inline-size; }
+.crm-orders-page .crm-page-header { margin-bottom: 16px; }
+.crm-orders-navigation { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 16px; padding: 6px; border: 1px solid #e1e8f2; border-radius: 10px; background: #fff; }
+.crm-orders-navigation > button { display: inline-flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 8px; padding: 10px 14px; border: 1px solid transparent; border-radius: 7px; background: transparent; color: #45536a; font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; }
+.crm-orders-navigation > button[aria-pressed="true"] { background: #edf4ff; border-color: #c8dcfc; color: #155dcc; }
+.crm-orders-navigation > button:focus-visible, .crm-fulfillment-workspace button:focus-visible { outline: 2px solid #1769e0; outline-offset: 2px; }
+.crm-orders-role { font-size: 10px; text-transform: capitalize; font-weight: 600; }
+.crm-orders-readonly { color: #52637a; font-size: 12px; padding: 0 8px; }
+.crm-orders-page .crm-orders-view[hidden] { display: none !important; }
+.crm-orders-page .crm-orders-toolbar { display: grid; grid-template-columns: minmax(180px, 2fr) repeat(3, minmax(110px, 1fr)) auto; gap: 12px; align-items: end; }
+.crm-orders-page .crm-orders-toolbar .crm-search-field { min-width: 0; }
+.crm-orders-page .crm-orders-toolbar .crm-search-field input { min-width: 0; }
+.crm-orders-page .crm-orders-toolbar .crm-filter-field { display: grid; gap: 5px; width: auto; min-width: 0; }
+.crm-orders-page .crm-orders-toolbar .crm-filter-field select, .crm-orders-page .crm-orders-toolbar .crm-filter-field input { box-sizing: border-box; width: 100%; min-width: 0; }
+.crm-orders-page .crm-orders-toolbar .crm-result-count { grid-column: 1 / -1; margin: 0; padding: 0; }
+.crm-orders-page .crm-orders-table { min-width: 720px; }
+.crm-orders-page .crm-orders-table td, .crm-orders-page .crm-orders-table th { padding: 12px; }
+.crm-orders-page .crm-order-muted { font-size: 12px; line-height: 1.5; }
+.crm-orders-page .crm-order-detail-section, .crm-orders-page .crm-order-item-copy { overflow-wrap: anywhere; }
+.crm-fulfillment-workspace { min-width: 0; }
+.crm-fulfillment-workspace .crm-approval-body { gap: 16px; }
+.crm-fulfillment-columns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 16px; align-items: start; }
+.crm-fulfillment-panel { display: grid; gap: 14px; min-width: 0; padding: 14px; border: 1px solid #e1e8f2; border-radius: 10px; background: #fff; }
+.crm-fulfillment-panel h3 { margin: 0; font-size: 14px; font-weight: 800; color: #202c40; overflow-wrap: anywhere; }
+.crm-fulfillment-panel-heading, .crm-fulfillment-evidence-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.crm-fulfillment-panel-heading > span:not(.crm-status-badge) { font-size: 12px; color: #52637a; }
+.crm-fulfillment-picker { display: grid; gap: 12px; padding-bottom: 14px; border-bottom: 1px solid #e1e8f2; }
+.crm-fulfillment-search { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: end; }
+.crm-fulfillment-workspace .crm-form-field { min-width: 0; font-size: 12px; }
+.crm-fulfillment-workspace .crm-form-field input, .crm-fulfillment-workspace .crm-form-field select, .crm-fulfillment-workspace .crm-form-field textarea { box-sizing: border-box; min-height: 40px; font-size: 13px; }
+.crm-fulfillment-workspace .crm-approval-form { padding: 0; border: 0; background: transparent; gap: 14px; }
+.crm-fulfillment-workspace .crm-button { white-space: normal; }
+.crm-fulfillment-workspace .crm-approval-evidence { min-width: 0; padding: 12px; background: #f9fbfe; }
+.crm-fulfillment-facts { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
+.crm-fulfillment-facts > div { padding: 10px; border: 1px solid #e1e8f2; background: #fff; border-radius: 8px; min-width: 0; overflow-wrap: anywhere; }
+.crm-fulfillment-facts span, .crm-fulfillment-facts small { display: block; color: #52637a; font-size: 11px; }
+.crm-fulfillment-facts strong { margin: 5px 0; font-size: 14px; }
+.crm-fulfillment-transition { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: #52637a; }
+.crm-fulfillment-workspace .crm-fulfillment-queue { min-width: 340px; white-space: normal; }
+.crm-fulfillment-workspace .crm-fulfillment-items { min-width: 220px; white-space: normal; }
+.crm-fulfillment-workspace .crm-table th, .crm-fulfillment-workspace .crm-table td { padding: 10px; font-size: 12px; overflow-wrap: anywhere; vertical-align: middle; }
+.crm-fulfillment-queue small, .crm-fulfillment-items small { display: block; margin-top: 4px; color: #52637a; font-size: 11px; }
+.crm-fulfillment-queue .is-selected { background: #edf4ff; }
+.crm-fulfillment-queue .crm-status-badge { white-space: normal; }
+.crm-fulfillment-workspace .crm-approval-pagination { justify-content: space-between; }
+.crm-fulfillment-proof { display: grid; grid-template-columns: minmax(0,1fr); gap: 12px; }
+.crm-fulfillment-proof input[type="password"] { max-width: 240px; }
+.crm-fulfillment-hint { display: flex; align-items: flex-start; gap: 7px; font-size: 12px; line-height: 1.5; color: #52637a; margin: 0; }
+.crm-fulfillment-hint svg { flex-shrink: 0; }
+.crm-fulfillment-workspace button:disabled { opacity: .55; cursor: not-allowed; }
+@container (max-width: 1000px) {
+  .crm-orders-page .crm-orders-toolbar { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .crm-orders-page .crm-orders-toolbar .crm-search-field { grid-column: 1 / -1; }
+  .crm-fulfillment-columns { grid-template-columns: minmax(0,1fr); }
+}
+@container (max-width: 640px) {
+  .crm-fulfillment-workspace .crm-approval-steps { grid-template-columns: minmax(0,1fr); }
+  .crm-fulfillment-workspace .crm-approval-body, .crm-fulfillment-panel { padding: 10px; }
+  .crm-orders-page .crm-orders-toolbar { grid-template-columns: minmax(0,1fr); }
+  .crm-fulfillment-proof input[type="password"] { max-width: none; }
+}
+
+@media (max-width: 720px) { .crm-orders-navigation > button { flex: 1 1 auto; } }

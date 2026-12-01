@@ -23,8 +23,8 @@ test('replacing pages never grants a stage and removes grants outside the select
   assert.equal(result.name,'Test'); assert.deepEqual(draft.permissions,['products','coupons']);
   assert.deepEqual(replaceSuggestedPages({role:'OPERATIONS',approvalAuthorities:{}}).approvalAuthorities,{});
 });
-test('category, product, inventory and coupons have implemented stage workspaces', () => {
-  for (const role of ['OPERATIONS','SALES','SUPPORT','MARKETING','FINANCE','ANALYST','MANAGEMENT']) assert.deepEqual(eligibleLiveApprovalModules(role),['categories','products','inventory','coupons']);
+test('category, product, inventory, coupon and order fulfillment and shipment workspaces are implemented', () => {
+  for (const role of ['OPERATIONS','SALES','SUPPORT','MARKETING','FINANCE','ANALYST','MANAGEMENT']) assert.deepEqual(eligibleLiveApprovalModules(role),['categories','products','inventory','coupons','orders','shipments']);
   for (const role of ['ADMIN','CUSTOMER','PLATFORM_ADMIN','unknown']) assert.deepEqual(eligibleLiveApprovalModules(role),[]); assert.equal(approvalCoverage('coupons'),'Creation, terms and status'); assert.match(approvalCoverage('products'),/Creation, bulk, details, status/);
 });
 test('single-module preset on invite assigns only page access, never approval authority', () => {

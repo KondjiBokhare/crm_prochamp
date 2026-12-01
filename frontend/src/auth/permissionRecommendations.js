@@ -18,6 +18,8 @@ const LIVE_APPROVALS = {
   products: 'Creation, bulk, details, status and pricing; stock uses Inventory',
   inventory: 'Manual stock adjustments',
   coupons: 'Creation, terms and status',
+  orders: 'Confirmed storefront order fulfillment',
+  shipments: 'Whole-order packing and courier handover',
 };
 export function recommendedPages(role) {
   const normalized = normalizeRoleName(role);

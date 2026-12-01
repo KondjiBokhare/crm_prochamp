@@ -3565,6 +3565,10 @@ class OrderShipmentListCreateView(generics.ListCreateAPIView):
         return queryset[:500]
 
     def perform_create(self, serializer):
+        from django.conf import settings
+        from .business_approvals import ApprovalConflict
+        if getattr(settings, "SHIPMENT_APPROVAL_REQUIRED", False):
+            raise ApprovalConflict("Use the shipment approval workflow.")
         user = self.request.user
         organization = getattr(user, "organization", None)
         if not organization:
@@ -3592,6 +3596,10 @@ class OrderShipmentDetailView(generics.RetrieveUpdateAPIView):
 
 
     def perform_update(self, serializer):
+        from django.conf import settings
+        from .business_approvals import ApprovalConflict
+        if getattr(settings, "SHIPMENT_APPROVAL_REQUIRED", False):
+            raise ApprovalConflict("Use the shipment approval workflow.")
         from .checkout_service import protect_storefront_order
         protect_storefront_order(serializer.instance.order)
         protect_storefront_order(serializer.validated_data.get("order", serializer.instance.order))

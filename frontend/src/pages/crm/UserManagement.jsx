@@ -706,7 +706,7 @@ function UserManagement() {
               </SectionCard>
             )}
             {editing && crossAssignments.length > 0 && <label className="crm-cross-department-confirm"><input type="checkbox" required disabled={busy} checked={crossConfirmed} onChange={e=>{setCrossConfirmation(e.target.checked?crossKey:"");setActionOtp("");}}/><span><strong>Confirm cross-department access</strong><small>{crossAssignments.map(([module,stage])=>`${PAGE_PERMISSION_LABELS[module] || module}: ${stage}`).join(" · ")}</small></span></label>}
-            <div className="crm-permission-warning">Category, product, inventory and coupon approvals are enforced when enabled. Other modules remain pending.</div>
+            <div className="crm-permission-warning">Category, product, inventory, coupon, order fulfillment and shipment approvals are enforced when enabled. Other modules remain pending.</div>
             </>}
 
             <div className="crm-permission-confirm">

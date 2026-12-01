@@ -410,6 +410,7 @@ if os.getenv("RENDER"):
 
 # Fail closed until the order lifecycle is explicitly enabled. No live online gateway yet.
 SECURE_CHECKOUT_ENABLED = False
+ORDER_FULFILLMENT_APPROVAL_REQUIRED = False
 CHECKOUT_RESERVATION_TEST_MODE = False
 
 # Online payments disabled outside explicitly opted-in local PostgreSQL.
@@ -419,3 +420,5 @@ RAZORPAY_KEY_SECRET = ""
 
 RAZORPAY_WEBHOOK_SECRET = ""
 RAZORPAY_WEBHOOK_ENABLED = False
+
+SHIPMENT_APPROVAL_REQUIRED = False
