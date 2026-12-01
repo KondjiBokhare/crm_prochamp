@@ -58,6 +58,25 @@ class BusinessApprovalTests(APITestCase):
         response = self.decide(self.reviewer, row, 'verify')
         self.assertEqual(response.status_code, 200, response.data)
 
+    def test_workspace_capabilities_reflect_live_policy_and_authority(self):
+        url = self.url + 'capabilities/'
+        for actor, stage in ((self.maker, 'MAKER'), (self.reviewer, 'REVIEWER'), (self.approver, 'APPROVER')):
+            response = actor[1].get(url)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.data, {'enabled': True, 'stage': stage})
+        reader = self.actor('reader', None)
+        self.assertEqual(reader[1].get(url).data, {'enabled': True, 'stage': None})
+        User.objects.filter(pk=self.maker[0].pk).update(approval_authorities={})
+        self.assertEqual(self.maker[1].get(url).data, {'enabled': True, 'stage': None})
+        with override_settings(CATEGORY_CREATE_APPROVAL_REQUIRED=False):
+            self.assertEqual(self.reviewer[1].get(url).data, {'enabled': False, 'stage': None})
+
+    def test_workspace_capabilities_require_category_page_access(self):
+        url = self.url + 'capabilities/'
+        denied = self.actor('no-page', 'MAKER', crm_permissions=[])
+        self.assertEqual(denied[1].get(url).status_code, 403)
+        self.assertIn(APIClient().get(url).status_code, (401, 403))
+
     def test_three_person_approval_only_final_creates_category(self):
         row = self.proposal()
         self.assertFalse(Category.objects.exists())

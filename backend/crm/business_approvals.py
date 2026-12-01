@@ -110,6 +110,16 @@ def _validate_payload(payload, org_id):
     return data
 
 
+class CategoryApprovalCapabilitiesView(APIView):
+    """Expose server-owned policy and effective stage, including read-only staff."""
+    permission_classes = [HasCRMPagePermission]
+    crm_page_permission = MODULE
+
+    def get(self, request):
+        enabled = settings.CATEGORY_CREATE_APPROVAL_REQUIRED
+        return Response({'enabled': enabled, 'stage': _stage(request.user) if enabled else None})
+
+
 class CategoryApprovalView(APIView):
     permission_classes = [HasCRMPagePermission]
     crm_page_permission = MODULE

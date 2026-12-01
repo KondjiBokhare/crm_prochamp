@@ -42,6 +42,6 @@ MFA_ENCRYPTION_KEY = base64.urlsafe_b64encode(hashlib.sha256(b"techgear-local-to
 STAFF_TOTP_REQUIRED = True
 CUSTOMER_EMAIL_OTP_REQUIRED = True
 # Enable only for backend approval pilot until the CRM approval UI is integrated.
-CATEGORY_CREATE_APPROVAL_REQUIRED = os.getenv("LOCAL_CATEGORY_CREATE_APPROVAL_REQUIRED", "false").lower() in {"true", "1", "yes"}
+CATEGORY_CREATE_APPROVAL_REQUIRED = os.getenv("LOCAL_CATEGORY_CREATE_APPROVAL_REQUIRED", "true").lower() in {"true", "1", "yes"}
 
 ACTION_STEP_UP_REQUIRED = True

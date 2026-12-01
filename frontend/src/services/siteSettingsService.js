@@ -274,7 +274,7 @@ function unwrapCategoryList(payload) {
   return [];
 }
 
-function emitCategoriesChanged() { emit(CATEGORIES_EVENT); }
+export function emitCategoriesChanged() { emit(CATEGORIES_EVENT); }
 
 export async function createCategory(input, authenticatedRequest) {
   const name = String(input?.name || "").trim().replace(/\s+/g, " ");

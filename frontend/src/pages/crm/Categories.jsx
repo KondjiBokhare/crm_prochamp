@@ -1,14 +1,30 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Layers3, Plus, Power, Tag } from "lucide-react";
 import { createCategory, setCategoryStatus, useCategories } from "../../services/siteSettingsService";
 import { EmptyState, MetricCard, PageHeader, SectionCard, StatusBadge } from "../../components/crm/CrmUI";
 import { useAuth } from "../../context/AuthContext";
 import { crmCategoriesMode } from "../../services/crmService";
 
+import CategoryApprovalWorkspace from "../../components/crm/CategoryApprovalWorkspace";
+import { readCategoryApprovalPolicy } from "../../services/categoryApprovalService";
+
 const ICON_OPTIONS = ["laptop", "monitor", "cpu", "circuit", "memory", "drive", "fan", "zap", "package", "keyboard", "mouse", "wifi", "printer", "gamepad"];
 
 function Categories() {
-  const { authenticatedRequest } = useAuth();
+  const { authenticatedRequest, user } = useAuth();
+  const [policyRecord, setPolicyRecord] = useState(null);
+  const policy = policyRecord?.owner === user?.id ? policyRecord?.value : null;
+  const [policyError, setPolicyError] = useState("");
+  const [policyRefresh, setPolicyRefresh] = useState(0);
+  useEffect(() => {
+    if (crmCategoriesMode !== "api") return;
+    let active = true;
+    setPolicyError("");
+    readCategoryApprovalPolicy(authenticatedRequest).then(value => { if (active) setPolicyRecord({owner: user?.id, value}); })
+      .catch(err => { if (active) { setPolicyRecord(null); setPolicyError(err.message); } });
+    return () => { active = false; };
+  }, [authenticatedRequest, user?.id, policyRefresh]);
+  const directCreate = crmCategoriesMode === "mock" || policy?.enabled === false;
   const categories = useCategories({ includeInactive: true, authenticatedRequest });
   const [name, setName] = useState("");
   const [iconKey, setIconKey] = useState("package");
@@ -18,6 +34,7 @@ function Categories() {
 
   async function handleCreate(event) {
     event.preventDefault();
+    if (!directCreate) return;
     setError("");
     setNotice("");
     try {
@@ -52,13 +69,17 @@ function Categories() {
         <MetricCard label="Inactive categories" value={categories.length - activeCount} note="Hidden from storefront menu" tone="orange" />
         <MetricCard label="Category source" value="Shared" note="Product forms and storefront use the same list" tone="purple" />
       </div>
-      <SectionCard title="Add a category" subtitle="Create the category before selecting it while adding a product.">
+      {crmCategoriesMode === "api" && !policy && <div className="crm-error-banner" role="status">{policyError || "Checking category approval policy…"} <button type="button" className="crm-button crm-button-secondary" onClick={() => setPolicyRefresh(v => v+1)}>Retry policy check</button></div>}
+      {policy?.enabled && policy.stage && <CategoryApprovalWorkspace key={`${user?.id}:${policy.stage}`} stage={policy.stage} request={authenticatedRequest} iconOptions={ICON_OPTIONS} onPolicyRefresh={() => setPolicyRefresh(v => v+1)}/>}
+      {policy?.enabled && !policy.stage && <SectionCard title="Read-only category creation" subtitle="Your account has no Maker, Reviewer or Approver authority for categories. Contact your Organization Admin."/>}
+      {policy?.enabled && <p className="crm-demo-notice">Approval currently covers category creation only. Category activation/deactivation is still a direct operation; its approval workflow is pending.</p>}
+      {directCreate && <SectionCard title="Add a category" subtitle="Create the category before selecting it while adding a product.">
         <form className="crm-category-create-form" onSubmit={handleCreate}>
           <label className="crm-form-field"><span>Category name *</span><input required maxLength={60} value={name} onChange={(event) => setName(event.target.value)} placeholder="e.g. Webcams" /></label>
           <label className="crm-form-field"><span>Navigation icon</span><select value={iconKey} onChange={(event) => setIconKey(event.target.value)}>{ICON_OPTIONS.map((icon) => <option key={icon} value={icon}>{icon}</option>)}</select></label>
           <button className="crm-button crm-button-primary" type="submit"><Plus size={15}/> Add category</button>
         </form>
-      </SectionCard>
+      </SectionCard>}
       <SectionCard title="Existing categories" subtitle="Deactivate categories to hide them from customers. Existing products are not deleted." action={<span className="crm-result-count">{categories.length} categories</span>}>
         {categories.length === 0 ? <EmptyState title="No categories yet" message="Add a category to start managing your catalogue." /> : (
           <div className="crm-table-wrap"><table className="crm-table"><thead><tr><th>Category</th><th>Slug / ID</th><th>Status</th><th>Action</th></tr></thead><tbody>

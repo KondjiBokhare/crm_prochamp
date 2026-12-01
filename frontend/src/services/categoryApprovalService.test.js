@@ -1,0 +1,25 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readCategoryApprovalPolicy, listCategoryApprovals, submitCategoryApproval, allowedCategoryDecisions, decideCategoryApproval } from "./categoryApprovalService.js";
+
+test("policy must explicitly come from backend; malformed policy fails closed", async () => {
+  assert.deepEqual(await readCategoryApprovalPolicy(async path => {assert.equal(path, "/api/crm/approvals/categories/capabilities/"); return {enabled: true, stage: "MAKER"};}), {enabled: true, stage: "MAKER"});
+  await assert.rejects(readCategoryApprovalPolicy(async () => ({})));
+  await assert.rejects(readCategoryApprovalPolicy(async () => {throw new Error("offline");}));
+});
+test("queue pagination uses fixed local API path", async () => {
+  await listCategoryApprovals(async path => {assert.equal(path, "/api/crm/approvals/categories/?page=2"); return {results: []};}, 2);
+});
+test("maker sends only category proposal and OTP header option", async () => {
+  await submitCategoryApproval(async (path, options) => {assert.equal(path, "/api/crm/approvals/categories/"); assert.deepEqual(options, {method:"POST", body:{payload:{name:"Webcams",iconKey:"package",active:true},reason:"Needed"},actionOtp:"123456"});}, {name:" Webcams ",iconKey:"package",reason:" Needed ",otp:"123456"});
+});
+test("only the matching stage can decide", () => {
+  assert.deepEqual(allowedCategoryDecisions("REVIEWER","PENDING_REVIEW"),["verify","reject"]);
+  assert.deepEqual(allowedCategoryDecisions("APPROVER","PENDING_APPROVAL"),["approve","reject"]);
+  for (const status of ["PENDING_REVIEW","PENDING_APPROVAL","APPLIED","REJECTED"]) assert.deepEqual(allowedCategoryDecisions("MAKER",status),[]);
+  assert.deepEqual(allowedCategoryDecisions("APPROVER","PENDING_REVIEW"),[]);
+  assert.throws(()=>decideCategoryApproval(()=>assert.fail(),{id:3,status:"PENDING_REVIEW"},"APPROVER","approve","note","123456"));
+});
+test("final decision targets approval endpoint, never direct creation", async () => {
+  await decideCategoryApproval(async(path,opts)=>{assert.equal(path,"/api/crm/approvals/categories/7/decision/");assert.deepEqual(opts,{method:"POST",body:{decision:"approve",note:"Checked"},actionOtp:"123456"});}, {id:7,status:"PENDING_APPROVAL"},"APPROVER","approve"," Checked ","123456");
+});
