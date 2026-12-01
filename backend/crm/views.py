@@ -1221,6 +1221,11 @@ class ProductDetailView(generics.RetrieveUpdateAPIView):
 
         return _public_product_queryset(self.request)
 
+    def update(self, request, *args, **kwargs):
+        from .product_approvals import require_product_creation_workflow
+        require_product_creation_workflow()
+        return super().update(request, *args, **kwargs)
+
     def perform_update(self, serializer):
         previous_stock = serializer.instance.stock
         product = serializer.save()
@@ -1240,6 +1245,8 @@ class ProductStatusView(APIView):
     permission_classes = [HasCRMPagePermission]
 
     def patch(self, request, pk):
+        from .product_approvals import require_product_creation_workflow
+        require_product_creation_workflow()
         organization = _require_organization(request)
         product = get_object_or_404(Product.objects.select_related("category"), pk=pk, organization=organization)
         next_status = request.data.get("status")

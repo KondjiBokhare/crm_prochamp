@@ -20,8 +20,9 @@ export function productProposal(form) {
   if (highlights.length > 20 || tags.length > 20) throw new Error("Use at most 20 highlights and 20 tags.");
   return {name: form.name.trim(), sku: form.sku.trim(), brand: form.brand.trim(), category_id, subcategory: form.subcategory.trim(), price: form.price.trim(), mrp: form.mrp.trim() || null, stock, status: form.status, images, short_description: form.short_description.trim(), specs: form.specs.trim(), highlights, tags};
 }
-export function submitProductApproval(request, payload, reason, otp, idempotencyKey) {
-  return request(BASE, {method: "POST", body: {payload, reason: reason.trim()}, actionOtp: otp, idempotencyKey});
+export function submitProductApproval(request, payload, reason, otp, idempotencyKey, action="CREATE") {
+  if (!Object.hasOwn(productActions,action)) throw new Error("Unsupported product operation.");
+  return request(BASE, {method: "POST", body: {...(action==="CREATE"?{}:{action}), payload, reason: reason.trim()}, actionOtp: otp, idempotencyKey});
 }
 export function allowedProductDecisions(stage, status) {
   if (stage === "REVIEWER" && status === "PENDING_REVIEW") return ["verify", "reject"];
@@ -31,4 +32,40 @@ export function allowedProductDecisions(stage, status) {
 export function decideProductApproval(request, row, stage, decision, note, otp, idempotencyKey) {
   if (!allowedProductDecisions(stage, row.status).includes(decision)) throw new Error("Decision is not available for this stage.");
   return request(`${BASE}${encodeURIComponent(row.id)}/decision/`, {method: "POST", body: {decision, note: note.trim()}, actionOtp: otp, idempotencyKey});
+}
+
+export const productActions = {CREATE: "Create product", UPDATE_DETAILS: "Edit product details", SET_STATUS: "Change product status"};
+export async function readProductChangeTarget(request, id) {
+  const pk = Number(id);
+  if (!Number.isSafeInteger(pk) || pk <= 0) throw new Error("Select a valid product.");
+  const data = await request(`/api/crm/products/${pk}/`);
+  if (Number(data?.id) !== pk || typeof data.updatedAt !== "string" || !Number.isFinite(Date.parse(data.updatedAt))) throw new Error("Product version could not be verified.");
+  return data;
+}
+export function productDetailsForm(product, categories) {
+  const join = value => Array.isArray(value) ? value.join("\n") : "";
+  return {name:product.name || "", brand:product.brand || "", category_id:String(categories.find(c=>c.name===product.category)?.id || ""), subcategory:product.subcategory || "", short_description:product.shortDescription || "", specs:product.specs || "", images:join(product.images), highlights:join(product.highlights), tags:join(product.tags), status:product.status};
+}
+export function productChangeProposal(action, product, original, form) {
+  const target = {product_id:Number(product.id), expected_updated_at:product.updatedAt};
+  if (action === "SET_STATUS") {
+    if (!["Draft","Active","Inactive"].includes(form.status) || form.status === product.status) throw new Error("Select a different product status.");
+    return {...target, status:form.status};
+  }
+  if (action !== "UPDATE_DETAILS") throw new Error("Unsupported product operation.");
+  const changes = {};
+  for (const field of ["name","brand","subcategory","short_description","specs"]) if(form[field]!==original[field]) changes[field]=form[field].trim();
+  if(form.category_id!==original.category_id) {
+    const id=Number(form.category_id);
+    if(!Number.isSafeInteger(id)||id<=0) throw new Error("Select a valid category.");
+    changes.category_id=id;
+  }
+  for(const field of ["images","highlights","tags"]) if(form[field]!==original[field]) {
+    const values=lines(form[field]);
+    if(values.length>(field==="images"?5:20)) throw new Error(`Too many ${field}.`);
+    if(field==="images" && values.some(v=>{try{const u=new URL(v);return !["http:","https:"].includes(u.protocol)||!!u.username||!!u.password;}catch{return true;}})) throw new Error("Use HTTP(S) image URLs without credentials.");
+    changes[field]=values;
+  }
+  if (!Object.keys(changes).length) throw new Error("Change at least one product detail.");
+  return {...target, changes};
 }

@@ -42,12 +42,12 @@ class ProductApprovalTests(APITestCase):
         return dict({'name': 'Gaming GPU', 'sku': 'TG-GPU-001', 'brand': 'Demo', 'category_id': self.category.pk,
                      'price': '19999.50', 'mrp': '21999.00', 'stock': 4, 'status': 'Active'}, **changes)
 
-    def submit(self, actor=None, payload=None, code=None, key=None):
+    def submit(self, actor=None, payload=None, code=None, key=None, action="CREATE"):
         actor = actor or self.maker
         headers = {'HTTP_X_ACTION_OTP': pyotp.TOTP(actor[2]).now() if code is None else code}
         if key:
             headers['HTTP_IDEMPOTENCY_KEY'] = str(key)
-        return actor[1].post(self.url, {'payload': self.payload() if payload is None else payload,
+        return actor[1].post(self.url, {'action': action, 'payload': self.payload() if payload is None else payload,
                                        'reason': 'Catalog expansion'}, format='json', **headers)
 
     def decide(self, actor, pk, decision, note='Evidence checked', key=None, code=None):
@@ -214,3 +214,108 @@ class ProductApprovalTests(APITestCase):
         self.assertEqual({row["id"] for row in data["categories"]}, {self.category.pk, inactive.pk})
         self.assertFalse(next(row["active"] for row in data["categories"] if row["id"] == inactive.pk))
         self.assertNotIn("categories", self.reviewer[1].get(self.url + "capabilities/").data)
+
+    def existing(self, **changes):
+        return Product.objects.create(**dict(dict(organization=self.org, category=self.category, name='Existing GPU',
+            sku='TG-EXISTING', brand='Demo', price='5000.00', stock=3, status='Active'), **changes))
+
+    def change_payload(self, product, **changes):
+        return dict(product_id=product.pk, expected_updated_at=product.updated_at.isoformat(), **changes)
+
+    def test_product_details_are_only_applied_after_independent_approval(self):
+        product = self.existing()
+        response = self.submit(action='UPDATE_DETAILS', payload=self.change_payload(product, changes={'name': 'Revised GPU', 'tags': ['gpu']}))
+        self.assertEqual(response.status_code, 201, response.data)
+        pk = response.data['id']
+        self.assertEqual(response.data['payload']['before'], {'name': 'Existing GPU', 'tags': []})
+        self.assertEqual(self.approver[1].get(self.url).data['count'], 0)
+        product.refresh_from_db(); self.assertEqual(product.name, 'Existing GPU')
+        self.verify(pk)
+        product.refresh_from_db(); self.assertEqual(product.name, 'Existing GPU')
+        final = self.decide(self.approver, pk, 'approve')
+        self.assertEqual(final.status_code, 200, final.data)
+        product.refresh_from_db()
+        self.assertEqual((product.name, product.tags, str(product.price), product.stock, product.sku), ('Revised GPU', ['gpu'], '5000.00', 3, 'TG-EXISTING'))
+        self.assertEqual(final.data['result_id'], product.pk)
+        self.assertEqual(AuditLog.objects.filter(entity_type='Product').count(), 1)
+
+    def test_product_status_applied_only_after_final_approval_and_replayed_safely(self):
+        product = self.existing()
+        response = self.submit(action='SET_STATUS', payload=self.change_payload(product, status='Inactive'))
+        self.assertEqual(response.status_code, 201, response.data)
+        pk = response.data['id']; self.verify(pk)
+        product.refresh_from_db(); self.assertEqual(product.status, 'Active')
+        key = uuid.uuid4()
+        final = self.decide(self.approver, pk, 'approve', key=key)
+        self.assertEqual(final.status_code, 200, final.data)
+        repeated = self.decide(self.approver, pk, 'approve', key=key, code='')
+        self.assertEqual(repeated.status_code, 200, repeated.data)
+        self.assertEqual(repeated['Idempotency-Replayed'], 'true')
+        product.refresh_from_db(); self.assertEqual(product.status, 'Inactive')
+        self.assertEqual(AuditLog.objects.filter(entity_type='Product').count(), 1)
+        self.assertFalse(StockMovement.objects.exists())
+
+    def test_direct_edit_put_patch_and_status_are_blocked(self):
+        product = self.existing()
+        for actor in (self.maker, self.reviewer, self.approver):
+            for method in (actor[1].patch, actor[1].put):
+                self.assertEqual(method(f'{self.direct}{product.pk}/', {'name':'Bypass'}, format='json').status_code, 409)
+            self.assertEqual(actor[1].patch(f'{self.direct}{product.pk}/status/', {'status':'Inactive'}, format='json').status_code, 409)
+        product.refresh_from_db(); self.assertEqual((product.name, product.status), ('Existing GPU','Active'))
+
+    def test_edit_rejects_price_stock_sku_rating_status_and_tenant_injection(self):
+        product = self.existing()
+        for field,value in [('price','1'),('mrp','1'),('stock',999),('sku','NEW'),('rating',5),('status','Inactive'),('organization_id',self.other.pk)]:
+            # Distinct fresh test actor; the shared OTP replay guard is retained.
+            actor = self.actor(f'bad-{field}', 'MAKER')
+            result = self.submit(actor, action='UPDATE_DETAILS', payload=self.change_payload(product, changes={field:value}))
+            self.assertEqual(result.status_code, 400, result.data)
+        self.assertFalse(Approval.objects.exists())
+
+    def test_cross_tenant_and_inactive_category_activation_rejected(self):
+        foreign_category = Category.objects.create(organization=self.other, name='Foreign')
+        foreign = self.existing(organization=self.other, category=foreign_category)
+        result = self.submit(action='SET_STATUS', payload=self.change_payload(foreign, status='Inactive'))
+        self.assertEqual(result.status_code, 409, result.data)
+        category = Category.objects.create(organization=self.org, name='Hidden', is_active=False)
+        product = self.existing(category=category, status='Draft')
+        actor = self.actor('other-maker','MAKER')
+        result = self.submit(actor, action='SET_STATUS', payload=self.change_payload(product, status='Active'))
+        self.assertEqual(result.status_code, 409, result.data)
+        self.assertFalse(Approval.objects.exists())
+
+    def test_stale_client_version_and_stale_final_snapshot_rejected(self):
+        product = self.existing()
+        stale = self.change_payload(product, changes={'brand':'New brand'})
+        product.stock = 4; product.save(update_fields=['stock','updated_at'])
+        result = self.submit(action='UPDATE_DETAILS', payload=stale)
+        self.assertEqual(result.status_code, 409, result.data)
+        actor = self.actor('fresh-maker','MAKER')
+        result = self.submit(actor, action='UPDATE_DETAILS', payload=self.change_payload(product, changes={'brand':'New brand'}))
+        self.assertEqual(result.status_code, 201, result.data)
+        pk=result.data['id']; self.verify(pk)
+        product.name = 'Changed externally'; product.save(update_fields=['name','updated_at'])
+        final=self.decide(self.approver, pk, 'approve')
+        self.assertEqual(final.status_code, 409, final.data)
+        product.refresh_from_db(); self.assertEqual(product.brand, 'Demo')
+
+    def test_duplicate_change_and_final_rejection(self):
+        product = self.existing()
+        result = self.submit(action='SET_STATUS', payload=self.change_payload(product,status='Inactive'))
+        self.assertEqual(result.status_code, 201, result.data)
+        actor=self.actor('second-change-maker','MAKER')
+        duplicate=self.submit(actor, action='UPDATE_DETAILS', payload=self.change_payload(product,changes={'name':'New'}))
+        self.assertEqual(duplicate.status_code,409,duplicate.data)
+        pk=result.data['id']; self.verify(pk)
+        self.assertEqual(self.decide(self.approver,pk,'reject').status_code,200)
+        product.refresh_from_db(); self.assertEqual(product.status,'Active')
+
+    def test_change_audit_failure_rolls_back(self):
+        product=self.existing()
+        response=self.submit(action='UPDATE_DETAILS',payload=self.change_payload(product,changes={'brand':'New'}))
+        self.assertEqual(response.status_code,201,response.data)
+        pk=response.data['id'];self.verify(pk)
+        with patch('crm.product_approvals.create_audit_log', side_effect=RuntimeError('Audit unavailable')):
+            with self.assertRaises(RuntimeError): self.decide(self.approver,pk,'approve',key=uuid.uuid4())
+        product.refresh_from_db();self.assertEqual(product.brand,'Demo')
+        self.assertEqual(Approval.objects.get(pk=pk).status,'PENDING_APPROVAL')

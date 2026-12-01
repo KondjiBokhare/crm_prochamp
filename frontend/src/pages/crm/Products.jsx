@@ -610,7 +610,7 @@ async function handleBulkImport(event) {
       {notice && <div className="crm-success-banner" role="status">{notice}</div>}
       {error && !showEditor && <div className="crm-error-banner" role="alert">{error}</div>}
 
-      {approvalPanel}
+      {typeof approvalPanel === "function" ? approvalPanel(products) : approvalPanel}
       <div className="crm-metrics-grid crm-product-metrics">
         <MetricCard label="Catalogue products" value={metrics.total} note="All statuses" tone="blue" />
         <MetricCard label="Active products" value={metrics.active} note="Visible in storefront" tone="green" />
@@ -745,7 +745,7 @@ function ProductApprovalPage() {
   useEffect(()=>{let active=true; setError(""); readProductApprovalPolicy(authenticatedRequest).then(data=>{if(active)setPolicy(data);}).catch(err=>{if(active){setPolicy(null);setError(err.message || "Policy unavailable.");}}); return()=>{active=false;};},[authenticatedRequest,version]);
   const refreshPolicy = useCallback(()=>setVersion(v=>v+1),[]);
   const refreshCatalogue = useCallback(()=>setCatalogueVersion(v=>v+1),[]);
-  const panel = policy?.enabled && policy.stage ? <ProductApprovalWorkspace key={policy.stage} stage={policy.stage} categories={policy.categories || []} request={authenticatedRequest} onApplied={refreshCatalogue} onPolicyRefresh={refreshPolicy}/> : <div className="crm-error-banner" role="status">{error || (!policy ? "Checking product approval policy…" : !policy.enabled ? "Product approval policy is disabled. Enable the local policy to submit proposals." : "Read-only access: no product approval authority assigned.")} <button type="button" className="crm-button crm-button-secondary" onClick={refreshPolicy}>Retry policy check</button></div>;
+  const panel = policy?.enabled && policy.stage ? (products => <ProductApprovalWorkspace key={policy.stage} stage={policy.stage} products={products} categories={policy.categories || []} request={authenticatedRequest} onApplied={refreshCatalogue} onPolicyRefresh={refreshPolicy}/>) : <div className="crm-error-banner" role="status">{error || (!policy ? "Checking product approval policy…" : !policy.enabled ? "Product approval policy is disabled. Enable the local policy to submit proposals." : "Read-only access: no product approval authority assigned.")} <button type="button" className="crm-button crm-button-secondary" onClick={refreshPolicy}>Retry policy check</button></div>;
   return <ProductManagement readOnly approvalPanel={panel} approvalRefresh={catalogueVersion}/>;
 }
 export default function Products() { return useProductApi ? <ProductApprovalPage/> : <ProductManagement/>; }

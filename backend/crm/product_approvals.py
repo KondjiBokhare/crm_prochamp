@@ -1,9 +1,10 @@
 """Product creation adapter for the shared three-person approval workflow.
 
-Only validated, immutable product proposals may reach this executor. Product
-modification, status transitions and approved bulk imports are separate adapters.
+Only validated, immutable product proposals may reach this executor.
+Prices, SKU changes, stock adjustments and bulk imports remain separate workflows.
 """
 from decimal import Decimal
+from django.utils.dateparse import parse_datetime
 from urllib.parse import urlsplit
 
 from django.conf import settings
@@ -12,16 +13,19 @@ from rest_framework import serializers
 from rest_framework.exceptions import ValidationError
 
 from .business_approvals import (
-    ACTION, ApprovalConflict, ApprovalDecisionMixin, CategoryApprovalCapabilitiesView,
+    ACTION, STATUS_ACTION, ApprovalConflict, ApprovalDecisionMixin, CategoryApprovalCapabilitiesView,
     CategoryApprovalView, StrictSerializer,
 )
 from .models import Category, Product, StockMovement
 from .services import create_audit_log
 
 
+EDIT_ACTION = 'UPDATE_DETAILS'
+
+
 def require_product_creation_workflow():
     if settings.PRODUCT_CREATE_APPROVAL_REQUIRED:
-        raise ApprovalConflict('Product creation requires independent approval. Use /api/crm/approvals/products/. Bulk creation approval is not available yet.')
+        raise ApprovalConflict('Product changes require independent approval. Use /api/crm/approvals/products/. Bulk creation, price and stock approval are not available yet.')
 
 
 class ProductImageURL(serializers.URLField):
@@ -59,15 +63,72 @@ class ProductCreationPayload(StrictSerializer):
         return attrs
 
 
+class ProductDetailsChanges(StrictSerializer):
+    name = serializers.CharField(max_length=200, required=False)
+    brand = serializers.CharField(max_length=120, required=False)
+    category_id = serializers.IntegerField(min_value=1, required=False)
+    subcategory = serializers.CharField(max_length=120, allow_blank=True, required=False)
+    images = serializers.ListField(child=ProductImageURL(max_length=2048), max_length=5, required=False)
+    short_description = serializers.CharField(max_length=4000, allow_blank=True, required=False)
+    specs = serializers.CharField(max_length=8000, allow_blank=True, required=False)
+    highlights = serializers.ListField(child=serializers.CharField(max_length=300), max_length=20, required=False)
+    tags = serializers.ListField(child=serializers.CharField(max_length=80), max_length=20, required=False)
+
+    def validate(self, attrs):
+        if not attrs:
+            raise ValidationError({'changes': 'At least one changed field is required.'})
+        return attrs
+
+
+class ProductChangeTarget(StrictSerializer):
+    product_id = serializers.IntegerField(min_value=1)
+    expected_updated_at = serializers.DateTimeField()
+
+
+class ProductDetailsProposal(ProductChangeTarget):
+    changes = ProductDetailsChanges()
+
+
+class ProductStatusProposal(ProductChangeTarget):
+    status = serializers.ChoiceField(choices=Product.ProductStatus.choices)
+
+
 class SubmitProductProposal(StrictSerializer):
-    action = serializers.ChoiceField(choices=(ACTION,), default=ACTION)
+    action = serializers.ChoiceField(choices=(ACTION, EDIT_ACTION, STATUS_ACTION), default=ACTION)
     payload = serializers.DictField()
     reason = serializers.CharField(max_length=500)
 
-    def validate_payload(self, payload):
-        serializer = ProductCreationPayload(data=payload)
+    def validate(self, attrs):
+        cls = {ACTION: ProductCreationPayload, EDIT_ACTION: ProductDetailsProposal,
+               STATUS_ACTION: ProductStatusProposal}[attrs['action']]
+        serializer = cls(data=attrs['payload'])
         serializer.is_valid(raise_exception=True)
-        return dict(serializer.validated_data)
+        data = dict(serializer.validated_data)
+        if 'expected_updated_at' in data:
+            data['expected_updated_at'] = data['expected_updated_at'].isoformat()
+        attrs['payload'] = data
+        return attrs
+
+
+def _product_change_snapshot(action, submitted, org_id):
+    product = Product.objects.select_for_update().filter(pk=submitted['product_id'], organization_id=org_id).first()
+    if not product or product.updated_at != parse_datetime(submitted['expected_updated_at']):
+        raise ApprovalConflict('Product unavailable or changed. Refresh and submit a new proposal.')
+    changes = dict(submitted['changes']) if action == EDIT_ACTION else {'status': submitted['status']}
+    before = {field: getattr(product, field) for field in changes}
+    changes = {field: value for field, value in changes.items() if before[field] != value}
+    if not changes:
+        raise ValidationError({'changes': 'Requested values must differ from current values.'})
+    before = {field: before[field] for field in changes}
+    category = Category.objects.select_for_update().filter(
+        pk=changes.get('category_id', product.category_id), organization_id=org_id).first()
+    if not category or (changes.get('status', product.status) == Product.ProductStatus.ACTIVE and not category.is_active):
+        raise ApprovalConflict('Product requires an available category; active products require an active category.')
+    snapshot = {'product_id': product.pk, 'name': product.name, 'sku': product.sku,
+                'expected_updated_at': product.updated_at.isoformat(), 'before': before, 'changes': changes,
+                'category_id': category.pk, 'category_name': category.name,
+                'category_updated_at': category.updated_at.isoformat()}
+    return product, snapshot
 
 
 def _validated_product(payload, org_id):
@@ -102,20 +163,41 @@ class ProductApprovalCapabilitiesView(CategoryApprovalCapabilitiesView):
 class ProductApprovalView(CategoryApprovalView):
     crm_page_permission = 'products'
     policy_setting = 'PRODUCT_CREATE_APPROVAL_REQUIRED'
-    actions = (ACTION,)
+    actions = (ACTION, EDIT_ACTION, STATUS_ACTION)
     submit_serializer = SubmitProductProposal
     label = 'product'
 
     def prepare_payload(self, action, submitted, org_id):
+        if action != ACTION:
+            return _product_change_snapshot(action, submitted, org_id)[1]
         data, category = _validated_product(submitted, org_id)
         return {**data, 'category_name': category.name, 'category_updated_at': category.updated_at.isoformat()}
 
     def check_duplicate(self, candidates, action, payload):
+        if action != ACTION:
+            if candidates.filter(action__in=(EDIT_ACTION, STATUS_ACTION), payload__product_id=payload['product_id']).exists():
+                raise ApprovalConflict('A live change proposal already exists for this product.')
+            return
         if candidates.filter(action=ACTION, payload__sku__iexact=payload['sku']).exists():
             raise ApprovalConflict('A live product proposal already exists for this SKU.')
 
     def validate_execution(self, row, org_id):
         payload = dict(row.payload)
+        if row.action != ACTION:
+            submitted = {'product_id': payload['product_id'], 'expected_updated_at': payload['expected_updated_at']}
+            if row.action == EDIT_ACTION:
+                submitted['changes'] = payload['changes']
+            else:
+                submitted['status'] = payload['changes']['status']
+            cls = ProductDetailsProposal if row.action == EDIT_ACTION else ProductStatusProposal
+            serializer = cls(data=submitted)
+            serializer.is_valid(raise_exception=True)
+            data = dict(serializer.validated_data)
+            data['expected_updated_at'] = data['expected_updated_at'].isoformat()
+            product, snapshot = _product_change_snapshot(row.action, data, org_id)
+            if snapshot != payload:
+                raise ApprovalConflict('Product or category changed since submission. Create a fresh proposal.')
+            return product
         name = payload.pop('category_name', None)
         updated_at = payload.pop('category_updated_at', None)
         data, category = _validated_product(payload, org_id)
@@ -124,6 +206,15 @@ class ProductApprovalView(CategoryApprovalView):
         return data
 
     def apply_operation(self, row, org, actor, validated):
+        if row.action != ACTION:
+            product = validated
+            changes = row.payload['changes']
+            for field, value in changes.items():
+                setattr(product, field, value)
+            product.save(update_fields=[*changes, 'updated_at'])
+            create_audit_log(org, actor, 'UPDATE', 'Product', product.pk,
+                f'Changed {", ".join(sorted(changes))} through approval request #{row.pk}.')
+            return product.pk
         try:
             with transaction.atomic():
                 product = Product.objects.create(organization=org, **validated)
