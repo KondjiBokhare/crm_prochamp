@@ -477,3 +477,18 @@ class TemporaryAdminGrant(models.Model):
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=['organization'], condition=models.Q(status__in=['PENDING_APPROVAL', 'ACTIVE']), name='one_open_temporary_admin_grant')]
+
+
+class PlatformOperatorRecovery(models.Model):
+    """Trusted-console containment and independently verified credential rotation."""
+    target = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='platform_operator_recoveries')
+    target_role = models.CharField(max_length=32)
+    locked_at = models.DateTimeField()
+    reason = models.CharField(max_length=500)
+    containment_summary = models.JSONField(default=dict)
+    reviewer = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name='+')
+    review_note = models.CharField(max_length=500, blank=True)
+    recovered_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['target'], condition=models.Q(recovered_at__isnull=True), name='one_open_platform_operator_recovery')]
