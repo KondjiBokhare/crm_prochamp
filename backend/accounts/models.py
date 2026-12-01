@@ -416,3 +416,23 @@ class StaffAccessRollback(models.Model):
     class Meta:
         constraints = [models.UniqueConstraint(fields=['change'], condition=models.Q(status='PENDING_APPROVAL'), name='one_pending_staff_rollback'),
                        models.UniqueConstraint(fields=['change'], condition=models.Q(status='APPROVED'), name='one_applied_staff_rollback')]
+
+
+class StaffAccountRemediation(models.Model):
+    """Independent suspension of an account linked to an accepted suspect invitation."""
+    incident = models.ForeignKey(PrivilegedAccountIncident, on_delete=models.PROTECT)
+    invitation = models.ForeignKey(StaffInvitation, on_delete=models.PROTECT)
+    target = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='+')
+    requested_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='+')
+    requested_at = models.DateTimeField(auto_now_add=True)
+    request_note = models.CharField(max_length=500)
+    target_role = models.CharField(max_length=32)
+    target_email = models.EmailField()
+    status = models.CharField(max_length=24, default='PENDING_APPROVAL')
+    decided_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name='+')
+    decided_at = models.DateTimeField(null=True, blank=True)
+    decision_note = models.CharField(max_length=500, blank=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['invitation'], condition=models.Q(status='PENDING_APPROVAL'), name='one_pending_staff_remediation'),
+                       models.UniqueConstraint(fields=['invitation'], condition=models.Q(status='APPROVED'), name='one_applied_staff_remediation')]

@@ -64,7 +64,9 @@ class PlatformAdminSite(AdminSite):
         from .privileged_unlock import unlock_view
         from .incident_investigation import investigation_view
         from .permission_rollback import rollback_view
-        return [path("permission-rollback/", self.admin_view(rollback_view(self)), name="permission_rollback"),
+        from .staff_remediation import remediation_view
+        return [path("staff-remediation/", self.admin_view(remediation_view(self)), name="staff_remediation"),
+                path("permission-rollback/", self.admin_view(rollback_view(self)), name="permission_rollback"),
                 path("investigation/", self.admin_view(investigation_view(self)), name="incident_investigation"),
                 path("incidents/", self.admin_view(incident_view(self)), name="privileged_incidents"),
                 path("credential-recovery/", self.admin_view(credentials_view(self)), name="privileged_credentials"),
