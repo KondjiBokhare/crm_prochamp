@@ -1,5 +1,6 @@
 """Explicit containment and recovery from a private trusted interactive console."""
 import sys
+from datetime import timedelta
 from getpass import getpass
 
 import pyotp
@@ -10,7 +11,7 @@ from django.utils import timezone
 from accounts.mfa_service import cipher, password_digest
 from accounts.models import PlatformOperatorRecovery, TotpDevice, User
 from accounts.platform_operator_recovery import (RecoveryError, complete, contain, eligible,
-                                                  opposite, validate_new_password)
+                                                  new_authenticator_counter, opposite, validate_new_password)
 
 
 class Command(BaseCommand):
@@ -68,9 +69,20 @@ class Command(BaseCommand):
             self.stdout.write('PRIVATE: recovered operator only — add a new time-based authenticator entry using this setup key:')
             self.stdout.write(secret)
             self.stdout.write('Never copy the key into logs, screenshots or chat. Setup expires in five minutes.')
-            self.stdout.write('STEP 4/4 — Both people: have your separate authenticator entries open. Use newly refreshed six-digit codes, not near expiry. The reviewer uses the EXISTING entry; the recovered operator uses the NEW entry. Enter both promptly.')
+            self.stdout.write('STEP 4/4 — Verify the NEW authenticator first. Use the entry just created for the recovered account, not the reviewer entry or a previous failed setup.')
+            for attempt in range(3):
+                new_otp = getpass('Recovered operator: new authenticator code: ')
+                now = timezone.now()
+                if not started <= now < started + timedelta(minutes=5):
+                    raise RecoveryError('Authenticator setup expired; start again.')
+                if new_authenticator_counter(secret, new_otp, now) is not None:
+                    self.stdout.write('New authenticator code verified locally. Account is STILL locked until independent approval succeeds.')
+                    break
+                if attempt == 2:
+                    raise RecoveryError('Incorrect new authenticator code after three attempts; start again.')
+                self.stdout.write('Code did not match. Check the new setup key, Time based mode and automatic phone/computer time. Wait for a fresh code. Same setup remains valid within five minutes.')
+            self.stdout.write('Independent reviewer: use your EXISTING authenticator entry and enter a fresh code promptly. Both codes will be checked again before any account change.')
             reviewer_otp = getpass('Independent reviewer: own fresh authenticator code: ')
-            new_otp = getpass('Recovered operator: new authenticator code: ')
             item = complete(item.pk, reviewer.pk, reviewer_password, reviewer_otp,
                             new_password, secret, new_otp, review_note, expected_digest, started)
             self.stdout.write(self.style.SUCCESS(f'Recovery #{item.pk} completed. Old sessions revoked. Fresh login required.'))

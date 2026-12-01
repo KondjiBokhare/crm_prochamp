@@ -96,6 +96,16 @@ def validate_new_password(target, password):
         raise RecoveryError('; '.join(exc.messages)) from exc
 
 
+def new_authenticator_counter(secret, otp, now):
+    """Check a proposed setup code without persisting or granting access."""
+    if not isinstance(otp, str) or len(otp) != 6 or not otp.isascii() or not otp.isdigit():
+        return None
+    totp = pyotp.TOTP(secret)
+    counter = int(now.timestamp()) // totp.interval
+    return next((step for step in (counter, counter-1, counter+1)
+                 if constant_time_compare(totp.generate_otp(step), otp)), None)
+
+
 def complete(recovery_id, reviewer_id, reviewer_password, reviewer_otp, new_password,
              new_secret, new_otp, review_note, expected_digest, setup_started):
     """Rotate both credentials and release containment only after independent proof.
@@ -126,12 +136,7 @@ def complete(recovery_id, reviewer_id, reviewer_password, reviewer_otp, new_pass
         old = TotpDevice.objects.filter(user=target).first()
         if old and constant_time_compare(box.decrypt(old.encrypted_secret.encode()).decode(), new_secret):
             raise RecoveryError('A different authenticator is required.')
-        if not isinstance(new_otp, str) or len(new_otp) != 6 or not new_otp.isascii() or not new_otp.isdigit():
-            raise RecoveryError('Incorrect new authenticator code.')
-        totp = pyotp.TOTP(new_secret)
-        counter = int(now.timestamp()) // totp.interval
-        valid = next((step for step in (counter, counter-1, counter+1)
-                      if constant_time_compare(totp.generate_otp(step), new_otp)), None)
+        valid = new_authenticator_counter(new_secret, new_otp, now)
         if valid is None:
             raise RecoveryError('Incorrect new authenticator code.')
         if not check_password(reviewer_password, reviewer.password):

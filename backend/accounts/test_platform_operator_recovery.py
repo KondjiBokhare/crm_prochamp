@@ -168,14 +168,50 @@ class PlatformOperatorRecoveryTests(TestCase):
              patch(f'{module}.sys.stdout.isatty', return_value=True), \
              patch('builtins.input', side_effect=['Independent verification', 'RECOVER']), \
              patch(f'{module}.pyotp.random_base32', return_value=self.new_seed), \
-             patch(f'{module}.getpass', side_effect=[self.replacement, self.replacement, self.password, reviewer_code, new_code]) as prompts:
+             patch(f'{module}.getpass', side_effect=[self.replacement, self.replacement, self.password, new_code, reviewer_code]) as prompts:
             output = StringIO()
             call_command('recover_platform_operator', 'recover', email=self.admin.email,
                          reviewer_email=self.officer.email, stdout=output)
         self.assertEqual([call.args[0] for call in prompts.call_args_list], [
             'Recovered operator: new password: ', 'Confirm new password: ',
-            'Independent reviewer: own password: ', 'Independent reviewer: own fresh authenticator code: ',
-            'Recovered operator: new authenticator code: '])
+            'Independent reviewer: own password: ', 'Recovered operator: new authenticator code: ',
+            'Independent reviewer: own fresh authenticator code: '])
         self.assertIn('STEP 4/4', output.getvalue())
         item.refresh_from_db()
         self.assertIsNotNone(item.recovered_at)
+
+    def test_console_retries_new_code_before_reviewer_otp(self):
+        from io import StringIO
+        item = contain(self.admin.pk, 'Test setup retry')
+        module = 'accounts.management.commands.recover_platform_operator'
+        with patch(f'{module}.sys.stdin.isatty', return_value=True), \
+             patch(f'{module}.sys.stdout.isatty', return_value=True), \
+             patch('builtins.input', side_effect=['Independent verification', 'RECOVER']), \
+             patch(f'{module}.pyotp.random_base32', return_value=self.new_seed), \
+             patch(f'{module}.getpass', side_effect=[self.replacement, self.replacement, self.password, 'bad', pyotp.TOTP(self.new_seed).now(), pyotp.TOTP(self.seeds[self.officer.pk]).now()]):
+            output = StringIO()
+            call_command('recover_platform_operator', 'recover', email=self.admin.email,
+                         reviewer_email=self.officer.email, stdout=output)
+        self.assertIn('Code did not match', output.getvalue())
+        self.assertIn('Account is STILL locked', output.getvalue())
+        item.refresh_from_db()
+        self.assertIsNotNone(item.recovered_at)
+
+    def test_console_three_bad_new_codes_preserve_lock_and_reviewer_counter(self):
+        from io import StringIO
+        item = contain(self.admin.pk, 'Test exhausted setup retry')
+        module = 'accounts.management.commands.recover_platform_operator'
+        with patch(f'{module}.sys.stdin.isatty', return_value=True), \
+             patch(f'{module}.sys.stdout.isatty', return_value=True), \
+             patch('builtins.input', side_effect=['Independent verification', 'RECOVER']), \
+             patch(f'{module}.pyotp.random_base32', return_value=self.new_seed), \
+             patch(f'{module}.getpass', side_effect=[self.replacement, self.replacement, self.password, 'bad', 'bad', 'bad']) as prompts:
+            with self.assertRaisesMessage(CommandError, 'after three attempts'):
+                call_command('recover_platform_operator', 'recover', email=self.admin.email,
+                             reviewer_email=self.officer.email, stdout=StringIO(), stderr=StringIO())
+        self.assertEqual(prompts.call_count, 6)
+        item.refresh_from_db(); self.admin.refresh_from_db()
+        self.assertIsNone(item.recovered_at)
+        self.assertIsNotNone(self.admin.security_locked_at)
+        self.assertTrue(self.admin.check_password(self.password))
+        self.assertEqual(TotpDevice.objects.get(user=self.officer).last_counter, -1)
