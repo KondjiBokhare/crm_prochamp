@@ -8,6 +8,7 @@ from django.urls import path
 
 from . import views
 from .business_approvals import CategoryApprovalView, CategoryApprovalDecisionView, CategoryApprovalCapabilitiesView
+from .product_approvals import ProductApprovalView, ProductApprovalDecisionView, ProductApprovalCapabilitiesView
 
 
 # Tenant CRM: customer records, interactions, orders, campaigns, reporting.
@@ -41,6 +42,9 @@ urlpatterns = [
     path("approvals/categories/<int:pk>/decision/", CategoryApprovalDecisionView.as_view(), name="category-approval-decision"),
     path("categories/", views.CategoryListCreateView.as_view(), name="category-list-create"),
     path("categories/<int:pk>/status/", views.CategoryStatusView.as_view(), name="category-status"),
+    path("approvals/products/capabilities/", ProductApprovalCapabilitiesView.as_view(), name="product-approval-capabilities"),
+    path("approvals/products/", ProductApprovalView.as_view(), name="product-approval-list"),
+    path("approvals/products/<int:pk>/decision/", ProductApprovalDecisionView.as_view(), name="product-approval-decision"),
     path("products/", views.ProductListCreateView.as_view(), name="product-list-create"),
     path("products/<int:pk>/", views.ProductDetailView.as_view(), name="product-detail"),
     path("products/<int:pk>/status/", views.ProductStatusView.as_view(), name="product-status"),

@@ -1,4 +1,4 @@
-"""Allowlisted category creation and activation/deactivation proposals.
+"""Allowlisted business proposals; category operations are the first adapter.
 
 All state transitions and their audit records commit together. A reviewer never
 executes a write. Final approval must revalidate the proposal and live grants.
@@ -41,8 +41,19 @@ def require_category_workflow():
 
 class StrictSerializer(serializers.Serializer):
     def to_internal_value(self, data):
-        if not isinstance(data, dict) or set(data) - set(self.fields):
-            raise ValidationError('Unexpected input fields.')
+        if not isinstance(data, dict):
+            raise ValidationError({
+                'non_field_errors': ['Expected an object.']
+            })
+
+        unknown_fields = set(data) - set(self.fields)
+
+        if unknown_fields:
+            raise ValidationError({
+                field: ['Unexpected input field.']
+                for field in sorted(unknown_fields)
+            })
+
         return super().to_internal_value(data)
 
 
@@ -76,20 +87,20 @@ class Decision(StrictSerializer):
     note = serializers.CharField(max_length=500)
 
 
-def _eligible(user, org_id, stage):
+def _eligible(user, org_id, stage, module=MODULE):
     return bool(user and not user.security_locked_at and not user.security_recovery_approver
-                and has_approval_authority(user, organization_id=org_id, module=MODULE, stage=stage))
+                and has_approval_authority(user, organization_id=org_id, module=module, stage=stage))
 
 
-def _stage(user):
+def _stage(user, module=MODULE):
     if user.security_locked_at or user.security_recovery_approver:
         return None
-    return effective_authorities(user).get(MODULE)
+    return effective_authorities(user).get(module)
 
 
-def _live_actor(request, users, org_id, stage):
+def _live_actor(request, users, org_id, stage, module=MODULE):
     actor = users.get(request.user.pk)
-    if not _eligible(actor, org_id, stage):
+    if not _eligible(actor, org_id, stage, module):
         raise PermissionDenied('Live approval authority is required.')
     auth = request.auth if isinstance(request.auth, dict) else {}
     if not auth.get('sid') or not AuthSession.objects.filter(
@@ -104,8 +115,8 @@ def _users(*ids):
     return {u.pk: u for u in User.objects.select_for_update().filter(pk__in=[i for i in ids if i]).order_by('pk')}
 
 
-def _scope(request):
-    return Approval.objects.filter(organization_id=request.user.organization_id, module=MODULE, action__in=(ACTION, STATUS_ACTION))
+def _scope(request, module=MODULE, actions=(ACTION, STATUS_ACTION)):
+    return Approval.objects.filter(organization_id=request.user.organization_id, module=module, action__in=actions)
 
 
 def _output(row):
@@ -158,12 +169,12 @@ def _receipt_response(receipt):
                     headers={'Idempotency-Replayed': 'true'})
 
 
-def _replay(request, stage, identity):
+def _replay(request, stage, identity, module=MODULE):
     if identity is None:
         return None
     with transaction.atomic():
         org = Organization.objects.select_for_update().get(pk=request.user.organization_id)
-        actor = _live_actor(request, _users(request.user.pk), org.pk, stage)
+        actor = _live_actor(request, _users(request.user.pk), org.pk, stage, module)
         receipt = find_receipt(org.pk, actor.pk, identity)
         if receipt:
             return _receipt_response(receipt)
@@ -174,15 +185,55 @@ class CategoryApprovalCapabilitiesView(APIView):
     """Expose server-owned policy and effective stage, including read-only staff."""
     permission_classes = [HasCRMPagePermission]
     crm_page_permission = MODULE
+    policy_setting = "CATEGORY_CREATE_APPROVAL_REQUIRED"
 
     def get(self, request):
-        enabled = settings.CATEGORY_CREATE_APPROVAL_REQUIRED
-        return Response({'enabled': enabled, 'stage': _stage(request.user) if enabled else None})
+        enabled = getattr(settings, self.policy_setting)
+        return Response({'enabled': enabled, 'stage': _stage(request.user, self.crm_page_permission) if enabled else None})
 
 
 class CategoryApprovalView(APIView):
     permission_classes = [HasCRMPagePermission]
     crm_page_permission = MODULE
+    policy_setting = 'CATEGORY_CREATE_APPROVAL_REQUIRED'
+    actions = (ACTION, STATUS_ACTION)
+    submit_serializer = SubmitProposal
+    label = 'category'
+
+    def stage(self, request):
+        return _stage(request.user, self.crm_page_permission)
+
+    def scope(self, request):
+        return _scope(request, self.crm_page_permission, self.actions)
+
+    def prepare_payload(self, action, submitted, org_id):
+        return _validate_payload(submitted, org_id) if action == ACTION else _status_snapshot(submitted, org_id)
+
+    def check_duplicate(self, candidates, action, payload):
+        if action == ACTION and candidates.filter(action=ACTION, payload__name__iexact=payload['name']).exists():
+            raise ApprovalConflict('A live proposal already exists for this category name.')
+        if action == STATUS_ACTION and candidates.filter(action=STATUS_ACTION, payload__category_id=payload['category_id']).exists():
+            raise ApprovalConflict('A live status proposal already exists for this category.')
+
+    def validate_execution(self, row, org_id):
+        return _validate_payload(row.payload, org_id) if row.action == ACTION else _validate_status_snapshot(row.payload, org_id)
+
+    def apply_operation(self, row, org, actor, validated):
+        if row.action == ACTION:
+            try:
+                with transaction.atomic():
+                    category = Category.objects.create(organization=org, name=validated['name'], icon_key=validated['iconKey'], is_active=validated['active'])
+            except IntegrityError:
+                raise ApprovalConflict('Category creation conflicts with existing data.') from None
+            create_audit_log(org, actor, 'CREATE', 'Category', category.pk, f'Created through approval request #{row.pk}.')
+        else:
+            category = validated
+            before = category.is_active
+            category.is_active = row.payload['active']
+            category.save(update_fields=['is_active', 'updated_at'])
+            create_audit_log(org, actor, 'UPDATE', 'Category', category.pk,
+                f'Status changed {before} -> {category.is_active} through approval request #{row.pk}.')
+        return category.pk
 
     def handle_exception(self, exc):
         if isinstance(exc, OperationalError) and is_sqlite_write_contention(exc):
@@ -191,15 +242,15 @@ class CategoryApprovalView(APIView):
         return super().handle_exception(exc)
 
     def initial(self, request, *args, **kwargs):
-        if not settings.CATEGORY_CREATE_APPROVAL_REQUIRED:
+        if not getattr(settings, self.policy_setting):
             raise NotFound()
         super().initial(request, *args, **kwargs)
-        if not _stage(request.user):
-            raise PermissionDenied('Category approval authority is required.')
+        if not self.stage(request):
+            raise PermissionDenied(f'{self.label.capitalize()} approval authority is required.')
 
     def get(self, request):
-        stage = _stage(request.user)
-        rows = _scope(request)
+        stage = self.stage(request)
+        rows = self.scope(request)
         if stage == 'MAKER':
             rows = rows.filter(maker=request.user)
         elif stage == 'REVIEWER':
@@ -214,46 +265,43 @@ class CategoryApprovalView(APIView):
         return paginator.get_paginated_response([_output(row) for row in page])
 
     def post(self, request):
-        if _stage(request.user) != 'MAKER':
+        if self.stage(request) != 'MAKER':
             raise PermissionDenied('Only a Maker may submit a proposal.')
-        serializer = SubmitProposal(data=request.data)
+        serializer = self.submit_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        identity = request_identity(request, 'categories:MAKER:submit', serializer.validated_data)
-        replay = _replay(request, 'MAKER', identity)
+        identity = request_identity(request, f'{self.crm_page_permission}:MAKER:submit', serializer.validated_data)
+        replay = _replay(request, 'MAKER', identity, self.crm_page_permission)
         if replay is not None:
             return replay
-        denied = require_action_mfa(request, 'category-proposal-submit', force=True)
+        denied = require_action_mfa(request, f'{self.label}-proposal-submit', force=True)
         if denied is not None:
             return denied
         with transaction.atomic():
             org = Organization.objects.select_for_update().get(pk=request.user.organization_id)
-            actor = _live_actor(request, _users(request.user.pk), org.pk, 'MAKER')
+            actor = _live_actor(request, _users(request.user.pk), org.pk, 'MAKER', self.crm_page_permission)
             receipt = find_receipt(org.pk, actor.pk, identity)
             if receipt:
                 return _receipt_response(receipt)
             action = serializer.validated_data['action']
             submitted = serializer.validated_data['payload']
-            payload = _validate_payload(submitted, org.pk) if action == ACTION else _status_snapshot(submitted, org.pk)
+            payload = self.prepare_payload(action, submitted, org.pk)
             now = timezone.now()
             # Serialized by the tenant lock; case-insensitive duplicate pending names.
-            candidates = _scope(request).filter(status__in=[Approval.Status.PENDING_REVIEW, Approval.Status.PENDING_APPROVAL], expires_at__gt=now)
-            if action == ACTION and candidates.filter(action=ACTION, payload__name__iexact=payload['name']).exists():
-                raise ApprovalConflict('A live proposal already exists for this category name.')
-            if action == STATUS_ACTION and candidates.filter(action=STATUS_ACTION, payload__category_id=payload['category_id']).exists():
-                raise ApprovalConflict('A live status proposal already exists for this category.')
-            row = Approval.objects.create(organization=org, module=MODULE, action=action,
+            candidates = self.scope(request).filter(status__in=[Approval.Status.PENDING_REVIEW, Approval.Status.PENDING_APPROVAL], expires_at__gt=now)
+            self.check_duplicate(candidates, action, payload)
+            row = Approval.objects.create(organization=org, module=self.crm_page_permission, action=action,
                 payload=payload, maker=actor, maker_reason=serializer.validated_data['reason'], expires_at=now + timedelta(hours=24))
-            _audit(row, actor, f'Maker submitted category {action} proposal.', 'CREATE')
+            _audit(row, actor, f'Maker submitted {self.label} {action} proposal.', 'CREATE')
             record_receipt(org.pk, actor.pk, identity, row, 201)
         return Response(_output(row), status=201)
 
 
-class CategoryApprovalDecisionView(CategoryApprovalView):
+class ApprovalDecisionMixin:
     def get(self, request, pk):
         raise NotFound()
 
     def post(self, request, pk):
-        stage = _stage(request.user)
+        stage = self.stage(request)
         if stage not in ('REVIEWER', 'APPROVER'):
             raise PermissionDenied('Only a Reviewer or Approver may decide.')
         serializer = Decision(data=request.data)
@@ -261,15 +309,15 @@ class CategoryApprovalDecisionView(CategoryApprovalView):
         decision, note = serializer.validated_data['decision'], serializer.validated_data['note']
         if decision not in ({'verify', 'reject'} if stage == 'REVIEWER' else {'approve', 'reject'}):
             raise ValidationError('Decision is not available for this stage.')
-        identity = request_identity(request, f'categories:{stage}:decision:{pk}', serializer.validated_data)
-        replay = _replay(request, stage, identity)
+        identity = request_identity(request, f'{self.crm_page_permission}:{stage}:decision:{pk}', serializer.validated_data)
+        replay = _replay(request, stage, identity, self.crm_page_permission)
         if replay is not None:
             return replay
         # Avoid disclosing other tenant IDs or unverified proposals to approvers.
         expected = Approval.Status.PENDING_REVIEW if stage == 'REVIEWER' else Approval.Status.PENDING_APPROVAL
-        if not _scope(request).filter(pk=pk, status=expected).exists():
+        if not self.scope(request).filter(pk=pk, status=expected).exists():
             raise NotFound()
-        denied = require_action_mfa(request, 'category-proposal-decision', force=True)
+        denied = require_action_mfa(request, f'{self.label}-proposal-decision', force=True)
         if denied is not None:
             return denied
         with transaction.atomic():
@@ -277,25 +325,22 @@ class CategoryApprovalDecisionView(CategoryApprovalView):
             # Check a previously committed identical operation before testing the old stage.
             receipt = find_receipt(org.pk, request.user.pk, identity)
             if receipt:
-                _live_actor(request, _users(request.user.pk), org.pk, stage)
+                _live_actor(request, _users(request.user.pk), org.pk, stage, self.crm_page_permission)
                 return _receipt_response(receipt)
-            row = _scope(request).select_for_update().filter(pk=pk).first()
+            row = self.scope(request).select_for_update().filter(pk=pk).first()
             if not row or row.status != expected or row.expires_at <= timezone.now():
                 raise ApprovalConflict()
             users = _users(request.user.pk, row.maker_id, row.reviewer_id)
-            actor = _live_actor(request, users, org.pk, stage)
+            actor = _live_actor(request, users, org.pk, stage, self.crm_page_permission)
             if actor.pk in (row.maker_id, row.reviewer_id):
                 raise PermissionDenied('Each stage requires a different person.')
             now = timezone.now()
             if decision != 'reject':
-                if not _eligible(users.get(row.maker_id), org.pk, 'MAKER'):
+                if not _eligible(users.get(row.maker_id), org.pk, 'MAKER', self.crm_page_permission):
                     raise ApprovalConflict('Maker authority is no longer valid.')
-                if stage == 'APPROVER' and not _eligible(users.get(row.reviewer_id), org.pk, 'REVIEWER'):
+                if stage == 'APPROVER' and not _eligible(users.get(row.reviewer_id), org.pk, 'REVIEWER', self.crm_page_permission):
                     raise ApprovalConflict('Reviewer authority is no longer valid.')
-                if row.action == ACTION:
-                    payload = _validate_payload(row.payload, org.pk)
-                else:
-                    category = _validate_status_snapshot(row.payload, org.pk)
+                validated = self.validate_execution(row, org.pk)
             if stage == 'REVIEWER':
                 row.reviewer, row.review_note, row.reviewed_at = actor, note, now
                 row.status = Approval.Status.REJECTED if decision == 'reject' else Approval.Status.PENDING_APPROVAL
@@ -306,22 +351,14 @@ class CategoryApprovalDecisionView(CategoryApprovalView):
                 if decision == 'reject':
                     row.status = Approval.Status.REJECTED
                 else:
-                    if row.action == ACTION:
-                        try:
-                            with transaction.atomic():
-                                category = Category.objects.create(organization=org, name=payload['name'], icon_key=payload['iconKey'], is_active=payload['active'])
-                        except IntegrityError:
-                            raise ApprovalConflict('Category creation conflicts with existing data.') from None
-                        create_audit_log(org, actor, 'CREATE', 'Category', category.pk, f'Created through approval request #{row.pk}.')
-                    else:
-                        before = category.is_active
-                        category.is_active = row.payload['active']
-                        category.save(update_fields=['is_active', 'updated_at'])
-                        create_audit_log(org, actor, 'UPDATE', 'Category', category.pk,
-                            f'Status changed {before} -> {category.is_active} through approval request #{row.pk}.')
-                    row.result_id, row.status = category.pk, Approval.Status.APPLIED
+                    row.result_id = self.apply_operation(row, org, actor, validated)
+                    row.status = Approval.Status.APPLIED
                     transaction.on_commit(lambda: invalidate_storefront_cache(org.pk), robust=True)
             row.save()
             _audit(row, actor, f'{stage} decision: {decision}.')
             record_receipt(org.pk, actor.pk, identity, row, 200)
         return Response(_output(row))
+
+
+class CategoryApprovalDecisionView(ApprovalDecisionMixin, CategoryApprovalView):
+    pass

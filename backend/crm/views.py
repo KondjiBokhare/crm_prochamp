@@ -1179,6 +1179,8 @@ class ProductListCreateView(generics.ListCreateAPIView):
         invalidate_storefront_cache(organization.pk)
 
     def create(self, request, *args, **kwargs):
+        from .product_approvals import require_product_creation_workflow
+        require_product_creation_workflow()
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 

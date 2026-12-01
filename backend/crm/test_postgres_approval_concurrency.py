@@ -16,7 +16,7 @@ from accounts.action_mfa import require_action_mfa
 from accounts.mfa_service import cipher
 from accounts.models import Organization, TotpDevice, User
 from accounts.views import issue_session_tokens
-from .models import ApprovalActionReceipt, AuditLog, BusinessApprovalRequest as Approval, Category
+from .models import ApprovalActionReceipt, AuditLog, BusinessApprovalRequest as Approval, Category, Product, StockMovement
 
 
 @skipUnless(connection.vendor == 'postgresql', 'Requires real PostgreSQL row locks')
@@ -29,9 +29,9 @@ class PostgresApprovalConcurrencyTests(TransactionTestCase):
         cache.clear()
         self.org = Organization.objects.create(name='Concurrency tenant')
 
-    def actor(self, name, stage):
+    def actor(self, name, stage, module='categories'):
         user = User.objects.create_user(email=f'{name}@example.com', organization=self.org,
-            role='OPERATIONS', crm_permissions=['categories'], approval_authorities={'categories': stage})
+            role='OPERATIONS', crm_permissions=[module], approval_authorities={module: stage})
         secret = pyotp.random_base32()
         TotpDevice.objects.create(user=user, confirmed_at=timezone.now(),
             encrypted_secret=cipher().encrypt(secret.encode()).decode())
@@ -95,3 +95,39 @@ class PostgresApprovalConcurrencyTests(TransactionTestCase):
         self.assertEqual(ApprovalActionReceipt.objects.count(), 3)
         self.assertEqual(AuditLog.objects.filter(entity_type='BusinessApprovalRequest').count(), 3)
         self.assertEqual(AuditLog.objects.filter(entity_type='Category').count(), 1)
+
+    @override_settings(PRODUCT_CREATE_APPROVAL_REQUIRED=True)
+    def test_two_makers_cannot_submit_same_product_sku(self):
+        url = '/api/crm/approvals/products/'
+        category = Category.objects.create(organization=self.org, name='Hardware')
+        actors = [self.actor('product-maker-a', 'MAKER', 'products'), self.actor('product-maker-b', 'MAKER', 'products')]
+        calls = [(actor, url, {'payload': {'name': 'GPU', 'sku': sku, 'brand': 'Demo',
+                    'category_id': category.pk, 'price': '5000', 'stock': 3}, 'reason': 'Concurrent product'}, uuid.uuid4())
+                 for actor, sku in zip(actors, ['TG-GPU', 'tg-gpu'])]
+        self.assertEqual(self.race(calls), [201, 409])
+        self.assertEqual(Approval.objects.filter(module='products').count(), 1)
+        self.assertEqual(ApprovalActionReceipt.objects.count(), 1)
+        self.assertFalse(Product.objects.exists())
+        self.assertFalse(StockMovement.objects.exists())
+
+    @override_settings(PRODUCT_CREATE_APPROVAL_REQUIRED=True)
+    def test_two_approvers_cannot_create_same_product_and_opening_stock_twice(self):
+        url = '/api/crm/approvals/products/'
+        category = Category.objects.create(organization=self.org, name='Hardware')
+        maker = self.actor('product-maker', 'MAKER', 'products')
+        reviewer = self.actor('product-reviewer', 'REVIEWER', 'products')
+        approvers = [self.actor('product-approver-a', 'APPROVER', 'products'), self.actor('product-approver-b', 'APPROVER', 'products')]
+        created = self.post(maker, url, {'payload': {'name': 'GPU', 'sku': 'TG-GPU', 'brand': 'Demo',
+                            'category_id': category.pk, 'price': '5000', 'stock': 3}, 'reason': 'Catalog'}, uuid.uuid4())
+        self.assertEqual(created.status_code, 201, created.data)
+        decision_url = f'{url}{created.data["id"]}/decision/'
+        verified = self.post(reviewer, decision_url, {'decision': 'verify', 'note': 'Verified'}, uuid.uuid4())
+        self.assertEqual(verified.status_code, 200, verified.data)
+        calls = [(actor, decision_url, {'decision': 'approve', 'note': 'Approved'}, uuid.uuid4()) for actor in approvers]
+        self.assertEqual(self.race(calls), [200, 409])
+        self.assertEqual(Approval.objects.get(module='products').status, Approval.Status.APPLIED)
+        self.assertEqual(Product.objects.count(), 1)
+        self.assertEqual(StockMovement.objects.count(), 1)
+        self.assertEqual(StockMovement.objects.get().quantity_delta, 3)
+        self.assertEqual(ApprovalActionReceipt.objects.count(), 3)
+        self.assertEqual(AuditLog.objects.filter(entity_type='Product').count(), 1)

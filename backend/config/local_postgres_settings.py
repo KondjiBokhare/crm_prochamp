@@ -35,3 +35,5 @@ MEDIA_ROOT = BASE_DIR / 'media' / 'local-postgres'  # noqa: F405
 ACTION_QUOTA_REDIS_URL = 'redis://127.0.0.1:6380/0'
 ACTION_QUOTA_KEY_PREFIX = 'techgear:local-postgres:action-quota:v1'
 CATEGORY_CREATE_APPROVAL_REQUIRED = True
+# Enable the backend-only product pilot explicitly until the UI is integrated.
+PRODUCT_CREATE_APPROVAL_REQUIRED = os.getenv("LOCAL_PRODUCT_CREATE_APPROVAL_REQUIRED", "false").lower() in {"true", "1", "yes"}
