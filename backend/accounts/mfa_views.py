@@ -14,7 +14,8 @@ def verify_mfa_login(request):
         return begin_replacement(request.data.get('challenge'))
     if request.data.get('replacement_email') is True or request.data.get('replacement_totp') is True:
         return complete_replacement(request.data.get('challenge'), request.data.get('code'),
-                                    email_stage=request.data.get('replacement_email') is True)
+                                    email_stage=request.data.get('replacement_email') is True,
+                                    new_password=request.data.get('new_password'))
     if request.data.get('recovery_email') is True:
         from .account_recovery import verify_recovery_email
         return verify_recovery_email(request.data.get('challenge'), request.data.get('code'))

@@ -1,7 +1,7 @@
 {% extends 'admin/base_site.html' %}
 {% block content %}
 <h1>Suspicious staff account remediation</h1>
-<p>Accepted invitations are investigation leads, not proof of wrongdoing. Suspension preserves the account and its history; no tenant unlock or automatic restoration is available.</p>
+<p>Accepted invitations are investigation leads, not proof of wrongdoing. Suspension preserves the account and its history; no tenant unlock or automatic restoration is available. Independent restoration after incident resolution is a separate workflow.</p>
 {% if error %}<p class="errornote">{{ error }}</p>{% endif %}
 {% if not reviewer %}
 <h2>Confirmed active incidents</h2>

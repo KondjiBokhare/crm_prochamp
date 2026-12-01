@@ -326,6 +326,7 @@ class AccountSecurityLock(models.Model):
     alert_sent = models.BooleanField(default=False)
     unlock_alert_sent = models.BooleanField(default=False)
     requires_authenticator_reset = models.BooleanField(default=False)
+    requires_password_reset = models.BooleanField(default=False)
     authenticator_reset_at = models.DateTimeField(null=True, blank=True)
     revision = models.PositiveIntegerField(default=1)
     history = models.JSONField(default=list, editable=False)
@@ -436,3 +437,21 @@ class StaffAccountRemediation(models.Model):
     class Meta:
         constraints = [models.UniqueConstraint(fields=['invitation'], condition=models.Q(status='PENDING_APPROVAL'), name='one_pending_staff_remediation'),
                        models.UniqueConstraint(fields=['invitation'], condition=models.Q(status='APPROVED'), name='one_applied_staff_remediation')]
+
+
+class StaffAccountRestoration(models.Model):
+    """Independent transfer from inactive suspension to restricted credential recovery."""
+    remediation = models.ForeignKey(StaffAccountRemediation, on_delete=models.PROTECT, related_name='restorations')
+    requested_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='+')
+    requested_at = models.DateTimeField(auto_now_add=True)
+    request_note = models.CharField(max_length=500)
+    account_digest = models.CharField(max_length=64, editable=False)
+    status = models.CharField(max_length=24, default='PENDING_APPROVAL')
+    decided_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='+', null=True, blank=True)
+    decided_at = models.DateTimeField(null=True, blank=True)
+    decision_note = models.CharField(max_length=500, blank=True)
+    recovery_lock = models.OneToOneField(AccountSecurityLock, on_delete=models.PROTECT, null=True, blank=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['remediation'], condition=models.Q(status='PENDING_APPROVAL'), name='one_pending_staff_restoration'),
+                       models.UniqueConstraint(fields=['remediation'], condition=models.Q(status='APPROVED'), name='one_applied_staff_restoration')]

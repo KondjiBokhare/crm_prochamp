@@ -5,10 +5,14 @@ from datetime import timedelta
 from types import SimpleNamespace
 
 import pyotp
+from django.contrib.auth.hashers import check_password
+from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import ValidationError
 from cryptography.fernet import InvalidToken
 from django.db import transaction
 from django.utils import timezone
 from django.utils.crypto import constant_time_compare
+from django.views.decorators.debug import sensitive_variables
 
 from .account_recovery import eligible, active_incident, request_eligible, mailbox_digest, deliver_recovery_email
 from .mfa_enrollment import new_email_code
@@ -104,8 +108,9 @@ def begin_replacement(raw):
     return reply({'mfa_required': True, 'challenge': new_raw, 'replacement_email_required': True, 'expires_in': 300}, 202)
 
 
+@sensitive_variables("new_password")
 @transaction.atomic
-def complete_replacement(raw, code, *, email_stage=False):
+def complete_replacement(raw, code, *, email_stage=False, new_password=None):
     if not raw_valid(raw):
         return invalid()
     hashed = digest(raw)
@@ -116,6 +121,8 @@ def complete_replacement(raw, code, *, email_stage=False):
         return invalid()
     if limited(device, now):
         return reply({'detail': 'Too many verification attempts. Try again later.'}, 429)
+    security_lock = AccountSecurityLock.objects.select_for_update().filter(pk=item.security_incident_id).first() if item.security_incident_id else None
+    password_required = bool(security_lock and security_lock.requires_password_reset)
     if email_stage:
         if not item.email_digest or item.replacement_secret:
             return invalid()
@@ -132,7 +139,7 @@ def complete_replacement(raw, code, *, email_stage=False):
         item.email_digest = ''
         item.replacement_expires_at = min(item.expires_at, now + timedelta(minutes=5))
         item.save(update_fields=['replacement_secret','token_digest','email_digest','replacement_expires_at'])
-        result.update(challenge=new_raw, replacement_totp_required=True)
+        result.update(challenge=new_raw, replacement_totp_required=True, replacement_password_required=password_required)
         return reply(result, 202)
     if item.email_digest or not item.replacement_secret:
         return invalid()
@@ -144,6 +151,15 @@ def complete_replacement(raw, code, *, email_stage=False):
     step = next((s for s in (counter, counter-1, counter+1) if code_valid(code) and constant_time_compare(totp.generate_otp(s), code)), None)
     if step is None:
         return failed_code(device, now)
+    if password_required:
+        try:
+            if not isinstance(new_password, str) or not 14 <= len(new_password) <= 128 or check_password(new_password, user.password):
+                raise ValidationError("Choose a different password of 14–128 characters.")
+            validate_password(new_password, user)
+        except ValidationError as exc:
+            return reply({"detail": " ".join(exc.messages)}, 400)
+        user.set_password(new_password)
+        user.save(update_fields=["password"])
     # Atomic cutover: keep old authenticator intact until new TOTP proof succeeds.
     device.encrypted_secret = item.replacement_secret
     device.confirmed_at, device.last_counter = now, step
