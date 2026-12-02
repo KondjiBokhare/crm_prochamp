@@ -1353,6 +1353,8 @@ class SupportTicketListCreateView(generics.ListCreateAPIView):
 
     @db_transaction.atomic
     def perform_create(self, serializer):
+        from .support_approvals import block_legacy_write
+        block_legacy_write()
         organization = _require_organization(self.request)
         ticket = serializer.save(organization=organization, created_by=self.request.user)
         customer = Customer.objects.filter(organization=organization, email__iexact=ticket.customer_email).first()
@@ -1381,6 +1383,8 @@ class SupportTicketDetailView(generics.RetrieveUpdateAPIView):
         return SupportTicket.objects.filter(organization=_require_organization(self.request)).prefetch_related("messages")
 
     def perform_update(self, serializer):
+        from .support_approvals import block_legacy_write
+        block_legacy_write()
         ticket = serializer.instance
         old_values = {"status": ticket.status, "priority": ticket.priority, "assigned_to": ticket.assigned_to}
         new_status = serializer.validated_data.get("status", ticket.status)
@@ -1419,9 +1423,20 @@ class SupportTicketMessagesView(APIView):
     crm_page_permission = "support"
     permission_classes = [HasCRMPagePermission]
 
+    @db_transaction.atomic
     def post(self, request, ticket_id):
         organization = _require_organization(request)
-        ticket = get_object_or_404(SupportTicket, organization=organization, ticket_code=ticket_id)
+        from .support_approvals import enabled, message_limit, _live_actor, _users, assignment_matches
+        if enabled():
+            from accounts.models import Organization
+            Organization.objects.select_for_update().get(pk=organization.pk)
+            _live_actor(request, _users(request.user.pk), organization.pk, 'MAKER', 'support')
+            message_limit(organization.pk, request.user.pk)
+            ticket = get_object_or_404(SupportTicket.objects.select_for_update(), organization=organization, ticket_code=ticket_id)
+            if not assignment_matches(ticket, request.user):
+                raise PermissionDenied('Only the assigned Support Maker may reply or add notes.')
+        else:
+            ticket = get_object_or_404(SupportTicket, organization=organization, ticket_code=ticket_id)
         text = str(request.data.get("text", "")).strip()
         is_internal = request.data.get("is_internal", request.data.get("isInternal", False))
         if not isinstance(is_internal, bool):
@@ -1444,7 +1459,10 @@ class SupportTicketMessagesView(APIView):
         })
         ticket.status_history = history
         ticket.save(update_fields=["updated_at", "status_history"])
-        _record_api_audit(request, "UPDATE", "SupportTicket", ticket.ticket_code, "Added internal note." if is_internal else "Added customer-visible reply.")
+        if enabled():
+            create_audit_log(organization, request.user, 'UPDATE', 'SupportTicket', ticket.pk, 'Added internal note.' if is_internal else 'Added customer-visible reply.')
+        else:
+            _record_api_audit(request, "UPDATE", "SupportTicket", ticket.ticket_code, "Added internal note." if is_internal else "Added customer-visible reply.")
         if not is_internal:
             _create_staff_notification(organization, f"Support reply: {ticket.ticket_code}", f"{request.user.email} replied to ‘{ticket.subject}’.", notification_type="support", source="support-reply", metadata={"ticketId": ticket.ticket_code}, created_by=request.user)
         return Response(SupportTicketSerializer(ticket).data, status=status.HTTP_201_CREATED)

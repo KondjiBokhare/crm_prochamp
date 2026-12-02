@@ -815,6 +815,9 @@ class SupportTicketSerializer(serializers.ModelSerializer):
             )
         )
 
+        from .support_approvals import enabled, _stage
+        if enabled():
+            can_view_internal = bool(user and user.is_authenticated and user.organization_id == obj.organization_id and _stage(user, "support"))
         queryset = obj.messages.all().order_by("created_at")
 
         if not can_view_internal:
@@ -841,6 +844,9 @@ class SupportTicketSerializer(serializers.ModelSerializer):
             or role in {"ADMIN", "SUPPORT"}
         )
 
+        from .support_approvals import enabled, _stage
+        if enabled():
+            can_view_internal_notes = bool(user.organization_id == obj.organization_id and _stage(user, "support"))
         if not can_view_internal_notes:
             return []
 

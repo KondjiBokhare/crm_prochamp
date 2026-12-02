@@ -306,6 +306,18 @@ class ProductAdmin(admin.ModelAdmin):
 
 @admin.register(SupportTicket)
 class SupportTicketAdmin(admin.ModelAdmin):
+    def has_add_permission(self, request):
+        from .support_approvals import enabled
+        return not enabled() and super().has_add_permission(request)
+
+    def has_change_permission(self, request, obj=None):
+        from .support_approvals import enabled
+        return not enabled() and super().has_change_permission(request, obj)
+
+    def has_delete_permission(self, request, obj=None):
+        from .support_approvals import enabled
+        return not enabled() and super().has_delete_permission(request, obj)
+
     list_display = ("ticket_code", "subject", "customer_email", "status", "priority", "assigned_to", "organization", "updated_at")
     list_filter = ("organization", "status", "priority", "category")
     search_fields = ("ticket_code", "subject", "customer_name", "customer_email", "order_id")
@@ -314,6 +326,18 @@ class SupportTicketAdmin(admin.ModelAdmin):
 
 @admin.register(SupportTicketMessage)
 class SupportTicketMessageAdmin(admin.ModelAdmin):
+    def has_add_permission(self, request):
+        from .support_approvals import enabled
+        return not enabled() and super().has_add_permission(request)
+
+    def has_change_permission(self, request, obj=None):
+        from .support_approvals import enabled
+        return not enabled() and super().has_change_permission(request, obj)
+
+    def has_delete_permission(self, request, obj=None):
+        from .support_approvals import enabled
+        return not enabled() and super().has_delete_permission(request, obj)
+
     list_display = ("id", "ticket", "author_name", "is_internal", "created_at")
     list_filter = ("is_internal", "created_at")
     search_fields = ("ticket__ticket_code", "author_name", "text")

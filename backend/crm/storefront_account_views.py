@@ -742,7 +742,10 @@ class StorefrontSupportTicketListCreateView(APIView):
     permission_classes = [IsStorefrontCustomer]
 
     def get_queryset(self):
+        from .support_approvals import enabled
         organization, customer = _storefront_customer_context(self.request)
+        if enabled():
+            return SupportTicket.objects.filter(organization=organization,customer=customer).prefetch_related('messages').order_by('-updated_at')
         return SupportTicket.objects.filter(organization=organization).filter(
             Q(customer=customer) | Q(customer_email__iexact=self.request.user.email)
         ).prefetch_related("messages").order_by("-updated_at").distinct()
@@ -761,6 +764,12 @@ class StorefrontSupportTicketListCreateView(APIView):
             raise ValidationError({"subject": "Subject must contain 4–160 characters."})
         if not 10 <= len(description) <= 2000:
             raise ValidationError({"description": "Description must contain 10–2,000 characters."})
+        from .support_approvals import enabled, lock_customer_intake, owned_order
+        if enabled():
+            if set(request.data) - {'subject','description','message','category','orderId','order_id'}:
+                raise ValidationError({'detail':'Unexpected ticket fields.'})
+            lock_customer_intake(organization, request.user)
+            owned_order(organization.pk, customer.pk, order_id, request.user.pk)
         now = timezone.now()
         ticket = SupportTicket.objects.create(
             organization=organization,
@@ -792,7 +801,10 @@ class StorefrontSupportTicketDetailView(APIView):
     permission_classes = [IsStorefrontCustomer]
 
     def get_object(self, request, ticket_code):
+        from .support_approvals import enabled
         organization, customer = _storefront_customer_context(request)
+        if enabled():
+            return get_object_or_404(SupportTicket.objects.filter(organization=organization,customer=customer),ticket_code=ticket_code)
         return get_object_or_404(
             SupportTicket.objects.filter(organization=organization).filter(
                 Q(customer=customer) | Q(customer_email__iexact=request.user.email)
@@ -805,7 +817,17 @@ class StorefrontSupportTicketDetailView(APIView):
 
     @transaction.atomic
     def post(self, request, ticket_code):
-        ticket = self.get_object(request, ticket_code)
+        from .support_approvals import enabled, message_limit
+        if enabled():
+            from accounts.models import Organization
+            org, customer = _storefront_customer_context(request)
+            Organization.objects.select_for_update().get(pk=org.pk)
+            ticket = get_object_or_404(SupportTicket.objects.select_for_update(),organization=org,customer=customer,ticket_code=ticket_code)
+            message_limit(org.pk,request.user.pk)
+            if set(request.data) != {'text'}:
+                raise ValidationError({'detail':'Only reply text is accepted.'})
+        else:
+            ticket = self.get_object(request, ticket_code)
         text = str(request.data.get("text") or "").strip()
         if not text or len(text) > 2000:
             raise ValidationError({"text": "Reply must contain 1–2,000 characters."})
@@ -833,6 +855,8 @@ class StorefrontLegacySupportTicketImportView(APIView):
 
     @transaction.atomic
     def post(self, request):
+        from .support_approvals import block_legacy_write
+        block_legacy_write()
         organization, customer = _storefront_customer_context(request)
         rows = request.data.get("tickets")
         if not isinstance(rows, list) or len(rows) > 100:

@@ -7,6 +7,7 @@ at `/api/storefront/account/` by the project URL configuration.
 from django.urls import path
 
 from . import views
+from .support_approvals import Capabilities as SupportCapabilities, Targets as SupportTargets, SupportApprovalView, SupportDecisionView
 from .return_approvals import CustomerReturnView, ReturnCapabilitiesView, ReturnRecordsView, ReturnApprovalView, ReturnDecisionView
 from .shipment_approvals import ShipmentCapabilitiesView, ShipmentTargetsView, ShipmentApprovalView, ShipmentDecisionView
 from .order_fulfillment_approvals import FulfillmentCapabilitiesView, FulfillmentTargetsView, FulfillmentApprovalView, FulfillmentDecisionView
@@ -20,6 +21,10 @@ from .return_disposition import DispositionCapabilitiesView, DispositionRecordsV
 
 # Tenant CRM: customer records, interactions, orders, campaigns, reporting.
 urlpatterns = [
+    path("approvals/support/capabilities/", SupportCapabilities.as_view(), name="support-approval-capabilities"),
+    path("approvals/support/targets/", SupportTargets.as_view(), name="support-approval-targets"),
+    path("approvals/support/", SupportApprovalView.as_view(), name="support-approval-list"),
+    path("approvals/support/<int:pk>/decision/", SupportDecisionView.as_view(), name="support-approval-decision"),
     path("approvals/returns/capabilities/", ReturnCapabilitiesView.as_view(), name="return-approval-capabilities"),
     path("approvals/returns/records/", ReturnRecordsView.as_view(), name="return-approval-records"),
     path("approvals/returns/", ReturnApprovalView.as_view(), name="return-approval-list"),

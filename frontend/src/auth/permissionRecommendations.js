@@ -21,6 +21,7 @@ const LIVE_APPROVALS = {
   orders: 'Confirmed storefront order fulfillment',
   shipments: 'Whole-order packing and courier handover',
   returns: 'Customer return eligibility and pickup authorization',
+  support: 'Ticket assignment, priority, resolution and status',
 };
 export function recommendedPages(role) {
   const normalized = normalizeRoleName(role);

@@ -10,7 +10,7 @@ export const APPROVAL_MODULE_ROLES = {
 // Department remains a recommendation, not automatic authority. Only completed
 // approval workspaces allow cross-department assignments.
 export const ORDINARY_ROLES = Object.freeze(["SALES","SUPPORT","MARKETING","OPERATIONS","MANAGEMENT","ANALYST","FINANCE"]);
-export const CROSS_DEPARTMENT_MODULES = Object.freeze(["categories","products","inventory","coupons","orders","shipments","returns"]);
+export const CROSS_DEPARTMENT_MODULES = Object.freeze(["categories","products","inventory","coupons","orders","shipments","returns","support"]);
 export function eligibleApprovalModule(role, module) {
   return ORDINARY_ROLES.includes(role) && Object.hasOwn(APPROVAL_MODULE_ROLES,module) &&
     (APPROVAL_MODULE_ROLES[module].includes(role) || CROSS_DEPARTMENT_MODULES.includes(module));
