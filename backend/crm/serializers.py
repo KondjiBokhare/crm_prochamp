@@ -606,6 +606,14 @@ class CategorySerializer(serializers.ModelSerializer):
         return super().update(instance, validated_data)
 
 class ProductSerializer(serializers.ModelSerializer):
+    def get_fields(self):
+        fields = super().get_fields()
+        from .review_approvals import enabled
+        if enabled():
+            fields["rating"].read_only = True
+            fields["reviews"].read_only = True
+        return fields
+
     category = serializers.CharField(source="category.name", read_only=True)
     category_name = serializers.CharField(write_only=True, required=True, allow_blank=False)
     shortDescription = serializers.CharField(source="short_description", required=False, allow_blank=True)
@@ -1392,6 +1400,12 @@ class CRMProductReviewSerializer(serializers.ModelSerializer):
 
 
 class StorefrontCustomerReviewSerializer(serializers.ModelSerializer):
+    canEdit = serializers.SerializerMethodField()
+
+    def get_canEdit(self, obj):
+        from .review_approvals import enabled
+        return bool(enabled() and obj.order_id and obj.customer_user_id and obj.verified_purchase)
+
     product_id = serializers.IntegerField(read_only=True)
 
     product_name = serializers.CharField(
@@ -1432,6 +1446,7 @@ class StorefrontCustomerReviewSerializer(serializers.ModelSerializer):
             "comment",
             "status",
             "verifiedPurchase",
+            "canEdit",
             "order_number",
             "createdAt",
         ]

@@ -22,6 +22,7 @@ const LIVE_APPROVALS = {
   shipments: 'Whole-order packing and courier handover',
   returns: 'Customer return eligibility and pickup authorization',
   support: 'Ticket assignment, priority, resolution and status',
+  productReviews: 'Verified review publication and policy moderation',
 };
 export function recommendedPages(role) {
   const normalized = normalizeRoleName(role);

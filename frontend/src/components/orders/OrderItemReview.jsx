@@ -25,7 +25,7 @@ function OrderItemReview({ order, item }) {
   ).toLowerCase();
 
   const eligible =
-    status.includes("ship") || status.includes("deliver");
+    status.includes("deliver") && !order?.replacementOrder;
 
   const [isOpen, setIsOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -104,7 +104,7 @@ function OrderItemReview({ order, item }) {
   if (!eligible) {
     return (
       <p className="order-review-locked">
-        Review option unlocks once this item has shipped.
+        Review option unlocks once this item has been delivered.
       </p>
     );
   }

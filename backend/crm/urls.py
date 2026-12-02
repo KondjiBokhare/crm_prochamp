@@ -7,6 +7,7 @@ at `/api/storefront/account/` by the project URL configuration.
 from django.urls import path
 
 from . import views
+from .review_approvals import Capabilities as ReviewCapabilities, Targets as ReviewTargets, ReviewApprovalView, ReviewDecisionView, CustomerEdit
 from .support_approvals import Capabilities as SupportCapabilities, Targets as SupportTargets, SupportApprovalView, SupportDecisionView
 from .return_approvals import CustomerReturnView, ReturnCapabilitiesView, ReturnRecordsView, ReturnApprovalView, ReturnDecisionView
 from .shipment_approvals import ShipmentCapabilitiesView, ShipmentTargetsView, ShipmentApprovalView, ShipmentDecisionView
@@ -21,6 +22,10 @@ from .return_disposition import DispositionCapabilitiesView, DispositionRecordsV
 
 # Tenant CRM: customer records, interactions, orders, campaigns, reporting.
 urlpatterns = [
+    path("approvals/product-reviews/capabilities/", ReviewCapabilities.as_view()),
+    path("approvals/product-reviews/targets/", ReviewTargets.as_view()),
+    path("approvals/product-reviews/", ReviewApprovalView.as_view()),
+    path("approvals/product-reviews/<int:pk>/decision/", ReviewDecisionView.as_view()),
     path("approvals/support/capabilities/", SupportCapabilities.as_view(), name="support-approval-capabilities"),
     path("approvals/support/targets/", SupportTargets.as_view(), name="support-approval-targets"),
     path("approvals/support/", SupportApprovalView.as_view(), name="support-approval-list"),
@@ -137,6 +142,7 @@ storefront_public_urlpatterns = [
 # Signed-in customer account APIs.  These are included at
 # `/api/storefront/account/`.
 storefront_account_urlpatterns = [
+    path("reviews/<int:pk>/", CustomerEdit.as_view()),
     path("summary/", views.StorefrontCustomerSummaryView.as_view(), name="storefront-customer-summary", ),
     path("profile/", views.StorefrontCustomerProfileView.as_view(), name="storefront-customer-profile"),
 

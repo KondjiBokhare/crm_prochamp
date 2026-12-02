@@ -2822,8 +2822,11 @@ class CrmProductReviewsView(APIView):
     @transaction.atomic
     def post(self, request, product_id):
         from django.db import IntegrityError
+        from .review_approvals import enabled, intake
 
         organization_id = _phase25_Crm_org(request)
+        if enabled() and organization_id:
+            return intake(request, organization_id, product_id)
 
         if not organization_id:
             return Response(
@@ -3014,6 +3017,10 @@ class CRMProductReviewStatusView(APIView):
     permission_classes = [HasCRMPagePermission]
 
     def patch(self, request, pk):
+        from .review_approvals import enabled
+        from .business_approvals import ApprovalConflict
+        if enabled():
+            raise ApprovalConflict("Use the independent review moderation workflow.")
 
         organization = _require_organization(request)
         review = get_object_or_404(_ProductReview.objects.select_related("product"), pk=pk, organization=organization)

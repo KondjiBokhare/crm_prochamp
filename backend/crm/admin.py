@@ -299,6 +299,10 @@ class CategoryAdmin(admin.ModelAdmin):
 
 @admin.register(Product)
 class ProductAdmin(admin.ModelAdmin):
+    def get_readonly_fields(self, request, obj=None):
+        from .review_approvals import enabled
+        return (*super().get_readonly_fields(request, obj), "rating", "reviews") if enabled() else super().get_readonly_fields(request, obj)
+
     list_display = ("id", "name", "sku", "category", "price", "stock", "status", "organization")
     list_filter = ("organization", "status", "category")
     search_fields = ("name", "sku", "brand")
@@ -447,6 +451,18 @@ class CrmWishlistItemAdmin(admin.ModelAdmin):
 
 @admin.register(ProductReview)
 class ProductReviewAdmin(admin.ModelAdmin):
+    def has_add_permission(self, request):
+        from .review_approvals import enabled
+        return not enabled() and super().has_add_permission(request)
+
+    def has_change_permission(self, request, obj=None):
+        from .review_approvals import enabled
+        return not enabled() and super().has_change_permission(request, obj)
+
+    def has_delete_permission(self, request, obj=None):
+        from .review_approvals import enabled
+        return not enabled() and super().has_delete_permission(request, obj)
+
     list_display = ("product", "reviewer_name", "rating", "status", "verified_purchase", "created_at", "organization")
     list_filter = ("organization", "status", "rating", "created_at")
     search_fields = ("product__name", "reviewer_name", "title", "comment")

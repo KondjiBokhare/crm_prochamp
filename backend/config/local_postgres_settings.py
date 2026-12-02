@@ -59,3 +59,4 @@ RAZORPAY_REFUND_ENABLED = os.getenv("LOCAL_RAZORPAY_REFUND_ENABLED", "false").lo
 RETURN_REFUND_APPROVAL_REQUIRED = os.getenv("LOCAL_RETURN_REFUND_APPROVAL_REQUIRED", "false").lower() in {"true", "1", "yes"}
 
 SUPPORT_APPROVAL_REQUIRED = os.getenv("LOCAL_SUPPORT_APPROVAL_REQUIRED", "false").lower() in {"true", "1", "yes"}
+REVIEW_APPROVAL_REQUIRED = os.getenv("LOCAL_REVIEW_APPROVAL_REQUIRED", "false").lower() in {"true", "1", "yes"}

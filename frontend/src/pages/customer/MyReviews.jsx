@@ -4,6 +4,15 @@ import { Star, CheckCircle2, MessageSquare, RefreshCw } from "lucide-react";
 import { useAuth } from "../../context/AuthContext";
 import { getStorefrontCustomerReviews } from "../../services/storefrontCommerceApiService";
 
+import '../../styles/return-management.css';
+import {editReview} from '../../services/reviewApproval';
+
+function ReviewEdit({review,request,onSaved}){
+ const [open,setOpen]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[form,setForm]=useState({reviewer_name:review.reviewerName,rating:review.rating,title:review.title,comment:review.comment});
+ async function save(e){e.preventDefault();if(busy)return;setBusy(true);setError('');try{await editReview(request,review.id,form);setOpen(false);onSaved()}catch(e){setError(e.message||'Edit failed.')}finally{setBusy(false)}}
+ return <div className="customer-return-panel"><button type="button" className="review-edit-button" disabled={busy} onClick={()=>setOpen(v=>!v)}>{open?'Cancel edit':'Edit review'}</button>{open&&<form className="customer-return-form" onSubmit={save}><p>Editing hides the current review until fresh moderation approval.</p>{error&&<p role="alert">{error}</p>}{[['reviewer_name','Display name',100],['title','Title',120]].map(([k,l,m])=><label key={k}>{l}<input required maxLength={m} disabled={busy} value={form[k]} onChange={e=>setForm(f=>({...f,[k]:e.target.value}))}/></label>)}<label>Rating<select value={form.rating} disabled={busy} onChange={e=>setForm(f=>({...f,rating:Number(e.target.value)}))}>{[1,2,3,4,5].map(v=><option key={v}>{v}</option>)}</select></label><label className="customer-return-wide">Review<textarea required minLength={10} maxLength={2000} rows={3} value={form.comment} disabled={busy} onChange={e=>setForm(f=>({...f,comment:e.target.value}))}/></label><button className="review-edit-button" disabled={busy}>{busy?'Saving…':'Submit edited review'}</button></form>}</div>
+}
+
 const formatDate = (value) => {
   if (!value) return "Date unavailable";
 
@@ -242,6 +251,7 @@ function MyReviews() {
                   <p>{review.comment}</p>
                 </div>
 
+                {review.canEdit && <ReviewEdit key={`${review.id}-${reloadKey}`} review={review} request={authenticatedRequest} onSaved={()=>setReloadKey(v=>v+1)}/>}
                 <div className="review-card-footer">
                   <span className={`review-status-pill review-status-${status.toLowerCase()}`}>
                     {REVIEW_STATUS[status] || status}
