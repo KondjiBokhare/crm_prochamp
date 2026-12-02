@@ -46,6 +46,7 @@ function Sidebar() {
       <nav className="sidebar-nav">
         {canUserAccessPage(user, "temporaryAdmin") && <NavLink to="/crm/temporary-admin">Temporary administration</NavLink>}
         {canUserAccessPage(user, "accountRecovery") && <NavLink to="/crm/account-recovery">Account recovery</NavLink>}
+        {canUserAccessPage(user, "approvalCenter") && <NavLink to="/crm/approval-center">Approval control center</NavLink>}
         {visibleItems.map((item) => (
           <NavLink key={item.to} to={item.to} end={item.end}>
             {item.label}

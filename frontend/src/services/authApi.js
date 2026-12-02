@@ -232,6 +232,7 @@ export function normaliseBackendUser(rawUser) {
 
     // Never replace missing permissions with role defaults.
     permissions,
+    approvalAuthorities: rawUser.approval_authorities && typeof rawUser.approval_authorities === "object" ? rawUser.approval_authorities : {},
 
     recoveryAuthority: rawUser.recovery_authority || "",
     temporaryAdminExpiresAt: rawUser.temporary_admin_expires_at || null,

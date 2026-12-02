@@ -1,5 +1,6 @@
 
 import { PAGE_PERMISSION_REGISTRY, ROLE_LABELS } from "../auth/roles.js";
+import { CENTER_PATH, canAccessApprovalCenter } from "./approvalCenter.js";
 
 export const PAGE_PERMISSION_LABELS = Object.fromEntries(
   Object.entries(PAGE_PERMISSION_REGISTRY).map(([key, page]) => [
@@ -33,6 +34,7 @@ export function canAccessTemporaryAdmin(user) {
 }
 
 export function canUserAccessPage(user, pageKey) {
+  if (pageKey === "approvalCenter") return canAccessApprovalCenter(user);
   if (pageKey === "temporaryAdmin") return canAccessTemporaryAdmin(user);
   if (pageKey === "accountRecovery") return canAccessAccountRecovery(user);
   if (
@@ -99,6 +101,8 @@ export function getPermittedCrmPath(user, requestedPath = "") {
 
   const requested = String(requestedPath || "");
   const requestedPathOnly = requested.split(/[?#]/)[0].replace(/\/+$/, "") || "/crm";
+
+  if (requestedPathOnly === CENTER_PATH && canAccessApprovalCenter(user)) return requested;
 
   if (requestedPathOnly === TEMPORARY_ADMIN_PATH && canAccessTemporaryAdmin(user)) return requested;
 
