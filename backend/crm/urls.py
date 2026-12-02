@@ -23,7 +23,10 @@ from .return_disposition import DispositionCapabilitiesView, DispositionRecordsV
 
 
 # Tenant CRM: customer records, interactions, orders, campaigns, reporting.
+from .approval_center import ApprovalCenterView
+
 urlpatterns = [
+    path("approvals/center/", ApprovalCenterView.as_view(), name="approval-center"),
     path("approvals/banners/capabilities/", BannerCapabilities.as_view(), name="banners-approval-capabilities"),
     path("approvals/banners/targets/", BannerTargets.as_view(), name="banners-approval-targets"),
     path("approvals/banners/", BannerApproval.as_view(), name="banners-approval-list"),
