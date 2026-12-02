@@ -22,6 +22,7 @@ from .services import create_audit_log
 # Reuse the catalogue policy so direct product stock edits cannot bypass inventory.
 POLICY = 'PRODUCT_CREATE_APPROVAL_REQUIRED'
 ACTION = 'ADJUST_STOCK'
+DISPOSITION_ACTION = 'DISPOSE_INSPECTED_RETURN'
 MAX_STOCK = 1_000_000
 MAX_DELTA = 10_000
 HOURLY_UNITS = 10_000
@@ -82,7 +83,7 @@ def _snapshot(submitted, org_id):
 
 def _budget(org_id, delta, stage):
     # All callers hold the same organization row lock as the catalogue engine.
-    rows = Approval.objects.filter(organization_id=org_id, module='inventory', action=ACTION)
+    rows = Approval.objects.filter(organization_id=org_id, module='inventory', action__in=(ACTION, DISPOSITION_ACTION))
     cutoff = timezone.now() - timedelta(hours=1)
     if stage == 'MAKER':
         rows = rows.filter(created_at__gt=cutoff)
@@ -90,7 +91,8 @@ def _budget(org_id, delta, stage):
         rows = rows.filter(reviewed_at__gt=cutoff)
     else:
         rows = rows.filter(status=Approval.Status.APPLIED, decided_at__gt=cutoff)
-    used = sum(abs(p['quantity_delta']) for p in rows.values_list('payload', flat=True))
+    used = sum(p['received_quantity'] if action == DISPOSITION_ACTION else abs(p['quantity_delta'])
+               for action, p in rows.values_list('action', 'payload'))
     if used + abs(delta) > HOURLY_UNITS:
         raise ApprovalConflict(f'Manual inventory {stage.lower()} budget exceeded: {HOURLY_UNITS} absolute units per organization per rolling hour.')
 

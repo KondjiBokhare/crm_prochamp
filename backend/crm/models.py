@@ -1643,3 +1643,22 @@ class SecureReturnInspection(models.Model):
     hold_quantity = models.PositiveIntegerField()
     findings = models.CharField(max_length=1000)
     created_at = models.DateTimeField(auto_now_add=True)
+
+
+class SecureReturnDisposition(models.Model):
+    """Immutable approved destination of all inspected units; not a refund or resolution."""
+    inspection = models.OneToOneField(SecureReturnInspection, on_delete=models.PROTECT, related_name='disposition')
+    approval = models.OneToOneField(BusinessApprovalRequest, on_delete=models.PROTECT, related_name='+')
+    stock_movement = models.OneToOneField(StockMovement, on_delete=models.PROTECT, related_name='+', null=True, blank=True)
+    organization = models.ForeignKey(Organization, on_delete=models.PROTECT, related_name='+')
+    product = models.ForeignKey(Product, on_delete=models.PROTECT, related_name='+')
+    reference = models.CharField(max_length=120)
+    saleable_quantity = models.PositiveIntegerField()
+    damaged_quantity = models.PositiveIntegerField()
+    hold_quantity = models.PositiveIntegerField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['organization', 'reference'], name='crm_return_disposition_ref_unique'),
+            models.CheckConstraint(condition=models.Q(saleable_quantity__gt=0, stock_movement__isnull=False) | models.Q(saleable_quantity=0, stock_movement__isnull=True), name='crm_return_disposition_movement_match'),
+            models.CheckConstraint(condition=models.Q(saleable_quantity__gt=0) | models.Q(damaged_quantity__gt=0) | models.Q(hold_quantity__gt=0), name='crm_return_disposition_nonempty')]

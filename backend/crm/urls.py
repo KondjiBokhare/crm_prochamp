@@ -15,6 +15,7 @@ from .coupon_approvals import CouponApprovalView, CouponApprovalDecisionView, Co
 from .business_approvals import CategoryApprovalView, CategoryApprovalDecisionView, CategoryApprovalCapabilitiesView
 from .product_approvals import ProductApprovalView, ProductApprovalDecisionView, ProductApprovalCapabilitiesView
 from .inventory_approvals import InventoryApprovalView, InventoryApprovalDecisionView, InventoryApprovalCapabilitiesView, InventoryApprovalTargetsView, InventorySummaryView
+from .return_disposition import DispositionCapabilitiesView, DispositionRecordsView, DispositionApprovalView, DispositionDecisionView
 
 
 # Tenant CRM: customer records, interactions, orders, campaigns, reporting.
@@ -66,6 +67,10 @@ urlpatterns = [
     path("products/", views.ProductListCreateView.as_view(), name="product-list-create"),
     path("products/<int:pk>/", views.ProductDetailView.as_view(), name="product-detail"),
     path("products/<int:pk>/status/", views.ProductStatusView.as_view(), name="product-status"),
+    path("approvals/inventory/disposition/capabilities/", DispositionCapabilitiesView.as_view(), name="disposition-capabilities"),
+    path("approvals/inventory/disposition/records/", DispositionRecordsView.as_view(), name="disposition-records"),
+    path("approvals/inventory/disposition/", DispositionApprovalView.as_view(), name="disposition-approval-list"),
+    path("approvals/inventory/disposition/<int:pk>/decision/", DispositionDecisionView.as_view(), name="disposition-approval-decision"),
     path("approvals/inventory/capabilities/", InventoryApprovalCapabilitiesView.as_view(), name="inventory-approval-capabilities"),
     path("approvals/inventory/products/", InventoryApprovalTargetsView.as_view(), name="inventory-approval-targets"),
     path("approvals/inventory/", InventoryApprovalView.as_view(), name="inventory-approval-list"),

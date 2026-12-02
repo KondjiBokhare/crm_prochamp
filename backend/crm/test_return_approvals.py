@@ -280,3 +280,130 @@ class ReturnApprovalTests(CheckoutFixtures, APITestCase):
         inspection=SecureReturnInspection.objects.get();self.assertEqual((inspection.saleable_quantity,inspection.damaged_quantity,inspection.hold_quantity),(1,0,1))
         self.product.refresh_from_db();self.assertEqual(self.product.stock,3)
         self.assertEqual(StockMovement.objects.count(),1)
+
+    disposition_url='/api/crm/approvals/inventory/disposition/'
+
+    def disposition_actor(self, name, stage, org=None):
+        user, client, secret=fixtures.FulfillmentTests.actor(self,'disposition-'+name,'OPERATIONS',None,org)
+        user.crm_permissions=['inventory']; user.approval_authorities={'inventory':stage} if stage else {}
+        user.save(update_fields=['crm_permissions','approval_authorities'])
+        return user,client,secret
+
+    def disposition_actors(self):
+        self.im=self.disposition_actor('maker','MAKER')
+        self.ir=self.disposition_actor('reviewer','REVIEWER')
+        self.ia=self.disposition_actor('approver','APPROVER')
+
+    def inspect_for_disposition(self, saleable=1, damaged=0, hold=1):
+        from .return_approvals import RECEIVE, INSPECT
+        qty=saleable+damaged+hold
+        r=self.intake(quantity=qty);self.assertEqual(r.status_code,201,r.data)
+        t=self.warehouse_target(AUTHORIZE)[0]
+        r=self.write(self.maker,self.url,{'action':AUTHORIZE,'payload':{'return_id':t['return_id'],'expected_fingerprint':t['fingerprint']},'reason':'Approve return'})
+        self.assertEqual(r.status_code,201,r.data);pk=r.data['id'];self.verify(pk)
+        self.assertEqual(self.decision(self.approver,pk,'approve').status_code,200)
+        r=self.warehouse_submit(RECEIVE,self.warehouse_target(RECEIVE)[0],received_quantity=qty,serial_numbers=[f'SN-D-{i}' for i in range(qty)])
+        self.assertEqual(r.status_code,201,r.data);pk=r.data['id'];self.verify(pk)
+        self.assertEqual(self.decision(self.approver,pk,'approve').status_code,200)
+        r=self.warehouse_submit(INSPECT,self.warehouse_target(INSPECT)[0],saleable_quantity=saleable,damaged_quantity=damaged,hold_quantity=hold)
+        self.assertEqual(r.status_code,201,r.data);pk=r.data['id'];self.verify(pk)
+        self.assertEqual(self.decision(self.approver,pk,'approve').status_code,200)
+
+    def disposition_targets(self, actor=None):
+        r=(actor or self.im)[1].get(self.disposition_url+'records/?targets=1')
+        self.assertEqual(r.status_code,200,r.data);return r.data['results']
+
+    def disposition_submit(self, target, actor=None, **changes):
+        from .return_disposition import ACTION
+        payload={'return_id':target['return_id'],'expected_fingerprint':target['fingerprint'],'disposition_reference':'BIN-D-001','segregation_confirmed':True,**changes}
+        return self.write(actor or self.im,self.disposition_url,{'action':ACTION,'payload':payload,'reason':'Physical bin allocation checked'})
+
+    def disposition_decide(self, actor, pk, decision, **kw):
+        return self.write(actor,f'{self.disposition_url}{pk}/decision/',{'decision':decision,'note':'Verified bin evidence'},**kw)
+
+    def disposition_proposal(self, **counts):
+        self.disposition_actors();self.inspect_for_disposition(**counts)
+        r=self.disposition_submit(self.disposition_targets()[0]);self.assertEqual(r.status_code,201,r.data)
+        return r.data['id']
+
+    def test_disposition_release_only_saleable_and_idempotent_replay(self):
+        import uuid
+        from .models import SecureReturnDisposition, RazorpayRefund
+        pk=self.disposition_proposal();before=Order.objects.get().crm_data
+        self.assertEqual(self.ia[1].get(self.disposition_url).data['count'],0)
+        r=self.disposition_decide(self.ir,pk,'verify');self.assertEqual(r.status_code,200,r.data)
+        self.product.refresh_from_db();self.assertEqual(self.product.stock,3)
+        key=uuid.uuid4();r=self.disposition_decide(self.ia,pk,'approve',key=key);self.assertEqual(r.status_code,200,r.data)
+        replay=self.disposition_decide(self.ia,pk,'approve',key=key,otp=False);self.assertEqual(replay.status_code,200,replay.data)
+        self.assertEqual(replay['Idempotency-Replayed'],'true')
+        d=SecureReturnDisposition.objects.get();self.assertEqual((d.saleable_quantity,d.damaged_quantity,d.hold_quantity),(1,0,1))
+        self.assertEqual(d.stock_movement.quantity_delta,1);self.assertEqual(d.stock_movement.movement_type,'RETURN')
+        self.product.refresh_from_db();self.order.refresh_from_db();self.allocation.refresh_from_db()
+        self.assertEqual((self.product.stock,self.order.status,self.order.crm_data,self.allocation.state),(4,'DELIVERED',before,'COMMITTED'))
+        self.assertEqual(Return.objects.get().status,'INSPECTED');self.assertFalse(RazorpayRefund.objects.exists())
+        self.assertEqual(self.disposition_targets(),[])
+        self.assertTrue(self.maker[1].get(self.url+'records/').data['results'][0]['disposition_completed'])
+        self.assertNotIn('disposition_reference',self.client.get(self.customer_url).data['requests'][0])
+        self.assertEqual(self.im[1].get(self.disposition_url+'records/').data['totals'],{'saleable':1,'damaged':0,'hold':1})
+        self.assertEqual(StockMovement.objects.filter(movement_type='RETURN').count(),1)
+
+    def test_disposition_damaged_only_no_saleable_movement(self):
+        from .models import SecureReturnDisposition
+        pk=self.disposition_proposal(saleable=0,damaged=1,hold=0)
+        self.assertEqual(self.disposition_decide(self.ir,pk,'verify').status_code,200)
+        self.assertEqual(self.disposition_decide(self.ia,pk,'approve').status_code,200)
+        d=SecureReturnDisposition.objects.get();self.assertEqual(d.damaged_quantity,1);self.assertIsNone(d.stock_movement_id)
+        self.product.refresh_from_db();self.assertEqual(self.product.stock,3)
+        self.assertFalse(StockMovement.objects.filter(movement_type='RETURN').exists())
+
+    def test_disposition_stale_stock_blocks_final_approval(self):
+        from .models import Product, SecureReturnDisposition
+        pk=self.disposition_proposal();self.assertEqual(self.disposition_decide(self.ir,pk,'verify').status_code,200)
+        Product.objects.filter(pk=self.product.pk).update(stock=4)
+        self.assertEqual(self.disposition_decide(self.ia,pk,'approve').status_code,409)
+        self.assertFalse(SecureReturnDisposition.objects.exists());self.assertFalse(StockMovement.objects.filter(movement_type='RETURN').exists())
+
+    def test_disposition_requires_matching_applied_inspection(self):
+        from .models import SecureReturnInspection
+        self.disposition_actors();self.inspect_for_disposition()
+        target=self.disposition_targets()[0]
+        SecureReturnInspection.objects.update(saleable_quantity=2,hold_quantity=0)
+        self.assertEqual(self.disposition_targets(),[])
+        self.assertEqual(self.disposition_submit(target).status_code,409)
+
+    def test_disposition_strict_payload_mfa_authority_and_duplicate(self):
+        from .return_disposition import ACTION
+        self.disposition_actors();self.inspect_for_disposition();target=self.disposition_targets()[0]
+        self.assertEqual(self.disposition_submit(target,saleable_quantity=2).status_code,400)
+        self.assertEqual(self.disposition_submit(target,segregation_confirmed=False).status_code,400)
+        payload={'action':ACTION,'payload':{'return_id':target['return_id'],'expected_fingerprint':target['fingerprint'],'disposition_reference':'BIN-D-001','segregation_confirmed':True},'reason':'Checked'}
+        self.assertEqual(self.write(self.im,self.disposition_url,payload,otp=False).status_code,403)
+        self.assertEqual(self.write(self.maker,self.disposition_url,payload).status_code,403)
+        self.assertEqual(self.disposition_submit(target).status_code,201)
+        self.assertEqual(self.disposition_submit(target,disposition_reference='BIN-D-002').status_code,409)
+        foreign=self.disposition_actor('foreign','MAKER',Organization.objects.create(name='Disposition foreign'))
+        self.assertEqual(self.disposition_targets(foreign),[])
+        self.assertEqual(self.disposition_submit(target,actor=foreign).status_code,409)
+        self.assertEqual(foreign[1].get(self.disposition_url+'records/').data['totals'],{'saleable':0,'damaged':0,'hold':0})
+
+    def test_disposition_audit_rollback_and_rejection(self):
+        from .models import SecureReturnDisposition
+        pk=self.disposition_proposal();self.assertEqual(self.disposition_decide(self.ir,pk,'verify').status_code,200)
+        with patch('crm.return_disposition.create_audit_log',side_effect=RuntimeError('audit unavailable')):
+            with self.assertRaises(RuntimeError):self.disposition_decide(self.ia,pk,'approve')
+        self.product.refresh_from_db();self.assertEqual(self.product.stock,3)
+        self.assertFalse(SecureReturnDisposition.objects.exists());self.assertFalse(StockMovement.objects.filter(movement_type='RETURN').exists())
+        self.assertEqual(Approval.objects.get(pk=pk).status,'PENDING_APPROVAL')
+        self.assertEqual(self.disposition_decide(self.ia,pk,'reject').status_code,200)
+        self.assertFalse(SecureReturnDisposition.objects.exists());self.assertEqual(len(self.disposition_targets()),1)
+
+    def test_disposition_shares_existing_inventory_hourly_budget(self):
+        self.disposition_actors();self.inspect_for_disposition();target=self.disposition_targets()[0]
+        # All inspected units count, not only the saleable delta.
+        with patch('crm.inventory_approvals.HOURLY_UNITS',1):
+            self.assertEqual(self.disposition_submit(target).status_code,409)
+        self.assertEqual(self.disposition_submit(target).status_code,201)
+        self.product.refresh_from_db()
+        payload={'action':'ADJUST_STOCK','payload':{'product_id':self.product.pk,'expected_updated_at':self.product.updated_at.isoformat(),'expected_stock':self.product.stock,'direction':'ADD','quantity':1,'movement_type':'RESTOCK'},'reason':'Manual inventory'}
+        with patch('crm.inventory_approvals.HOURLY_UNITS',2):
+            self.assertEqual(self.write(self.im,'/api/crm/approvals/inventory/',payload).status_code,409)

@@ -155,8 +155,11 @@ class CustomerReturnView(APIView):
         return Response(_public(item), status=201)
 
 
-def _snapshot(org_id, return_id, lock=False, action=AUTHORIZE):
-    qs = Return.objects.filter(pk=return_id, organization_id=org_id, status=STATUS_FOR_ACTION[action])
+def _snapshot(org_id, return_id, lock=False, action=AUTHORIZE, after_inspection=False):
+    # Internal read-only evidence path for inventory disposition. Never a return action.
+    if after_inspection and action != INSPECT:
+        raise ApprovalConflict("Invalid inspection evidence request.")
+    qs = Return.objects.filter(pk=return_id, organization_id=org_id, status=Return.Status.INSPECTED if after_inspection else STATUS_FOR_ACTION[action])
     if lock:
         qs = qs.select_for_update()
     row = qs.first()
@@ -182,7 +185,7 @@ def _snapshot(org_id, return_id, lock=False, action=AUTHORIZE):
             if receipt:
                 raise ApprovalConflict('A warehouse receipt already exists.')
         else:
-            if not receipt or receipt.organization_id != org_id or receipt.quantity != item.quantity or SecureReturnInspection.objects.filter(receipt=receipt).exists():
+            if not receipt or receipt.organization_id != org_id or receipt.quantity != item.quantity or (not after_inspection and SecureReturnInspection.objects.filter(receipt=receipt).exists()):
                 raise ApprovalConflict('A matching, uninspected receipt is required.')
             receipt_data = {'receipt_reference': receipt.reference, 'received_quantity': receipt.quantity,
                 'serial_mode': receipt.serial_mode, 'serial_numbers': receipt.serial_numbers, 'physically_received': True}
@@ -277,6 +280,10 @@ def _warehouse_summary(item, staff=False):
         data.update(saleable_quantity=inspection.saleable_quantity, damaged_quantity=inspection.damaged_quantity, hold_quantity=inspection.hold_quantity)
         if staff:
             data.update(inspection_reference=inspection.reference, inspection_approval_id=inspection.approval_id)
+            from .models import SecureReturnDisposition
+            disposition = SecureReturnDisposition.objects.filter(inspection=inspection, organization_id=receipt.organization_id).first()
+            if disposition:
+                data.update(disposition_completed=True, disposition_reference=disposition.reference, disposition_approval_id=disposition.approval_id)
     return data
 
 
