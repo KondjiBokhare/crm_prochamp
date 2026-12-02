@@ -28,8 +28,10 @@ AUTHORIZE = 'AUTHORIZE_RETURN_PICKUP'
 DECLINE = 'DECLINE_RETURN_REQUEST'
 RECEIVE = 'CONFIRM_RETURN_RECEIPT'
 INSPECT = 'CONFIRM_RETURN_INSPECTION'
-ACTIONS = (AUTHORIZE, DECLINE, RECEIVE, INSPECT)
-STATUS_FOR_ACTION = {AUTHORIZE: Return.Status.REQUESTED, DECLINE: Return.Status.REQUESTED, RECEIVE: Return.Status.APPROVED, INSPECT: Return.Status.ITEM_RECEIVED}
+from . import replacement_approvals as replacement
+REPLACE = replacement.ACTION
+ACTIONS = (AUTHORIZE, DECLINE, RECEIVE, INSPECT, REPLACE)
+STATUS_FOR_ACTION = {AUTHORIZE: Return.Status.REQUESTED, DECLINE: Return.Status.REQUESTED, RECEIVE: Return.Status.APPROVED, INSPECT: Return.Status.ITEM_RECEIVED, REPLACE: Return.Status.INSPECTED}
 WINDOW = timedelta(days=7)
 
 
@@ -233,7 +235,7 @@ class ReturnCapabilitiesView(APIView):
     crm_page_permission = 'returns'
     def get(self, request):
         active = enabled()
-        return Response({'enabled': active, 'stage': _stage(request.user, 'returns') if active else None})
+        return Response({'enabled': active, 'stage': _stage(request.user, 'returns') if active else None, **({'replacement_enabled':True} if replacement.enabled() else {})})
 
 
 class ReturnRecordsView(APIView):
@@ -259,7 +261,7 @@ class ReturnRecordsView(APIView):
         for item in page:
             if request.query_params.get('targets') == '1':
                 try:
-                    _, evidence = _snapshot(request.user.organization_id, item.return_request_id, action=action)
+                    _, evidence = (replacement.snapshot(request.user.organization_id, item.return_request_id) if action == REPLACE else _snapshot(request.user.organization_id, item.return_request_id, action=action))
                     results.append(evidence)
                 except ApprovalConflict:
                     continue
@@ -284,6 +286,10 @@ def _warehouse_summary(item, staff=False):
             disposition = SecureReturnDisposition.objects.filter(inspection=inspection, organization_id=receipt.organization_id).first()
             if disposition:
                 data.update(disposition_completed=True, disposition_reference=disposition.reference, disposition_approval_id=disposition.approval_id)
+    from .models import SecureReplacement
+    rep = SecureReplacement.objects.filter(item=item, order__organization_id=item.return_request.organization_id, order__source_user_id=item.return_request.requested_by_id).select_related('order').first()
+    if rep:
+        data.update(replacement_order_number=rep.order.order_number, replacement_order_status=rep.order.status)
     return data
 
 
@@ -325,12 +331,20 @@ class InspectionPayload(ReturnPayload):
         return attrs
 
 
+class ReplacementPayload(ReturnPayload):
+    address_confirmed = serializers.BooleanField()
+    def validate(self, attrs):
+        if self.initial_data.get('address_confirmed') is not True:
+            raise serializers.ValidationError('Confirm customer agreement to reuse the original delivery address.')
+        return attrs
+
+
 class SubmitReturn(StrictSerializer):
     action = serializers.ChoiceField(choices=ACTIONS)
     payload = serializers.DictField()
     reason = serializers.CharField(max_length=500)
     def validate(self, attrs):
-        serializer = {RECEIVE: ReceiptPayload, INSPECT: InspectionPayload}.get(attrs['action'], ReturnPayload)
+        serializer = {RECEIVE: ReceiptPayload, INSPECT: InspectionPayload, REPLACE: ReplacementPayload}.get(attrs['action'], ReturnPayload)
         s = serializer(data=attrs['payload']); s.is_valid(raise_exception=True)
         attrs['payload'] = dict(s.validated_data)
         return attrs
@@ -347,16 +361,25 @@ class ReturnApprovalView(CategoryApprovalView):
             raise NotFound()
         super().initial(request, *args, **kwargs)
     def prepare_payload(self, action, submitted, org_id):
-        _, evidence = _snapshot(org_id, submitted['return_id'], lock=True, action=action)
+        _, evidence = (replacement.snapshot(org_id, submitted['return_id'], lock=True) if action == REPLACE else _snapshot(org_id, submitted['return_id'], lock=True, action=action))
         if evidence['fingerprint'] != submitted['expected_fingerprint']:
             raise ApprovalConflict('Return evidence changed. Refresh.')
-        evidence.update(_warehouse_payload(action, submitted, evidence, org_id))
+        if action == REPLACE:
+            evidence['address_confirmed'] = True
+        else:
+            evidence.update(_warehouse_payload(action, submitted, evidence, org_id))
         return evidence
     def check_duplicate(self, candidates, action, payload):
         if candidates.filter(payload__return_id=payload['return_id']).exists():
             raise ApprovalConflict('A live return proposal already exists.')
     def validate_execution(self, row, org_id):
-        target, evidence = _snapshot(org_id, row.payload['return_id'], lock=True, action=row.action)
+        if row.action == REPLACE:
+            target, evidence = replacement.snapshot(org_id, row.payload['return_id'], lock=True)
+            if row.payload.get('address_confirmed') is not True:
+                raise ApprovalConflict('Address attestation missing.')
+            evidence['address_confirmed'] = True
+        else:
+            target, evidence = _snapshot(org_id, row.payload['return_id'], lock=True, action=row.action)
         if row.action in (RECEIVE, INSPECT):
             fields = ReceiptPayload if row.action == RECEIVE else InspectionPayload
             input_data = {k: row.payload[k] for k in fields().fields if k in row.payload}
@@ -369,6 +392,8 @@ class ReturnApprovalView(CategoryApprovalView):
             raise ApprovalConflict('Return evidence changed. Submit a fresh proposal.')
         return target
     def apply_operation(self, row, org, actor, validated):
+        if row.action == REPLACE:
+            return replacement.create_replacement(row, org, actor, validated)
         target = validated
         if row.action == RECEIVE:
             p = row.payload

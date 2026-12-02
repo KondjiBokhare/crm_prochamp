@@ -499,7 +499,7 @@ class StorefrontCustomerSummaryView(APIView):
 
 def _storefront_order_payload(order):
     data = dict(OrderSerializer(order).data)
-    if (isinstance(order.crm_data, dict) and order.crm_data.get('source') == 'secure-checkout-v1'
+    if (isinstance(order.crm_data, dict) and order.crm_data.get('source') in ('secure-checkout-v1','secure-replacement-v1')
             and order.status in (Order.OrderStatus.SHIPPED, Order.OrderStatus.DELIVERED)):
         shipments = list(order.shipments.filter(organization_id=order.organization_id).values('status', 'carrier', 'tracking_number')[:2])
         if len(shipments) == 1:

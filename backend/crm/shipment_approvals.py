@@ -315,6 +315,9 @@ class ShipmentApprovalView(CategoryApprovalView):
             message = f'Manual shipment evidence authorized: {row.payload["shipment_before"]} → {shipment.status}.'
             if row.action == DELIVER:
                 from .views import _create_customer_order_notification
+                from .replacement_approvals import SOURCE as REPLACEMENT_SOURCE, complete_delivery
+                if order.crm_data.get('source') == REPLACEMENT_SOURCE:
+                    complete_delivery(order, org, actor)
                 _create_customer_order_notification(order, Order.OrderStatus.DELIVERED, created_by=actor, shipment=shipment)
         OrderActivityEvent.objects.create(organization=org, order=order, event_type=OrderActivityEvent.EventType.SHIPMENT,
             message=message, metadata={'approval_id': row.pk, 'shipment_id': shipment.pk, 'status': shipment.status}, created_by=actor)

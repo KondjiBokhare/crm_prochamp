@@ -200,5 +200,5 @@ def _release_locked(org, record, order):
 def protect_storefront_order(order):
     """Until fulfillment/cancellation approvals exist, do not allow legacy staff mutations."""
     details = order.crm_data if isinstance(order.crm_data, dict) else {}
-    if order.source_user_id or details.get('source') in ('storefront-api', 'legacy-browser-demo', 'secure-checkout-v1') or hasattr(order, 'checkout_allocation'):
+    if order.source_user_id or details.get('source') in ('storefront-api', 'legacy-browser-demo', 'secure-checkout-v1', 'secure-replacement-v1') or hasattr(order, 'checkout_allocation'):
         raise CheckoutConflict('Storefront order changes require the upcoming authorized fulfillment/cancellation workflow.')

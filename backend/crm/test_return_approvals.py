@@ -294,10 +294,10 @@ class ReturnApprovalTests(CheckoutFixtures, APITestCase):
         self.ir=self.disposition_actor('reviewer','REVIEWER')
         self.ia=self.disposition_actor('approver','APPROVER')
 
-    def inspect_for_disposition(self, saleable=1, damaged=0, hold=1):
+    def inspect_for_disposition(self, saleable=1, damaged=0, hold=1, preferred_resolution="REFUND"):
         from .return_approvals import RECEIVE, INSPECT
         qty=saleable+damaged+hold
-        r=self.intake(quantity=qty);self.assertEqual(r.status_code,201,r.data)
+        r=self.intake(quantity=qty,preferred_resolution=preferred_resolution);self.assertEqual(r.status_code,201,r.data)
         t=self.warehouse_target(AUTHORIZE)[0]
         r=self.write(self.maker,self.url,{'action':AUTHORIZE,'payload':{'return_id':t['return_id'],'expected_fingerprint':t['fingerprint']},'reason':'Approve return'})
         self.assertEqual(r.status_code,201,r.data);pk=r.data['id'];self.verify(pk)
@@ -407,3 +407,89 @@ class ReturnApprovalTests(CheckoutFixtures, APITestCase):
         payload={'action':'ADJUST_STOCK','payload':{'product_id':self.product.pk,'expected_updated_at':self.product.updated_at.isoformat(),'expected_stock':self.product.stock,'direction':'ADD','quantity':1,'movement_type':'RESTOCK'},'reason':'Manual inventory'}
         with patch('crm.inventory_approvals.HOURLY_UNITS',2):
             self.assertEqual(self.write(self.im,'/api/crm/approvals/inventory/',payload).status_code,409)
+
+
+    def replacement_ready(self, preferred='REPLACEMENT', hold=0):
+        # settings override is also applied to calling tests; keep helper focused on real approval APIs.
+        pk=self.disposition_proposal(saleable=1,damaged=1-hold,hold=hold,preferred_resolution=preferred)
+        self.assertEqual(self.disposition_decide(self.ir,pk,'verify').status_code,200)
+        self.assertEqual(self.disposition_decide(self.ia,pk,'approve').status_code,200)
+        return self.warehouse_target('AUTHORIZE_REPLACEMENT')
+
+    def replacement_submit(self, target, **fields):
+        return self.write(self.maker,self.url,{'action':'AUTHORIZE_REPLACEMENT','payload':{'return_id':target['return_id'],
+            'expected_fingerprint':target['fingerprint'],'address_confirmed':True,**fields},'reason':'Customer confirmed address; same SKU replacement'})
+
+    @override_settings(REPLACEMENT_APPROVAL_REQUIRED=True)
+    def test_replacement_allocates_once_and_links_no_charge_order(self):
+        import uuid
+        from .models import SecureReplacement, RazorpayRefund
+        from .order_fulfillment_approvals import _snapshot, _cancellation_snapshot
+        from .business_approvals import ApprovalConflict
+        t=self.replacement_ready()[0];r=self.replacement_submit(t);self.assertEqual(r.status_code,201,r.data);pk=r.data['id'];self.verify(pk)
+        self.product.refresh_from_db();self.assertEqual(self.product.stock,4);self.assertEqual(Order.objects.count(),1)
+        key=uuid.uuid4();r=self.decision(self.approver,pk,'approve',key=key);self.assertEqual(r.status_code,200,r.data)
+        self.assertEqual(self.decision(self.approver,pk,'approve',key=key,otp=False).status_code,200)
+        rep=SecureReplacement.objects.get();self.product.refresh_from_db();self.order.refresh_from_db()
+        self.assertEqual((self.product.stock,rep.order.amount,rep.order.status,self.order.status),(2,0,'CONFIRMED','DELIVERED'))
+        self.assertEqual(rep.order.source_user_id,self.order.source_user_id);self.assertEqual(rep.order.customer_id,self.order.customer_id)
+        self.assertEqual(rep.order.checkout_allocation.state,'COMMITTED');self.assertEqual(rep.stock_movement.quantity_delta,-2)
+        self.assertEqual(Return.objects.get().status,'REPLACEMENT_PENDING');self.assertFalse(RazorpayRefund.objects.exists())
+        self.assertEqual(self.warehouse_target('AUTHORIZE_REPLACEMENT'),[])
+        self.assertEqual(self.client.get(self.customer_url).data['requests'][0]['replacement_order_number'],rep.order.order_number)
+        _, evidence=_snapshot(self.org.pk,rep.order_id);self.assertEqual(evidence['payment'],'Approved replacement — no payment due')
+        with self.assertRaises(ApprovalConflict):_cancellation_snapshot(self.org.pk,rep.order_id)
+        with self.assertRaises(ApprovalConflict):_cancellation_snapshot(self.org.pk,rep.order_id,paid=True)
+
+    @override_settings(REPLACEMENT_APPROVAL_REQUIRED=True)
+    def test_replacement_rejects_refund_preference_and_hold(self):
+        self.assertEqual(self.replacement_ready(preferred='REFUND'),[])
+
+    @override_settings(REPLACEMENT_APPROVAL_REQUIRED=True)
+    def test_replacement_quarantine_requires_review(self):
+        self.assertEqual(self.replacement_ready(hold=1),[])
+
+    @override_settings(REPLACEMENT_APPROVAL_REQUIRED=True)
+    def test_replacement_stale_stock_and_address_attestation(self):
+        t=self.replacement_ready()[0]
+        self.assertEqual(self.replacement_submit(t,address_confirmed=False).status_code,400)
+        self.assertEqual(self.replacement_submit(t,quantity=100).status_code,400)
+        r=self.replacement_submit(t);self.assertEqual(r.status_code,201,r.data);pk=r.data['id'];self.verify(pk)
+        type(self.product).objects.filter(pk=self.product.pk).update(stock=1)
+        self.assertEqual(self.decision(self.approver,pk,'approve').status_code,409)
+        self.assertEqual(Order.objects.count(),1)
+
+    @override_settings(REPLACEMENT_APPROVAL_REQUIRED=True)
+    def test_replacement_audit_rollback(self):
+        from .models import SecureReplacement
+        t=self.replacement_ready()[0];r=self.replacement_submit(t);self.assertEqual(r.status_code,201,r.data);pk=r.data['id'];self.verify(pk)
+        with patch('crm.replacement_approvals.create_audit_log',side_effect=RuntimeError('audit unavailable')):
+            with self.assertRaises(RuntimeError):self.decision(self.approver,pk,'approve')
+        self.product.refresh_from_db();self.assertEqual(self.product.stock,4);self.assertEqual(Order.objects.count(),1)
+        self.assertFalse(SecureReplacement.objects.exists());self.assertEqual(Return.objects.get().status,'INSPECTED')
+
+    @override_settings(REPLACEMENT_APPROVAL_REQUIRED=True)
+    def test_replacement_secure_shipping_and_delivery_close_return_without_cod(self):
+        from .models import SecureReplacement
+        from .order_fulfillment_approvals import ACTION as FULFILL, _snapshot as order_snapshot
+        from .shipment_approvals import PACK, DISPATCH, OUT_FOR_DELIVERY, DELIVER, _snapshot as shipment_snapshot
+        from .test_shipment_approvals import ShipmentApprovalTests
+        t=self.replacement_ready()[0]; r=self.replacement_submit(t);self.assertEqual(r.status_code,201,r.data)
+        pk=r.data['id'];self.verify(pk);self.assertEqual(self.decision(self.approver,pk,'approve').status_code,200)
+        rep=SecureReplacement.objects.get(); oid=rep.order_id
+        def actors(module):
+            return [ShipmentApprovalTests.actor(self,f'rep-{module}-{stage}',role,stage,module=module) for role,stage in [('OPERATIONS','MAKER'),('SUPPORT','REVIEWER'),('FINANCE','APPROVER')]]
+        def approve(module, people, action, evidence, **extras):
+            path=f'/api/crm/approvals/{module}/'; payload={'order_id':oid,'expected_updated_at':evidence['expected_updated_at'],'expected_fingerprint':evidence['fingerprint'],**extras}
+            result=self.write(people[0],path,{'action':action,'payload':payload,'reason':'Checked replacement evidence'});self.assertEqual(result.status_code,201,result.data)
+            for actor,decision in zip(people[1:],('verify','approve')):
+                response=self.write(actor,f'{path}{result.data["id"]}/decision/',{'decision':decision,'note':'Verified'});self.assertEqual(response.status_code,200,response.data)
+        approve('orders',actors('orders'),FULFILL,order_snapshot(self.org.pk,oid)[1])
+        people=actors('shipments')
+        for action,fields in [(PACK,dict(carrier='Test courier',tracking_number='AWB-REPLACE',packing_reference='PACK-REPLACE')),(DISPATCH,dict(handover_reference='HANDOVER-R')),(OUT_FOR_DELIVERY,dict(delivery_reference='OUT-R')),(DELIVER,dict(delivery_reference='POD-R2'))]:
+            evidence=shipment_snapshot(self.org.pk,oid,action=action)[2]
+            if action==DELIVER:self.assertFalse(evidence['cod_collection_required'])
+            approve('shipments',people,action,evidence,**fields)
+        rep.order.refresh_from_db(); self.product.refresh_from_db()
+        self.assertEqual((rep.order.status,Return.objects.get().status,self.product.stock),('DELIVERED','CLOSED',2))
+        self.assertEqual(rep.order.amount,0);self.assertNotIn('codCollectionApprovalId',rep.order.crm_data)

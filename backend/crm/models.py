@@ -271,6 +271,7 @@ class OrderReturnRequest(models.Model):
         ITEM_RECEIVED = "ITEM_RECEIVED", "Item received"
         INSPECTED = "INSPECTED", "Inspected"
         REFUND_PENDING = "REFUND_PENDING", "Refund pending"
+        REPLACEMENT_PENDING = "REPLACEMENT_PENDING", "Replacement pending"
         CLOSED = "CLOSED", "Closed"
 
     organization = models.ForeignKey(Organization, on_delete=models.CASCADE, related_name="order_return_requests")
@@ -1297,6 +1298,7 @@ class StockMovement(models.Model):
         CHECKOUT_HOLD = "CHECKOUT_HOLD", "Checkout stock reservation"
         CHECKOUT_RELEASE = "CHECKOUT_RELEASE", "Expired reservation release"
         CHECKOUT_CANCEL = "CHECKOUT_CANCEL", "Approved cancellation release"
+        REPLACEMENT_ALLOCATE = "REPLACEMENT_ALLOCATE", "Approved replacement allocation"
 
     organization = models.ForeignKey(
         Organization, on_delete=models.CASCADE, related_name="stock_movements"
@@ -1662,3 +1664,12 @@ class SecureReturnDisposition(models.Model):
         constraints = [models.UniqueConstraint(fields=['organization', 'reference'], name='crm_return_disposition_ref_unique'),
             models.CheckConstraint(condition=models.Q(saleable_quantity__gt=0, stock_movement__isnull=False) | models.Q(saleable_quantity=0, stock_movement__isnull=True), name='crm_return_disposition_movement_match'),
             models.CheckConstraint(condition=models.Q(saleable_quantity__gt=0) | models.Q(damaged_quantity__gt=0) | models.Q(hold_quantity__gt=0), name='crm_return_disposition_nonempty')]
+
+
+class SecureReplacement(models.Model):
+    """One approved no-charge replacement per returned purchase line."""
+    item = models.OneToOneField(SecureReturnItem, on_delete=models.PROTECT, related_name="replacement")
+    order = models.OneToOneField(Order, on_delete=models.PROTECT, related_name="replacement_record")
+    approval = models.OneToOneField(BusinessApprovalRequest, on_delete=models.PROTECT, related_name="+")
+    stock_movement = models.OneToOneField(StockMovement, on_delete=models.PROTECT, related_name="+")
+    created_at = models.DateTimeField(auto_now_add=True)

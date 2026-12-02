@@ -79,7 +79,8 @@ def _snapshot(org_id, order_id, *, lock=False, expected_status=Order.OrderStatus
     if not allocation or not order or not order.source_user_id or allocation.actor_id != order.source_user_id:
         raise ApprovalConflict('Order is unavailable or has no confirmed committed checkout allocation.')
     d = order.crm_data
-    if not isinstance(d, dict) or d.get('source') != 'secure-checkout-v1':
+    from .replacement_approvals import SOURCE as REPLACEMENT_SOURCE, validate_fulfillment as validate_replacement
+    if not isinstance(d, dict) or d.get('source') not in ('secure-checkout-v1', REPLACEMENT_SOURCE):
         raise ApprovalConflict('Legacy orders require reconciliation before fulfillment.')
     attempts = RazorpayAttempt.objects.filter(allocation=allocation)
     if lock:
@@ -88,7 +89,10 @@ def _snapshot(org_id, order_id, *, lock=False, expected_status=Order.OrderStatus
     if attempt and not allow_refund and RazorpayRefund.objects.filter(attempt=attempt).exists():
         raise ApprovalConflict('An authorized refund blocks further fulfillment.')
     method = d.get('paymentMethod')
-    if method == 'Cash on Delivery':
+    if d.get('source') == REPLACEMENT_SOURCE:
+        validate_replacement(order, allocation, attempt)
+        payment = 'Approved replacement — no payment due'
+    elif method == 'Cash on Delivery':
         if attempt or d.get('paymentStatus') != 'Pay on delivery':
             raise ApprovalConflict('COD payment evidence is inconsistent.')
         payment = 'COD — collection pending'
@@ -140,6 +144,9 @@ def _cancellation_snapshot(org_id, order_id, *, lock=False, paid=False, allow_re
             raise ApprovalConflict('Approved packing evidence is required.')
     else:
         order, evidence = _snapshot(org_id, order_id, lock=lock, expected_status=status, allow_refund=allow_refund)
+    from .replacement_approvals import SOURCE as REPLACEMENT_SOURCE
+    if order.crm_data.get('source') == REPLACEMENT_SOURCE:
+        raise ApprovalConflict('Replacement cancellation requires a separate stock reconciliation workflow.')
     if paid:
         if not refund_enabled() or order.crm_data.get('paymentMethod') == 'Cash on Delivery':
             raise ApprovalConflict('Test refund is unavailable or order is not prepaid.')

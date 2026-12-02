@@ -1,9 +1,10 @@
 const BASE='/api/crm/approvals/returns/';
 export const REASONS=['DAMAGED','DEFECTIVE','WRONG_ITEM','NOT_AS_DESCRIBED','CHANGE_OF_MIND','OTHER'];
 export const RECEIVE='CONFIRM_RETURN_RECEIPT',INSPECT='CONFIRM_RETURN_INSPECTION';
-export const ACTIONS=['AUTHORIZE_RETURN_PICKUP','DECLINE_RETURN_REQUEST',RECEIVE,INSPECT];
-const statusFor=action=>action===RECEIVE?'APPROVED':action===INSPECT?'ITEM_RECEIVED':'REQUESTED';
-export const actionLabel=action=>action===ACTIONS[0]?'Authorize return pickup':action===ACTIONS[1]?'Decline return request':action===RECEIVE?'Confirm warehouse receipt':action===INSPECT?'Confirm warehouse inspection':action;
+export const REPLACE='AUTHORIZE_REPLACEMENT';
+export const ACTIONS=['AUTHORIZE_RETURN_PICKUP','DECLINE_RETURN_REQUEST',RECEIVE,INSPECT,REPLACE];
+const statusFor=action=>action===RECEIVE?'APPROVED':action===INSPECT?'ITEM_RECEIVED':action===REPLACE?'INSPECTED':'REQUESTED';
+export const actionLabel=action=>action===ACTIONS[0]?'Authorize return pickup':action===ACTIONS[1]?'Decline return request':action===RECEIVE?'Confirm warehouse receipt':action===INSPECT?'Confirm warehouse inspection':action===REPLACE?'Authorize no-charge replacement':action;
 const stages=['MAKER','REVIEWER','APPROVER'];
 const positive=n=>Number.isSafeInteger(n)&&n>0;
 function customerPath(order){if(typeof order!=='string'||!order||order.length>50)throw new Error('Invalid order.');return `/api/storefront/account/orders/${encodeURIComponent(order)}/returns/`;}
@@ -29,6 +30,9 @@ export function returnPayload(target,action=ACTIONS[0],form={}){
     const saleable=count(form.saleable_quantity),damaged=count(form.damaged_quantity),hold=count(form.hold_quantity);
     if(!positive(target.received_quantity)||saleable+damaged+hold!==target.received_quantity||form.identity_checked!==true)throw new Error('Confirm product identity; all condition counts must equal received quantity.');
     Object.assign(payload,{inspection_reference:text(form.inspection_reference,3,120),identity_reference:text(form.identity_reference,3,120),saleable_quantity:saleable,damaged_quantity:damaged,hold_quantity:hold,findings:text(form.findings,3,1000),identity_checked:true});
+  }else if(action===REPLACE){
+    if(target.preferred_resolution!=='REPLACEMENT'||!positive(target.disposition_id)||!positive(target.quantity)||!Number.isSafeInteger(target.stock_before)||target.stock_before<target.quantity||target.hold_quantity!==0||form.address_confirmed!==true)throw new Error('Replacement requires eligible disposition, stock and confirmed original address.');
+    payload.address_confirmed=true;
   }
   return payload;
 }

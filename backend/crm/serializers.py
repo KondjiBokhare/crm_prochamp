@@ -1454,7 +1454,7 @@ class InventoryAdjustmentSerializer(serializers.Serializer):
     product_id = serializers.IntegerField(min_value=1)
     direction = serializers.ChoiceField(choices=[("ADD", "Add stock"), ("REMOVE", "Remove stock"), ("SET", "Set exact stock")])
     quantity = serializers.IntegerField(min_value=0, max_value=1_000_000)
-    movement_type = serializers.ChoiceField(choices=[choice for choice in _StockMovement.MovementType.choices if not choice[0].startswith("CHECKOUT_")], default=_StockMovement.MovementType.ADJUSTMENT)
+    movement_type = serializers.ChoiceField(choices=[choice for choice in _StockMovement.MovementType.choices if not choice[0].startswith("CHECKOUT_") and choice[0] != "REPLACEMENT_ALLOCATE"], default=_StockMovement.MovementType.ADJUSTMENT)
     reason = serializers.CharField(max_length=500, allow_blank=True, required=False, default="")
 
     def validate(self, attrs):

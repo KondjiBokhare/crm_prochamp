@@ -26,3 +26,11 @@ test('warehouse operation routes target query and submission through shared appr
  const t={...target,status:'APPROVED',quantity:1},f={receipt_reference:'WH-1',received_quantity:'1',serial_mode:'NON_SERIALIZED',serial_numbers:'',physically_received:true};
  await submitReturn(async(path,opts)=>{assert.equal(path,'/api/crm/approvals/returns/');assert.equal(opts.body.action,ACTIONS[2]);assert.deepEqual(opts.body.payload,returnPayload(t,ACTIONS[2],f));assert.equal(opts.actionOtp,'123456');assert.equal(opts.idempotencyKey,'same-key');},t,ACTIONS[2],'Receive','123456','same-key',f);
 });
+
+test('replacement requires disposed same-SKU stock and original address attestation',async()=>{
+ const t={...target,status:'INSPECTED',preferred_resolution:'REPLACEMENT',disposition_id:8,quantity:2,stock_before:4,hold_quantity:0};const f={address_confirmed:true,quantity:100,amount:1000};
+ const action=ACTIONS[4];assert.equal(action,'AUTHORIZE_REPLACEMENT');assert.deepEqual(returnPayload(t,action,f),{return_id:4,expected_fingerprint:'a'.repeat(64),address_confirmed:true});
+ for(const changes of [{hold_quantity:1},{preferred_resolution:'REFUND'},{stock_before:1},{disposition_id:null}])assert.throws(()=>returnPayload({...t,...changes},action,f));
+ assert.throws(()=>returnPayload(t,action,{address_confirmed:false}));
+ await submitReturn(async(path,opts)=>{assert.equal(opts.body.action,action);assert.ok(!('amount' in opts.body.payload));assert.ok(!('quantity' in opts.body.payload));assert.equal(opts.actionOtp,'123456');},t,action,'Confirmed address','123456','key',f);
+});
