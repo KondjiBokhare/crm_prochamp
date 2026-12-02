@@ -41,6 +41,9 @@ end
 if retry > 0 then
     return {0, counts[1], counts[2], retry}
 end
+if ARGV[6] == 'inspect' then
+    return {1, counts[1], counts[2], 0}
+end
 for i=1,#KEYS do
     if cost > 0 then
         for j=1,cost do
@@ -75,18 +78,27 @@ def _limits(action, user_limit=None):
     return total, min(action_limit, total)
 
 
-def quota_snapshot(user_id, action='overview', *, cost=0, user_limit=None, emergency=False):
-    """Reserve a positive integer number of attempts, or inspect with cost=0.
+def quota_snapshot(user_id, action='overview', *, cost=0, user_limit=None, emergency=False, critical=False, reserve=True):
+    """Reserve attempts, inspect with cost=0, or probe cost without reservation.
 
     The global user key deliberately does not include tenant/role/session so changing
     them cannot reset the user's combined quota. Both keys share a Redis hash tag.
     """
+    if emergency and critical:
+        raise ValueError('Quota budgets are mutually exclusive.')
     if emergency:
         total = action_limit = settings.EMERGENCY_ACTION_QUOTA_LIMIT
         if type(total) is not int or not 1 <= total <= 25:
             raise QuotaUnavailable()
     else:
+        if critical:
+            action = 'final-execution'  # server-owned shared bucket
         total, action_limit = _limits(action, user_limit)
+        if critical:
+            limit = settings.CRITICAL_APPROVAL_HOURLY_LIMIT
+            if type(limit) is not int or not 1 <= limit <= 25:
+                raise QuotaUnavailable()
+            total = action_limit = min(total, action_limit, limit)
     if type(cost) is not int or cost < 0 or cost > min(total, action_limit):
         raise ValueError('Invalid action quota cost.')
     url = settings.ACTION_QUOTA_REDIS_URL
@@ -95,10 +107,12 @@ def quota_snapshot(user_id, action='overview', *, cost=0, user_limit=None, emerg
     prefix = f'{settings.ACTION_QUOTA_KEY_PREFIX}:{{staff:{int(user_id)}}}'
     if emergency:
         prefix += ':emergency'
+    elif critical:
+        prefix += ':critical'
     try:
         allowed, used, action_used, retry_ms = redis_client(url).eval(
             RESERVE_SCRIPT, 2, f'{prefix}:total', f'{prefix}:action:{action}',
-            WINDOW_SECONDS * 1000, total, action_limit, cost, uuid4().hex,
+            WINDOW_SECONDS * 1000, total, action_limit, cost, uuid4().hex, 'reserve' if reserve else 'inspect',
         )
     except (RedisError, ValueError, TypeError):
         logger.warning('Staff quota store unavailable', exc_info=False)

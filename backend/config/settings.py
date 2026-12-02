@@ -338,6 +338,7 @@ AUTH_USER_MODEL = "accounts.User"
 
 from corsheaders.defaults import default_headers
 CORS_ALLOW_HEADERS = (*default_headers, "x-action-otp", "idempotency-key")
+CORS_EXPOSE_HEADERS = ("Retry-After",)
 
 CORS_ALLOWED_ORIGINS = [
     "http://localhost:5173",
@@ -386,6 +387,8 @@ ACTION_QUOTA_REDIS_URL = os.getenv("ACTION_QUOTA_REDIS_URL", "")
 ACTION_QUOTA_KEY_PREFIX = "techgear:action-quota:v1"
 ACTION_QUOTA_TOTAL_LIMIT = 25
 ACTION_QUOTA_ACTION_LIMITS = {}
+# Shared final-execution budget for high-impact approval operations, per staff actor.
+CRITICAL_APPROVAL_HOURLY_LIMIT = 10
 # Fixed server-side reserve for tenant security decisions, independent of business overrides.
 EMERGENCY_ACTION_QUOTA_LIMIT = 25
 # Separate combined budget for authenticated platform control-plane writes.

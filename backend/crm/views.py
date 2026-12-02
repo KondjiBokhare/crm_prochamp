@@ -1084,6 +1084,9 @@ class CategoryListCreateView(generics.ListCreateAPIView):
 
         # Accept either one category object or a list of categories.
         is_bulk = isinstance(request.data, list)
+        if is_bulk:
+            from accounts.critical_action_limits import validate_bulk_size
+            validate_bulk_size(request, len(request.data))
 
         serializer = self.get_serializer(
             data=request.data,
@@ -1093,6 +1096,8 @@ class CategoryListCreateView(generics.ListCreateAPIView):
         serializer.is_valid(raise_exception=True)
 
         if is_bulk:
+            from accounts.critical_action_limits import reserve_bulk_units
+            reserve_bulk_units(request, len(serializer.validated_data))
             # Save all categories in one database transaction.
             from django.db import transaction
 
@@ -1242,8 +1247,14 @@ class ProductListCreateView(generics.ListCreateAPIView):
     def create(self, request, *args, **kwargs):
         from .product_approvals import require_product_creation_workflow
         require_product_creation_workflow()
+        if isinstance(request.data, list):
+            from accounts.critical_action_limits import validate_bulk_size
+            validate_bulk_size(request, len(request.data))
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
+        if isinstance(request.data, list):
+            from accounts.critical_action_limits import reserve_bulk_units
+            reserve_bulk_units(request, len(serializer.validated_data))
 
         self.perform_create(serializer)
 

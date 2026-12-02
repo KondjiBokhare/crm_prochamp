@@ -1,3 +1,4 @@
+import { isTransientSessionError } from "../services/rateLimitError.js";
 import {
   createContext,
   useContext,
@@ -157,11 +158,11 @@ export function AuthProvider({ children }) {
         if (!cancelled) {
           setAccessToken(null);
           setUser(null);
-          setAuthError(error.status === 0
-            ? "Could not reconnect to Django to restore your session. Please sign in again when the backend is available."
+          setAuthError(isTransientSessionError(error)
+            ? `${error.message || "Session verification is temporarily unavailable."} Reload when the service is available.`
             : "Your session could not be restored. Please sign in again.");
         }
-        if (safelyReadSessionStorage(API_REFRESH_TOKEN_KEY) === storedRefresh) clearApiTokens();
+        if (!isTransientSessionError(error) && safelyReadSessionStorage(API_REFRESH_TOKEN_KEY) === storedRefresh) clearApiTokens();
       } finally {
         if (!cancelled) setIsInitializing(false);
       }
@@ -349,12 +350,11 @@ try {
         safelyWriteSessionStorage(API_ACCESS_TOKEN_KEY, token);
         safelyWriteSessionStorage(API_REFRESH_TOKEN_KEY, refreshed.refresh || refresh);
         setAccessToken(token);
-        const result = await requestOnce(token);
-        return result;
       } catch (refreshError) {
-        if (safelyReadSessionStorage(API_REFRESH_TOKEN_KEY) === refresh) logout();
+        if (!isTransientSessionError(refreshError) && safelyReadSessionStorage(API_REFRESH_TOKEN_KEY) === refresh) logout();
         throw refreshError;
       }
+      return requestOnce(token);
     }
   }, [accessToken, logout]);
 
@@ -392,11 +392,11 @@ try {
         safelyWriteSessionStorage(API_ACCESS_TOKEN_KEY, token);
         safelyWriteSessionStorage(API_REFRESH_TOKEN_KEY, refreshed.refresh || refresh);
         setAccessToken(token);
-        return await authBlobRequest(path, { ...options, accessToken: token });
       } catch (refreshError) {
-        if (safelyReadSessionStorage(API_REFRESH_TOKEN_KEY) === refresh) logout();
+        if (!isTransientSessionError(refreshError) && safelyReadSessionStorage(API_REFRESH_TOKEN_KEY) === refresh) logout();
         throw refreshError;
       }
+      return authBlobRequest(path, { ...options, accessToken: token });
     }
   }, [accessToken, logout]);
 

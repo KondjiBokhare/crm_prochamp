@@ -1,3 +1,5 @@
+import { rateLimitError } from "./rateLimitError.js";
+
 const rawBaseUrl = import.meta.env.VITE_API_BASE_URL || "http://127.0.0.1:8000";
 export const API_BASE_URL = rawBaseUrl.replace(/\/+$/, "");
 export const AUTH_MODE = import.meta.env.PROD
@@ -73,7 +75,7 @@ export async function authJsonRequest(path, { method = "GET", body, accessToken,
     const error = new Error(messageFromPayload(payload, `Request failed (${response.status}).`));
     error.status = response.status;
     error.payload = payload;
-    throw error;
+    throw rateLimitError(error, response);
   }
   return payload;
 }
@@ -97,7 +99,7 @@ export async function authBlobRequest(path, { accessToken, signal } = {}) {
     const error = new Error(detail);
     error.status = response.status;
     error.payload = payload;
-    throw error;
+    throw rateLimitError(error, response);
   }
   return response.blob();
 }

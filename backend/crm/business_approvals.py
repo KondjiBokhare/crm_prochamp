@@ -15,6 +15,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.action_mfa import require_action_mfa
+from accounts.critical_action_limits import reserve_bulk_units, reserve_critical_execution
 from accounts.db_contention import is_sqlite_write_contention
 from accounts.approval_authorities import has_approval_authority, effective_authorities
 from accounts.models import AuthSession, Organization, User
@@ -287,6 +288,8 @@ class CategoryApprovalView(APIView):
                 return _receipt_response(receipt)
             action = serializer.validated_data['action']
             submitted = serializer.validated_data['payload']
+            if self.crm_page_permission == 'products' and action == 'BULK_CREATE':
+                reserve_bulk_units(request, len(submitted['products']), actor=actor)
             payload = self.prepare_payload(action, submitted, org.pk)
             now = timezone.now()
             # Serialized by the tenant lock; case-insensitive duplicate pending names.
@@ -345,6 +348,10 @@ class ApprovalDecisionMixin:
                     raise ApprovalConflict('Reviewer authority is no longer valid.')
                 validated = self.validate_execution(row, org.pk)
                 self.check_decision_budget(row, org.pk, stage, validated)
+                if row.module == 'products' and row.action == 'BULK_CREATE':
+                    # Count the persisted and revalidated batch, never client-supplied size.
+                    reserve_bulk_units(request, len(validated), actor=actor)
+                reserve_critical_execution(actor, row.module, row.action, stage, decision)
             if stage == 'REVIEWER':
                 row.reviewer, row.review_note, row.reviewed_at = actor, note, now
                 row.status = Approval.Status.REJECTED if decision == 'reject' else Approval.Status.PENDING_APPROVAL

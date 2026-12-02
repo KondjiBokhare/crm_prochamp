@@ -94,7 +94,7 @@ export default function ProductApprovalWorkspace({stage, request, categories = [
         <label className="crm-form-field"><span>Operation *</span><select disabled={busy} value={operation} onChange={e=>{setOperation(e.target.value);resetProduct();resetBulk();setProductId("");clearDecision();setError("");}}>{Object.entries(productActions).map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></label>
         {operation === "BULK_CREATE" ? <div className="crm-bulk-upload">
         <div className="crm-bulk-summary"><strong>Import CSV proposal</strong><a href="/product-approval-template.csv" download>Download template</a></div>
-        <p>1–100 products · 256 KiB · Replace example category ID with your own. No products are created until final approval.</p>
+        <p>1–100 products per CSV format · 256 KiB. Hourly staff quota counts each product at submission, verification and final approval (normally at most 25 per batch). Split larger batches. No products are created until final approval.</p>
         <details><summary>Available category IDs</summary><div className="crm-bulk-categories">{categories.map(c=><span key={c.id}>{c.id} — {c.name}{c.active?"":" (Inactive)"}</span>)}</div></details>
         <label className="crm-form-field"><span>CSV file</span><input type="file" accept=".csv,text/csv" disabled={busy || bulkReading} onChange={loadBulk}/></label>
         {bulkReading && <p role="status">Validating CSV…</p>}{bulk && <><strong>{bulk.name}</strong><BulkPreview products={bulk.products} categories={categories}/></>}

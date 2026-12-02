@@ -172,14 +172,34 @@ class ActionQuotaTests(APITestCase):
         self.assertEqual(quota_snapshot(self.admin.pk)['used'], 2)
         self.assertEqual(quota_snapshot(self.admin.pk, emergency=True)['used'], 0)
 
-    def test_configured_limit_is_enforced_on_real_crm_write(self):
+    def assert_product_write_attempt_quota(self, expected_status):
+        from crm.models import Product
+
         self.staff.action_quota_limit = 2
         self.staff.save(update_fields=['action_quota_limit'])
         self.client.force_authenticate(self.staff)
-        # Invalid product submissions still consume a controlled attempt.
-        for _ in range(2):
+        initial_count = Product.objects.filter(organization=self.staff.organization).count()
+        # Rejected write attempts must consume quota without creating products.
+        for used in (1, 2):
             response = self.client.post('/api/crm/products/', {}, format='json')
-            self.assertEqual(response.status_code, 400, response.data)
+            self.assertEqual(response.status_code, expected_status, response.data)
+            if expected_status == 409:
+                self.assertIn('Product changes require independent approval', str(response.data))
+            summary = self.client.get('/api/auth/action-quota/').data
+            self.assertEqual((summary['used'], summary['remaining']), (used, 2 - used))
         response = self.client.post('/api/crm/products/', {}, format='json')
         self.assertEqual(response.status_code, 429, response.data)
-        self.assertEqual(self.client.get('/api/auth/action-quota/').data['remaining'], 0)
+        self.assertGreater(int(response['Retry-After']), 0)
+        summary = self.client.get('/api/auth/action-quota/').data
+        self.assertEqual((summary['used'], summary['remaining']), (2, 0))
+        self.assertEqual(Product.objects.filter(organization=self.staff.organization).count(), initial_count)
+
+    @override_settings(PRODUCT_CREATE_APPROVAL_REQUIRED=False)
+    def test_configured_limit_is_enforced_on_real_crm_write(self):
+        # Legacy policy: malformed product data reaches serializer validation.
+        self.assert_product_write_attempt_quota(400)
+
+    @override_settings(PRODUCT_CREATE_APPROVAL_REQUIRED=True)
+    def test_configured_limit_is_enforced_on_approval_guarded_crm_write(self):
+        # Secure policy: direct writes conflict with independent approval.
+        self.assert_product_write_attempt_quota(409)
