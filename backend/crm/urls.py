@@ -7,6 +7,7 @@ at `/api/storefront/account/` by the project URL configuration.
 from django.urls import path
 
 from . import views
+from .campaign_approvals import Capabilities as CampaignCapabilities, Targets as CampaignTargets, Segments as CampaignSegments, CampaignApprovalView, CampaignDecisionView
 from .review_approvals import Capabilities as ReviewCapabilities, Targets as ReviewTargets, ReviewApprovalView, ReviewDecisionView, CustomerEdit
 from .support_approvals import Capabilities as SupportCapabilities, Targets as SupportTargets, SupportApprovalView, SupportDecisionView
 from .return_approvals import CustomerReturnView, ReturnCapabilitiesView, ReturnRecordsView, ReturnApprovalView, ReturnDecisionView
@@ -22,6 +23,11 @@ from .return_disposition import DispositionCapabilitiesView, DispositionRecordsV
 
 # Tenant CRM: customer records, interactions, orders, campaigns, reporting.
 urlpatterns = [
+    path("approvals/campaigns/capabilities/", CampaignCapabilities.as_view(), name="campaign-approval-capabilities"),
+    path("approvals/campaigns/targets/", CampaignTargets.as_view(), name="campaign-approval-targets"),
+    path("approvals/campaigns/segments/", CampaignSegments.as_view(), name="campaign-approval-segments"),
+    path("approvals/campaigns/", CampaignApprovalView.as_view(), name="campaign-approval-list"),
+    path("approvals/campaigns/<int:pk>/decision/", CampaignDecisionView.as_view(), name="campaign-approval-decision"),
     path("approvals/product-reviews/capabilities/", ReviewCapabilities.as_view()),
     path("approvals/product-reviews/targets/", ReviewTargets.as_view()),
     path("approvals/product-reviews/", ReviewApprovalView.as_view()),

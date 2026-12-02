@@ -3,7 +3,7 @@ from django.core.exceptions import ValidationError
 
 STAGES = ('MAKER', 'REVIEWER', 'APPROVER')
 ORDINARY_ROLES = frozenset(('SALES', 'MARKETING', 'SUPPORT', 'OPERATIONS', 'MANAGEMENT', 'ANALYST', 'FINANCE'))
-CROSS_DEPARTMENT_MODULES = frozenset(('categories', 'products', 'inventory', 'coupons', 'orders', 'shipments', 'returns', 'support', 'productReviews'))
+CROSS_DEPARTMENT_MODULES = frozenset(('categories', 'products', 'inventory', 'coupons', 'orders', 'shipments', 'returns', 'support', 'productReviews', 'campaigns'))
 MODULE_ROLES = {
     'categories': ('OPERATIONS',),
     'products': ('OPERATIONS',),

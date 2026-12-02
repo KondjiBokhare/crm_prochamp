@@ -123,8 +123,22 @@ class OrderAdmin(admin.ModelAdmin):
         "updated_at",
     )
 
+class CampaignPlanningReadOnlyMixin:
+    def has_add_permission(self, request):
+        from .campaign_approvals import enabled
+        return not enabled() and super().has_add_permission(request)
+
+    def has_change_permission(self, request, obj=None):
+        from .campaign_approvals import enabled
+        return not enabled() and super().has_change_permission(request, obj)
+
+    def has_delete_permission(self, request, obj=None):
+        from .campaign_approvals import enabled
+        return not enabled() and super().has_delete_permission(request, obj)
+
+
 @admin.register(Segment)
-class SegmentAdmin(admin.ModelAdmin):
+class SegmentAdmin(CampaignPlanningReadOnlyMixin, admin.ModelAdmin):
 
     list_display = (
         "id",
@@ -162,7 +176,7 @@ class SegmentAdmin(admin.ModelAdmin):
     )
 
 @admin.register(Campaign)
-class CampaignAdmin(admin.ModelAdmin):
+class CampaignAdmin(CampaignPlanningReadOnlyMixin, admin.ModelAdmin):
 
     list_display = (
         "id",
@@ -203,7 +217,7 @@ class CampaignAdmin(admin.ModelAdmin):
     )
 
 @admin.register(CampaignResponse)
-class CampaignResponseAdmin(admin.ModelAdmin):
+class CampaignResponseAdmin(CampaignPlanningReadOnlyMixin, admin.ModelAdmin):
 
     list_display = (
         "id",

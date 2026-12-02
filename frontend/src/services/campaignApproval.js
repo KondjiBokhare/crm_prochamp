@@ -1,0 +1,14 @@
+const BASE='/api/crm/approvals/campaigns/';
+export const CREATE='CREATE_CAMPAIGN',EDIT='EDIT_CAMPAIGN',SCHEDULE='SCHEDULE_CAMPAIGN',PAUSE='UNSCHEDULE_CAMPAIGN',CANCEL='CANCEL_CAMPAIGN';
+export const ACTIONS=[CREATE,EDIT,SCHEDULE,PAUSE,CANCEL];
+export const CHANNELS=['EMAIL','SMS','WHATSAPP','PUSH'];
+export const label=a=>String(a||'').replaceAll('_',' ');
+const id=n=>Number.isSafeInteger(n)&&n>0;
+function page(data){if(!Array.isArray(data?.results)||!Number.isSafeInteger(data.count)||data.count<0)throw new Error('Invalid campaign queue.');return data;}
+export async function campaignPolicy(request){const p=await request(`${BASE}capabilities/`);if(typeof p?.enabled!=='boolean'||p.delivery_enabled!==false||![null,'MAKER','REVIEWER','APPROVER'].includes(p.stage)||(!p.enabled&&p.stage!==null))throw new Error('Campaign policy unavailable.');return p;}
+export async function campaignPage(request,path='',n=1,search=''){return page(await request(`${BASE}${path}?${new URLSearchParams({page:String(n),search})}`));}
+function details(form){const name=String(form.name||'').trim(),description=String(form.description||'').trim(),subject=String(form.subject||'').trim(),message=String(form.message||'').trim(),segment_id=Number(form.segment_id),campaign_type=form.campaign_type;if(!name||name.length>150||description.length>1000||!subject||subject.length>200||!message||message.length>10000||!id(segment_id)||!CHANNELS.includes(campaign_type))throw new Error('Complete valid campaign details.');return {name,description,subject,message,segment_id,campaign_type};}
+export function campaignPayload(action,target,form){if(action===CREATE)return details(form);if(!id(target?.campaign_id)||! /^[a-f0-9]{64}$/.test(target.fingerprint||'')||!ACTIONS.includes(action)||!target.allowed_actions?.includes(action))throw new Error('Choose a current eligible campaign.');const p={campaign_id:target.campaign_id,expected_fingerprint:target.fingerprint};if(action===EDIT)p.details=details(form);if(action===SCHEDULE){const date=new Date(form.scheduled_at);if(!Number.isFinite(date.valueOf())||date.valueOf()<=Date.now())throw new Error('Choose a future schedule.');p.scheduled_at=date.toISOString();}return p;}
+export function submitCampaign(request,action,target,form,note,otp,key){return request(BASE,{method:'POST',body:{action,payload:campaignPayload(action,target,form),reason:note.trim()},actionOtp:otp,idempotencyKey:key});}
+export const campaignDecisions=(stage,status)=>stage==='REVIEWER'&&status==='PENDING_REVIEW'?['verify','reject']:stage==='APPROVER'&&status==='PENDING_APPROVAL'?['approve','reject']:[];
+export function decideCampaign(request,row,stage,decision,note,otp,key){if(!id(row?.id)||!campaignDecisions(stage,row.status).includes(decision))throw new Error('Decision not permitted.');return request(`${BASE}${row.id}/decision/`,{method:'POST',body:{decision,note:note.trim()},actionOtp:otp,idempotencyKey:key});}

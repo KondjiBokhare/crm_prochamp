@@ -9,8 +9,9 @@ test('operations coupon and finance final approval are explicit eligible cross-d
   assert.equal(isCrossDepartment('MARKETING','coupons'),false);
 });
 test('unimplemented modules keep their department restrictions and privileged accounts cannot receive a grant',()=>{
-  assert.equal(eligibleApprovalModule('OPERATIONS','campaigns'),false);
+  assert.equal(eligibleApprovalModule('OPERATIONS','campaigns'),true);
   assert.equal(eligibleApprovalModule('MARKETING','campaigns'),true);
+  assert.equal(eligibleApprovalModule('OPERATIONS','banners'),false);
   for(const role of ['ADMIN','PLATFORM_ADMIN','PLATFORM_SECURITY_OFFICER','CUSTOMER','__proto__'])assert.equal(eligibleApprovalModule(role,'coupons'),false);
   assert.equal(eligibleApprovalModule('OPERATIONS','userManagement'),false);
 });

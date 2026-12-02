@@ -23,6 +23,7 @@ const LIVE_APPROVALS = {
   returns: 'Customer return eligibility and pickup authorization',
   support: 'Ticket assignment, priority, resolution and status',
   productReviews: 'Verified review publication and policy moderation',
+  campaigns: 'Draft creation, editing, scheduling, unscheduling and cancellation (no dispatch)',
 };
 export function recommendedPages(role) {
   const normalized = normalizeRoleName(role);

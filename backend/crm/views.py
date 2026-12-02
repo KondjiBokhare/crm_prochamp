@@ -498,6 +498,27 @@ class SegmentDetailView(
     crm_page_permission = "segments"
     permission_classes = [HasCRMPagePermission]
 
+    @transaction.atomic
+    def update(self, request, *args, **kwargs):
+        from .campaign_approvals import enabled, ApprovalConflict
+        from accounts.models import Organization
+        if enabled():
+            Organization.objects.select_for_update().get(pk=request.user.organization_id)
+            segment = self.get_object()
+            if segment.campaigns.filter(status='SCHEDULED').exists():
+                raise ApprovalConflict('Unschedule linked campaigns through approval before editing their audience.')
+        return super().update(request, *args, **kwargs)
+
+    @transaction.atomic
+    def destroy(self, request, *args, **kwargs):
+        from .campaign_approvals import enabled, ApprovalConflict
+        from accounts.models import Organization
+        if enabled():
+            Organization.objects.select_for_update().get(pk=request.user.organization_id)
+            if self.get_object().campaigns.exists():
+                raise ApprovalConflict('A linked campaign prevents segment deletion.')
+        return super().destroy(request, *args, **kwargs)
+
     def get_queryset(self):
         return Segment.objects.filter(
             organization=self.request.user.organization
@@ -569,9 +590,15 @@ class CampaignListCreateView(generics.ListCreateAPIView):
     crm_page_permission = "campaigns"
     permission_classes = [HasCRMPagePermission]
 
+    def create(self, request, *args, **kwargs):
+        from .campaign_approvals import require_workflow
+        require_workflow()
+        return super().create(request, *args, **kwargs)
+
     def get_queryset(self):
         return Campaign.objects.filter(
-            organization=self.request.user.organization
+            organization=self.request.user.organization,
+            segment__organization=self.request.user.organization,
         ).select_related(
             "segment",
             "created_by",
@@ -615,9 +642,20 @@ class CampaignDetailView(
     crm_page_permission = "campaigns"
     permission_classes = [HasCRMPagePermission]
 
+    def update(self, request, *args, **kwargs):
+        from .campaign_approvals import require_workflow
+        require_workflow()
+        return super().update(request, *args, **kwargs)
+
+    def destroy(self, request, *args, **kwargs):
+        from .campaign_approvals import require_workflow
+        require_workflow()
+        return super().destroy(request, *args, **kwargs)
+
     def get_queryset(self):
         return Campaign.objects.filter(
-            organization=self.request.user.organization
+            organization=self.request.user.organization,
+            segment__organization=self.request.user.organization,
         ).select_related(
             "segment",
             "created_by",
@@ -646,9 +684,16 @@ class CampaignResponseListCreateView(
     crm_page_permission = "campaigns"
     permission_classes = [HasCRMPagePermission]
 
+    def create(self, request, *args, **kwargs):
+        from .campaign_approvals import require_workflow
+        require_workflow()
+        return super().create(request, *args, **kwargs)
+
     def get_queryset(self):
         return CampaignResponse.objects.filter(
-            organization=self.request.user.organization
+            organization=self.request.user.organization,
+            campaign__organization=self.request.user.organization,
+            customer__organization=self.request.user.organization,
         ).select_related(
             "campaign",
             "customer",
@@ -708,9 +753,21 @@ class CampaignResponseDetailView(
     crm_page_permission = "campaigns"
     permission_classes = [HasCRMPagePermission]
 
+    def update(self, request, *args, **kwargs):
+        from .campaign_approvals import require_workflow
+        require_workflow()
+        return super().update(request, *args, **kwargs)
+
+    def destroy(self, request, *args, **kwargs):
+        from .campaign_approvals import require_workflow
+        require_workflow()
+        return super().destroy(request, *args, **kwargs)
+
     def get_queryset(self):
         return CampaignResponse.objects.filter(
-            organization=self.request.user.organization
+            organization=self.request.user.organization,
+            campaign__organization=self.request.user.organization,
+            customer__organization=self.request.user.organization,
         ).select_related(
             "campaign",
             "customer",

@@ -1,4 +1,7 @@
 import { useEffect, useState } from "react";
+import CampaignApprovalWorkspace from '../../components/crm/CampaignApprovalWorkspace';
+import {campaignPolicy} from '../../services/campaignApproval';
+import {mapApiCampaign} from '../../services/crmResourceApiService';
 import { useAuth } from "../../context/AuthContext";
 import { crmCampaignsMode, crmCampaignResponsesMode, createCampaign, getCampaigns, getSegments, getCampaignResponses, simulateCampaignLaunch } from "../../services/crmService";
 import { EmptyState, MetricCard, Modal, PageHeader, SectionCard, StatusBadge } from "../../components/crm/CrmUI";
@@ -26,9 +29,13 @@ function Campaigns() {
   const [saving, setSaving] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
   const isApiMode = crmCampaignsMode === "api";
-  const canManage = !isApiMode || hasRole(["ADMIN", "MARKETING"]);
+  const [policy,setPolicy]=useState(null),[policyError,setPolicyError]=useState(''),[tab,setTab]=useState('records');
+  useEffect(()=>{if(!isApiMode)return;let active=true;setPolicy(null);setPolicyError('');campaignPolicy(authenticatedRequest).then(p=>{if(active)setPolicy(p)}).catch(e=>{if(active)setPolicyError(e.message)});return()=>{active=false}},[isApiMode,authenticatedRequest]);
+  const secure=isApiMode&&policy?.enabled===true;
+  const canManage = !isApiMode || (policy?.enabled===false && hasRole(["ADMIN", "MARKETING"]));
 
   useEffect(() => {
+    if(isApiMode&&!policy)return;
     let active = true;
     setLoading(true);
     setError("");
@@ -38,18 +45,19 @@ function Campaigns() {
           .catch((responseLoadError) => ({ rows: [], error: responseLoadError?.message || "Could not load campaign responses." }))
       : Promise.resolve({ rows: [], error: "" });
     Promise.all([
-      getCampaigns({ search, channel, status }, authenticatedRequest),
-      getSegments(authenticatedRequest),
+      secure ? authenticatedRequest('/api/crm/campaigns/').then(raw=>{const rows=Array.isArray(raw)?raw:raw?.results;if(!Array.isArray(rows))throw new Error('Invalid campaign records');const query=search.trim().toLowerCase();return rows.map(mapApiCampaign).filter(c=>(!query||[c.name,c.id,c.segmentName].some(v=>String(v||'').toLowerCase().includes(query)))&&(channel==='All'||c.channel===channel)&&(status==='All'||c.status===status))}) : getCampaigns({ search, channel, status }, authenticatedRequest),
+      secure ? Promise.resolve([]) : getSegments(authenticatedRequest),
       campaignResponseRequest,
     ])
       .then(([campaignResult, segmentResult, responseResult]) => { if (active) { setCampaigns(campaignResult); setSegments(segmentResult); setCampaignResponses(responseResult.rows || []); setCampaignResponsesError(responseResult.error || ""); } })
       .catch((err) => { if (active) setError(err.message || "Could not load campaigns."); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [search, channel, status, reloadKey, authenticatedRequest]);
+  }, [search, channel, status, reloadKey, authenticatedRequest,isApiMode,policy,secure]);
 
   async function handleCreate(event) {
     event.preventDefault();
+    if(!canManage)return;
     setSaving(true);
     setError("");
     try {
@@ -68,6 +76,7 @@ function Campaigns() {
   }
 
   async function handleLaunch(campaign) {
+    if(!canManage)return;
     const prompt = isApiMode
       ? `Move “${campaign.name}” to Running status? This updates the backend record only; it will not send email/SMS.`
       : `Simulate launch for “${campaign.name}”? This only changes demo records; it will not send real messages.`;
@@ -91,6 +100,9 @@ function Campaigns() {
   return (
     <div className="crm-page">
       <PageHeader title="Campaigns" description="Plan customer communications and review campaign status." action={canManage ? <button type="button" className="crm-button crm-button-primary" onClick={openCreate}>+ New campaign</button> : null} />
+      {isApiMode&&policyError&&<div className="crm-error-banner" role="alert">{policyError}</div>}
+      {secure&&<><div className="crm-demo-notice">Secure campaign planning only. Actual dispatch, consent and spending are not enabled.</div><div className="return-tabs"><button aria-pressed={tab==='records'} onClick={()=>setTab('records')}>Campaign records</button>{policy.stage&&<button aria-pressed={tab==='approvals'} onClick={()=>setTab('approvals')}>Campaign approvals</button>}</div></>}
+      {secure&&tab==='approvals'&&policy.stage?<CampaignApprovalWorkspace stage={policy.stage} request={authenticatedRequest} onApplied={()=>setReloadKey(v=>v+1)}/>:<>
       <div className="crm-demo-notice">{isApiMode ? "Live Django mode · campaign metadata and status are stored in PostgreSQL. This backend does not dispatch real messages or persist delivery metrics." : "Demo mode · creating or launching a campaign only changes local sample data. No real email/SMS is sent."}</div>
       {notice && <div className="crm-success-banner" role="status">{notice}</div>}
       {error && !showCreate && <div className="crm-error-banner" role="alert">{error}</div>}
@@ -130,7 +142,7 @@ function Campaigns() {
         })()}
       </SectionCard>}
 
-      {showCreate && <Modal title="Schedule campaign" description={isApiMode ? "Creates a campaign record in Django. A delivery provider/worker is not included yet." : "Create a local demo campaign. Messaging integration will be added later."} onClose={() => setShowCreate(false)}>
+      {showCreate && canManage && <Modal title="Schedule campaign" description={isApiMode ? "Creates a campaign record in Django. A delivery provider/worker is not included yet." : "Create a local demo campaign. Messaging integration will be added later."} onClose={() => setShowCreate(false)}>
         <form className="crm-form" onSubmit={handleCreate}>
           <label className="crm-form-field"><span>Campaign name *</span><input required maxLength={150} value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="e.g. Laptop upgrade week" /></label>
           <div className="crm-form-grid">
@@ -147,6 +159,7 @@ function Campaigns() {
           <div className="crm-form-actions"><button type="button" className="crm-button crm-button-secondary" onClick={() => setShowCreate(false)}>Cancel</button><button type="submit" className="crm-button crm-button-primary" disabled={saving || (isApiMode && segments.filter((segment) => segment.status === "Active").length === 0)}>{saving ? "Saving…" : "Save campaign"}</button></div>
         </form>
       </Modal>}
+      </>}
     </div>
   );
 }
