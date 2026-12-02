@@ -34,3 +34,10 @@ test('replacement requires disposed same-SKU stock and original address attestat
  assert.throws(()=>returnPayload(t,action,{address_confirmed:false}));
  await submitReturn(async(path,opts)=>{assert.equal(opts.body.action,action);assert.ok(!('amount' in opts.body.payload));assert.ok(!('quantity' in opts.body.payload));assert.equal(opts.actionOtp,'123456');},t,action,'Confirmed address','123456','key',f);
 });
+
+test('returned refund sends only fingerprint and return ID, not amount or destination',async()=>{
+ const t={...target,status:'INSPECTED',preferred_resolution:'REFUND',disposition_id:8,hold_quantity:0,refund_amount_paise:9250,captured_amount_paise:46900};const action=ACTIONS[5];
+ assert.equal(action,'AUTHORIZE_RETURN_REFUND');assert.deepEqual(returnPayload(t,action,{amount:1,bank:'x'}),{return_id:4,expected_fingerprint:'a'.repeat(64)});
+ for(const fields of [{preferred_resolution:'REPLACEMENT'},{refund_amount_paise:0},{refund_amount_paise:50000},{hold_quantity:1}])assert.throws(()=>returnPayload({...t,...fields},action));
+ await submitReturn(async(path,opts)=>{assert.equal(opts.body.action,action);assert.deepEqual(opts.body.payload,returnPayload(t,action));assert.equal(opts.actionOtp,'123456');},t,action,'Return refund','123456','key');
+});

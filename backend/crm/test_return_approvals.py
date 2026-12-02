@@ -493,3 +493,113 @@ class ReturnApprovalTests(CheckoutFixtures, APITestCase):
         rep.order.refresh_from_db(); self.product.refresh_from_db()
         self.assertEqual((rep.order.status,Return.objects.get().status,self.product.stock),('DELIVERED','CLOSED',2))
         self.assertEqual(rep.order.amount,0);self.assertNotIn('codCollectionApprovalId',rep.order.crm_data)
+
+    def returned_refund_ready(self, preferred='REFUND', hold=0):
+        from .models import RazorpayAttempt
+        scope=override_settings(DEBUG=True, RAZORPAY_TEST_ENABLED=True, RAZORPAY_REFUND_ENABLED=True,
+            RETURN_REFUND_APPROVAL_REQUIRED=True, RAZORPAY_KEY_ID='rzp_test_fixture', RAZORPAY_KEY_SECRET='fixture-only')
+        scope.enable(); self.addCleanup(scope.disable)
+        # Original delivered order, with a verified test capture fixture.
+        self.order.crm_data={**self.order.crm_data,'paymentMethod':'UPI','paymentStatus':'Paid — Razorpay Test Mode',
+            'paymentProvider':'Razorpay','paymentTestMode':True}
+        self.order.save(update_fields=['crm_data','updated_at'])
+        self.attempt=RazorpayAttempt.objects.create(allocation=self.allocation,receipt='returned-refund-fixture',key_id='rzp_test_fixture',amount=200000,
+            gateway_order_id='order_returnfixture',gateway_payment_id='pay_returnfixture',state='PAID')
+        pk=self.disposition_proposal(saleable=0,damaged=1-hold,hold=hold,preferred_resolution=preferred)
+        self.assertEqual(self.disposition_decide(self.ir,pk,'verify').status_code,200)
+        self.assertEqual(self.disposition_decide(self.ia,pk,'approve').status_code,200)
+        return self.warehouse_target('AUTHORIZE_RETURN_REFUND')
+
+    def returned_refund_submit(self,target,**changes):
+        return self.write(self.maker,self.url,{'action':'AUTHORIZE_RETURN_REFUND','payload':{'return_id':target['return_id'],
+            'expected_fingerprint':target['fingerprint'],**changes},'reason':'Refund inspected returned item'})
+
+    def returned_refund_authorized(self):
+        from .models import RazorpayRefund
+        t=self.returned_refund_ready()[0];self.assertEqual(t['refund_amount_paise'],100000)
+        response=self.returned_refund_submit(t);self.assertEqual(response.status_code,201,response.data);pk=response.data['id'];self.verify(pk)
+        response=self.decision(self.approver,pk,'approve');self.assertEqual(response.status_code,200,response.data)
+        return RazorpayRefund.objects.get(approval_id=pk)
+
+    def return_refund_remote(self,row,status='processed'):
+        return {'id':'rfnd_returnfixture','payment_id':self.attempt.gateway_payment_id,'amount':row.amount,'currency':'INR','receipt':row.receipt,'status':status}
+
+    def return_payment_remote(self,refunded=False):
+        return {'id':self.attempt.gateway_payment_id,'order_id':self.attempt.gateway_order_id,'amount':self.attempt.amount,
+            'currency':'INR','captured':True,'status':'captured','amount_refunded':100000 if refunded else 0,'refund_status':'partial' if refunded else None}
+
+    def test_return_refund_calculation_discount_and_shipping(self):
+        from .returned_refunds import calculate_amount
+        from .business_approvals import ApprovalConflict
+        data={'items':[{'id':1,'price':100,'mrp':120,'quantity':2},{'id':2,'price':200,'mrp':200,'quantity':1}],
+            'subtotal':440,'discount':40,'couponDiscount':30,'delivery':99,'total':469}
+        self.assertEqual(calculate_amount(data,46900,1,1)['refund_amount_paise'],9250)
+        with self.assertRaises(ApprovalConflict):calculate_amount(data,46900,1,3)
+        with self.assertRaises(ApprovalConflict):calculate_amount({**data,'total':470},46900,1,1)
+        with self.assertRaises(ApprovalConflict):calculate_amount({**data,'couponDiscount':500},46900,1,1)
+
+    def test_return_refund_partial_processed_closes_only_return(self):
+        from .razorpay_refunds import process_refund
+        with patch('crm.razorpay_service.gateway') as remote:
+            row=self.returned_refund_authorized();remote.assert_not_called()
+        self.assertEqual(Return.objects.get().status,'REFUND_PENDING')
+        self.assertEqual(row.state,'QUEUED');self.assertEqual(row.amount,100000)
+        remote=self.return_refund_remote(row)
+        with patch('crm.razorpay_service.gateway',side_effect=[self.return_payment_remote(),remote,remote,self.return_payment_remote(True)]) as calls:
+            self.assertTrue(process_refund(row.pk));self.assertFalse(process_refund(row.pk));self.assertEqual(calls.call_count,4)
+            self.assertEqual(calls.call_args_list[1].args[2]['amount'],100000)
+        row.refresh_from_db();self.order.refresh_from_db();self.product.refresh_from_db();self.allocation.refresh_from_db()
+        self.assertEqual((row.state,Return.objects.get().status,self.order.status,self.product.stock,self.allocation.state),('PROCESSED','CLOSED','DELIVERED',3,'COMMITTED'))
+        self.assertEqual(self.client.get(self.customer_url).data['requests'][0]['return_refund_state'],'PROCESSED')
+        self.assertEqual(self.warehouse_target('AUTHORIZE_RETURN_REFUND'),[])
+
+    def test_return_refund_timeout_never_posts_twice(self):
+        from .models import RazorpayRefund
+        from .razorpay_refunds import process_refund
+        from .checkout_service import CheckoutUnavailable
+        row=self.returned_refund_authorized();remote=self.return_refund_remote(row)
+        with patch('crm.razorpay_service.gateway',side_effect=[self.return_payment_remote(),CheckoutUnavailable()]):
+            self.assertFalse(process_refund(row.pk))
+        row.refresh_from_db();self.assertEqual(row.state,'CREATING');self.assertEqual(Return.objects.get().status,'REFUND_PENDING')
+        RazorpayRefund.objects.filter(pk=row.pk).update(next_attempt_at=timezone.now())
+        with patch('crm.razorpay_service.gateway',side_effect=[{'count':1,'items':[remote]},remote,self.return_payment_remote(True)]) as calls:
+            self.assertTrue(process_refund(row.pk));self.assertTrue(all(c.args[0]=='GET' for c in calls.call_args_list))
+
+    def test_return_refund_wrong_amount_fails_closed(self):
+        from .razorpay_refunds import process_refund
+        row=self.returned_refund_authorized()
+        with patch('crm.razorpay_service.gateway',side_effect=[self.return_payment_remote(),{**self.return_refund_remote(row),'amount':1}]):
+            self.assertFalse(process_refund(row.pk))
+        row.refresh_from_db();self.assertEqual(row.state,'REVIEW');self.assertEqual(Return.objects.get().status,'REFUND_PENDING')
+        self.product.refresh_from_db();self.assertEqual(self.product.stock,3)
+
+    def test_return_refund_rejects_client_amount_and_replacement_preference(self):
+        t=self.returned_refund_ready()[0]
+        self.assertEqual(self.returned_refund_submit(t,amount=1).status_code,400)
+        item=SecureReturnItem.objects.get();item.preferred_resolution='REPLACEMENT';item.save(update_fields=['preferred_resolution'])
+        self.assertEqual(self.returned_refund_submit(t).status_code,409)
+
+    def test_return_refund_quarantine_not_eligible(self):
+        self.assertEqual(self.returned_refund_ready(hold=1),[])
+
+    @override_settings(DEBUG=True, RAZORPAY_TEST_ENABLED=True, RAZORPAY_REFUND_ENABLED=True,
+        RETURN_REFUND_APPROVAL_REQUIRED=True, RAZORPAY_KEY_ID='rzp_test_fixture', RAZORPAY_KEY_SECRET='fixture-only')
+    def test_return_refund_cod_not_eligible(self):
+        pk=self.disposition_proposal(saleable=0,damaged=1,hold=0,preferred_resolution='REFUND')
+        self.assertEqual(self.disposition_decide(self.ir,pk,'verify').status_code,200)
+        self.assertEqual(self.disposition_decide(self.ia,pk,'approve').status_code,200)
+        self.assertEqual(self.warehouse_target('AUTHORIZE_RETURN_REFUND'),[])
+
+    def test_return_refund_preexisting_gateway_refund_prevents_post(self):
+        from .razorpay_refunds import process_refund
+        row=self.returned_refund_authorized()
+        with patch('crm.razorpay_service.gateway',return_value=self.return_payment_remote(True)) as calls:
+            self.assertFalse(process_refund(row.pk));self.assertEqual(calls.call_count,1);self.assertEqual(calls.call_args.args[0],'GET')
+        row.refresh_from_db();self.assertEqual(row.state,'REVIEW');self.assertEqual(Return.objects.get().status,'REFUND_PENDING')
+
+    def test_return_refund_pending_never_closes_return(self):
+        from .razorpay_refunds import process_refund
+        row=self.returned_refund_authorized();remote=self.return_refund_remote(row,'pending')
+        with patch('crm.razorpay_service.gateway',side_effect=[self.return_payment_remote(),remote,remote]):
+            self.assertFalse(process_refund(row.pk))
+        row.refresh_from_db();self.assertEqual(row.state,'PENDING');self.assertEqual(Return.objects.get().status,'REFUND_PENDING')

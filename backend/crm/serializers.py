@@ -226,7 +226,7 @@ class OrderSerializer(serializers.ModelSerializer):
         data = super().to_representation(instance)
         from .models import RazorpayRefund
         if data.get('storefront_managed'):
-            refund = RazorpayRefund.objects.filter(attempt__allocation__order=instance,
+            refund = RazorpayRefund.objects.filter(return_item__isnull=True,attempt__allocation__order=instance,
                 attempt__allocation__organization_id=instance.organization_id).values_list('state', flat=True).first()
             if refund:
                 data['refund_state'] = refund

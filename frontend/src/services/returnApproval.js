@@ -1,10 +1,10 @@
 const BASE='/api/crm/approvals/returns/';
 export const REASONS=['DAMAGED','DEFECTIVE','WRONG_ITEM','NOT_AS_DESCRIBED','CHANGE_OF_MIND','OTHER'];
 export const RECEIVE='CONFIRM_RETURN_RECEIPT',INSPECT='CONFIRM_RETURN_INSPECTION';
-export const REPLACE='AUTHORIZE_REPLACEMENT';
-export const ACTIONS=['AUTHORIZE_RETURN_PICKUP','DECLINE_RETURN_REQUEST',RECEIVE,INSPECT,REPLACE];
-const statusFor=action=>action===RECEIVE?'APPROVED':action===INSPECT?'ITEM_RECEIVED':action===REPLACE?'INSPECTED':'REQUESTED';
-export const actionLabel=action=>action===ACTIONS[0]?'Authorize return pickup':action===ACTIONS[1]?'Decline return request':action===RECEIVE?'Confirm warehouse receipt':action===INSPECT?'Confirm warehouse inspection':action===REPLACE?'Authorize no-charge replacement':action;
+export const REPLACE='AUTHORIZE_REPLACEMENT',REFUND='AUTHORIZE_RETURN_REFUND';
+export const ACTIONS=['AUTHORIZE_RETURN_PICKUP','DECLINE_RETURN_REQUEST',RECEIVE,INSPECT,REPLACE,REFUND];
+const statusFor=action=>action===RECEIVE?'APPROVED':action===INSPECT?'ITEM_RECEIVED':[REPLACE,REFUND].includes(action)?'INSPECTED':'REQUESTED';
+export const actionLabel=action=>action===ACTIONS[0]?'Authorize return pickup':action===ACTIONS[1]?'Decline return request':action===RECEIVE?'Confirm warehouse receipt':action===INSPECT?'Confirm warehouse inspection':action===REPLACE?'Authorize no-charge replacement':action===REFUND?'Authorize returned-product test refund':action;
 const stages=['MAKER','REVIEWER','APPROVER'];
 const positive=n=>Number.isSafeInteger(n)&&n>0;
 function customerPath(order){if(typeof order!=='string'||!order||order.length>50)throw new Error('Invalid order.');return `/api/storefront/account/orders/${encodeURIComponent(order)}/returns/`;}
@@ -33,6 +33,8 @@ export function returnPayload(target,action=ACTIONS[0],form={}){
   }else if(action===REPLACE){
     if(target.preferred_resolution!=='REPLACEMENT'||!positive(target.disposition_id)||!positive(target.quantity)||!Number.isSafeInteger(target.stock_before)||target.stock_before<target.quantity||target.hold_quantity!==0||form.address_confirmed!==true)throw new Error('Replacement requires eligible disposition, stock and confirmed original address.');
     payload.address_confirmed=true;
+  }else if(action===REFUND){
+    if(target.preferred_resolution!=='REFUND'||!positive(target.disposition_id)||!positive(target.refund_amount_paise)||target.refund_amount_paise<100||target.refund_amount_paise>10000000||!positive(target.captured_amount_paise)||target.refund_amount_paise>target.captured_amount_paise||target.hold_quantity!==0)throw new Error('Invalid server refund evidence.');
   }
   return payload;
 }

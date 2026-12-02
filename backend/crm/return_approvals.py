@@ -1,4 +1,4 @@
-"""Customer-owned return intake, eligibility, receipt and inspection; no financial/stock writes."""
+"""Customer-owned returns and independent eligibility, warehouse and resolution approvals."""
 import hashlib
 import json
 from datetime import timedelta
@@ -30,8 +30,10 @@ RECEIVE = 'CONFIRM_RETURN_RECEIPT'
 INSPECT = 'CONFIRM_RETURN_INSPECTION'
 from . import replacement_approvals as replacement
 REPLACE = replacement.ACTION
-ACTIONS = (AUTHORIZE, DECLINE, RECEIVE, INSPECT, REPLACE)
-STATUS_FOR_ACTION = {AUTHORIZE: Return.Status.REQUESTED, DECLINE: Return.Status.REQUESTED, RECEIVE: Return.Status.APPROVED, INSPECT: Return.Status.ITEM_RECEIVED, REPLACE: Return.Status.INSPECTED}
+from . import returned_refunds
+REFUND = returned_refunds.ACTION
+ACTIONS = (AUTHORIZE, DECLINE, RECEIVE, INSPECT, REPLACE, REFUND)
+STATUS_FOR_ACTION = {AUTHORIZE: Return.Status.REQUESTED, DECLINE: Return.Status.REQUESTED, RECEIVE: Return.Status.APPROVED, INSPECT: Return.Status.ITEM_RECEIVED, REPLACE: Return.Status.INSPECTED, REFUND: Return.Status.INSPECTED}
 WINDOW = timedelta(days=7)
 
 
@@ -39,7 +41,7 @@ def enabled():
     return bool(getattr(settings, POLICY, False) and delivery_enabled())
 
 
-def _delivery(org_id, order_id, lock=False):
+def _delivery(org_id, order_id, lock=False, refund_record=None):
     orders = Order.objects.filter(pk=order_id, organization_id=org_id, status=Order.OrderStatus.DELIVERED)
     allocations = Allocation.objects.filter(organization_id=org_id, order_id=order_id, state=Allocation.State.COMMITTED, expires_at__isnull=True)
     shipments = OrderShipment.objects.filter(order_id=order_id)
@@ -68,7 +70,7 @@ def _delivery(org_id, order_id, lock=False):
     elif (not attempt or attempt.state != RazorpayAttempt.State.PAID or not attempt.gateway_payment_id
             or not attempt.gateway_order_id or not attempt.key_id.startswith('rzp_test_')
             or attempt.amount != order.amount * Decimal(100) or order.crm_data.get('paymentStatus') != 'Paid — Razorpay Test Mode'
-            or RazorpayRefund.objects.filter(attempt=attempt).exists()):
+            or RazorpayRefund.objects.filter(attempt=attempt).exclude(pk=refund_record.pk if refund_record else None).exists()):
         raise ApprovalConflict('Prepaid capture evidence requires reconciliation.')
     if Return.objects.filter(order=order, secure_item__isnull=True).exists():
         raise ApprovalConflict('Legacy return requires staff reconciliation.')
@@ -157,18 +159,18 @@ class CustomerReturnView(APIView):
         return Response(_public(item), status=201)
 
 
-def _snapshot(org_id, return_id, lock=False, action=AUTHORIZE, after_inspection=False):
+def _snapshot(org_id, return_id, lock=False, action=AUTHORIZE, after_inspection=False, refund_record=None):
     # Internal read-only evidence path for inventory disposition. Never a return action.
     if after_inspection and action != INSPECT:
         raise ApprovalConflict("Invalid inspection evidence request.")
-    qs = Return.objects.filter(pk=return_id, organization_id=org_id, status=Return.Status.INSPECTED if after_inspection else STATUS_FOR_ACTION[action])
+    qs = Return.objects.filter(pk=return_id, organization_id=org_id, status=Return.Status.REFUND_PENDING if refund_record else Return.Status.INSPECTED if after_inspection else STATUS_FOR_ACTION[action])
     if lock:
         qs = qs.select_for_update()
     row = qs.first()
     if not row:
         raise ApprovalConflict('Return is not awaiting this operation.')
     item = SecureReturnItem.objects.filter(return_request=row).select_related('allocation_line').first()
-    order, allocation, shipment, proof, lines = _delivery(org_id, row.order_id, lock=lock)
+    order, allocation, shipment, proof, lines = _delivery(org_id, row.order_id, lock=lock, refund_record=refund_record)
     if not item or row.requested_by_id != order.source_user_id or item.allocation_line.allocation_id != allocation.pk or not 1 <= item.quantity <= item.allocation_line.quantity or not shipment.delivered_at <= row.created_at <= shipment.delivered_at + WINDOW:
         raise ApprovalConflict('Return item or delivery eligibility requires reconciliation.')
     evidence = {**_public(item), 'return_id': row.pk, 'order_number': order.order_number, 'order_id': order.pk,
@@ -235,7 +237,7 @@ class ReturnCapabilitiesView(APIView):
     crm_page_permission = 'returns'
     def get(self, request):
         active = enabled()
-        return Response({'enabled': active, 'stage': _stage(request.user, 'returns') if active else None, **({'replacement_enabled':True} if replacement.enabled() else {})})
+        return Response({'enabled': active, 'stage': _stage(request.user, 'returns') if active else None, **({'replacement_enabled':True} if replacement.enabled() else {}), **({'return_refund_enabled':True} if returned_refunds.enabled() else {})})
 
 
 class ReturnRecordsView(APIView):
@@ -261,7 +263,7 @@ class ReturnRecordsView(APIView):
         for item in page:
             if request.query_params.get('targets') == '1':
                 try:
-                    _, evidence = (replacement.snapshot(request.user.organization_id, item.return_request_id) if action == REPLACE else _snapshot(request.user.organization_id, item.return_request_id, action=action))
+                    _, evidence = (replacement.snapshot(request.user.organization_id, item.return_request_id) if action == REPLACE else returned_refunds.snapshot(request.user.organization_id, item.return_request_id) if action == REFUND else _snapshot(request.user.organization_id, item.return_request_id, action=action))
                     results.append(evidence)
                 except ApprovalConflict:
                     continue
@@ -290,6 +292,9 @@ def _warehouse_summary(item, staff=False):
     rep = SecureReplacement.objects.filter(item=item, order__organization_id=item.return_request.organization_id, order__source_user_id=item.return_request.requested_by_id).select_related('order').first()
     if rep:
         data.update(replacement_order_number=rep.order.order_number, replacement_order_status=rep.order.status)
+    refund = RazorpayRefund.objects.filter(return_item=item,attempt__allocation__organization_id=item.return_request.organization_id).first()
+    if refund:
+        data.update(return_refund_state=refund.state,return_refund_amount_paise=refund.amount)
     return data
 
 
@@ -361,7 +366,7 @@ class ReturnApprovalView(CategoryApprovalView):
             raise NotFound()
         super().initial(request, *args, **kwargs)
     def prepare_payload(self, action, submitted, org_id):
-        _, evidence = (replacement.snapshot(org_id, submitted['return_id'], lock=True) if action == REPLACE else _snapshot(org_id, submitted['return_id'], lock=True, action=action))
+        _, evidence = (replacement.snapshot(org_id, submitted['return_id'], lock=True) if action == REPLACE else returned_refunds.snapshot(org_id, submitted['return_id'], lock=True) if action == REFUND else _snapshot(org_id, submitted['return_id'], lock=True, action=action))
         if evidence['fingerprint'] != submitted['expected_fingerprint']:
             raise ApprovalConflict('Return evidence changed. Refresh.')
         if action == REPLACE:
@@ -378,6 +383,8 @@ class ReturnApprovalView(CategoryApprovalView):
             if row.payload.get('address_confirmed') is not True:
                 raise ApprovalConflict('Address attestation missing.')
             evidence['address_confirmed'] = True
+        elif row.action == REFUND:
+            target, evidence = returned_refunds.snapshot(org_id, row.payload['return_id'], lock=True)
         else:
             target, evidence = _snapshot(org_id, row.payload['return_id'], lock=True, action=row.action)
         if row.action in (RECEIVE, INSPECT):
@@ -394,6 +401,8 @@ class ReturnApprovalView(CategoryApprovalView):
     def apply_operation(self, row, org, actor, validated):
         if row.action == REPLACE:
             return replacement.create_replacement(row, org, actor, validated)
+        if row.action == REFUND:
+            return returned_refunds.queue(row, org, actor, validated)
         target = validated
         if row.action == RECEIVE:
             p = row.payload

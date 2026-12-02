@@ -25,21 +25,10 @@ def enabled():
     return bool(getattr(settings, 'REPLACEMENT_APPROVAL_REQUIRED', False) and disposition_enabled())
 
 
-def snapshot(org_id, return_id, lock=False):
-    from .return_approvals import _snapshot, INSPECT, _matching_approval
+def disposition_evidence(org_id, ret, evidence, lock=False):
+    from .return_approvals import INSPECT, _matching_approval
     from .return_disposition import ACTION as DISPOSE
-    from .inventory_approvals import MAX_STOCK
-    if not enabled():
-        raise ApprovalConflict('Replacement authorization is disabled.')
-    ret, evidence = _snapshot(org_id, return_id, lock=lock, action=INSPECT, after_inspection=True)
     item = ret.secure_item
-    if item.preferred_resolution != 'REPLACEMENT' or SecureReplacement.objects.filter(item=item).exists():
-        raise ApprovalConflict('A replacement-only, unresolved return is required.')
-    # No conflicting refund resolution or previous replacement can share this item.
-    if Approval.objects.filter(organization_id=org_id,module='returns',payload__return_id=ret.pk,
-            status__in=[Approval.Status.APPLIED, Approval.Status.PENDING_REVIEW, Approval.Status.PENDING_APPROVAL],
-            action__icontains='REFUND').exists():
-        raise ApprovalConflict('Conflicting financial resolution requires review.')
     qs = SecureReturnDisposition.objects.filter(organization_id=org_id, inspection__receipt__item=item, product_id=evidence['product_id'])
     if lock:
         qs = qs.select_for_update()
@@ -68,6 +57,25 @@ def snapshot(org_id, return_id, lock=False):
     if counts['saleable_quantity'] and (not movement or movement.organization_id!=org_id or movement.product_id!=disposition.product_id
             or movement.movement_type!='RETURN' or movement.quantity_delta!=counts['saleable_quantity'] or movement.stock_after-movement.stock_before!=movement.quantity_delta):
         raise ApprovalConflict('Stock disposition movement requires review.')
+    return disposition, inspection, proof, ip, counts
+
+
+def snapshot(org_id, return_id, lock=False):
+    from .return_approvals import _snapshot, INSPECT, _matching_approval
+    from .return_disposition import ACTION as DISPOSE
+    from .inventory_approvals import MAX_STOCK
+    if not enabled():
+        raise ApprovalConflict('Replacement authorization is disabled.')
+    ret, evidence = _snapshot(org_id, return_id, lock=lock, action=INSPECT, after_inspection=True)
+    item = ret.secure_item
+    if item.preferred_resolution != 'REPLACEMENT' or SecureReplacement.objects.filter(item=item).exists():
+        raise ApprovalConflict('A replacement-only, unresolved return is required.')
+    # No conflicting refund resolution or previous replacement can share this item.
+    if Approval.objects.filter(organization_id=org_id,module='returns',payload__return_id=ret.pk,
+            status__in=[Approval.Status.APPLIED, Approval.Status.PENDING_REVIEW, Approval.Status.PENDING_APPROVAL],
+            action__icontains='REFUND').exists():
+        raise ApprovalConflict('Conflicting financial resolution requires review.')
+    disposition, inspection, proof, ip, counts = disposition_evidence(org_id, ret, evidence, lock=lock)
     products = Product.objects.filter(pk=disposition.product_id,organization_id=org_id,status=Product.ProductStatus.ACTIVE,
         category__organization_id=org_id,category__is_active=True)
     if lock:

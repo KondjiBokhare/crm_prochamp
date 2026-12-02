@@ -1588,7 +1588,7 @@ class RazorpayWebhookReceipt(models.Model):
 
 
 class RazorpayRefund(models.Model):
-    """One full pre-packing test refund per captured payment; durable outbox."""
+    """One cancellation or returned-item test refund per captured payment; durable outbox."""
     class State(models.TextChoices):
         QUEUED = 'QUEUED', 'Authorized'
         CREATING = 'CREATING', 'Creation uncertain'
@@ -1597,6 +1597,7 @@ class RazorpayRefund(models.Model):
         REVIEW = 'REVIEW', 'Operator review required'
 
     attempt = models.OneToOneField(RazorpayAttempt, on_delete=models.PROTECT, related_name='refund')
+    return_item = models.OneToOneField('SecureReturnItem', on_delete=models.PROTECT, related_name='refund_record', null=True, blank=True)
     approval = models.OneToOneField(BusinessApprovalRequest, on_delete=models.PROTECT, related_name='refund')
     receipt = models.CharField(max_length=50, unique=True)
     amount = models.PositiveBigIntegerField()

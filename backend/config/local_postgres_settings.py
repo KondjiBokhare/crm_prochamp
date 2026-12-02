@@ -56,3 +56,4 @@ RETURN_APPROVAL_REQUIRED = os.getenv("LOCAL_RETURN_APPROVAL_REQUIRED", "false").
 REPLACEMENT_APPROVAL_REQUIRED = os.getenv("LOCAL_REPLACEMENT_APPROVAL_REQUIRED", "false").lower() in {"true", "1", "yes"}
 
 RAZORPAY_REFUND_ENABLED = os.getenv("LOCAL_RAZORPAY_REFUND_ENABLED", "false").lower() in {"true", "1", "yes"}
+RETURN_REFUND_APPROVAL_REQUIRED = os.getenv("LOCAL_RETURN_REFUND_APPROVAL_REQUIRED", "false").lower() in {"true", "1", "yes"}

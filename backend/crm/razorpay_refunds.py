@@ -1,7 +1,7 @@
-"""Test-only full refunds. Authorization is durable; never retry an ambiguous POST.
+"""Test-only cancellation and returned-item refunds; never retry an ambiguous POST.
 
 The worker polls the authenticated API, not untrusted client or webhook fields.
-No stock release until a matching full processed refund is independently fetched.
+Finalization requires independently fetched, matching processed refund evidence.
 """
 import re
 from datetime import timedelta
@@ -30,6 +30,9 @@ def validate_refund(row, remote):
 
 
 def local_evidence(row):
+    if row.return_item_id:
+        from .returned_refunds import local_evidence as return_evidence
+        return return_evidence(row)
     approval = row.approval
     attempt = row.attempt
     if (approval.status != Approval.Status.APPLIED or approval.action not in REFUND_ACTIONS or approval.module != 'orders'
@@ -85,9 +88,9 @@ def finish(pk, remote):
         return False
     payment = gateway.gateway('GET', f'payments/{row.attempt.gateway_payment_id}')
     if (payment.get('id') != row.attempt.gateway_payment_id or payment.get('order_id') != row.attempt.gateway_order_id
-            or payment.get('amount') != row.amount or payment.get('currency') != 'INR'
-            or payment.get('amount_refunded') != row.amount or payment.get('refund_status') != 'full'
-            or payment.get('status') not in ('captured','refunded')):
+            or payment.get('amount') != row.attempt.amount or payment.get('currency') != 'INR'
+            or payment.get('amount_refunded') != row.amount or payment.get('refund_status') != ('full' if row.amount == row.attempt.amount else 'partial')
+            or payment.get('status') not in (('captured','refunded') if row.amount == row.attempt.amount else ('captured',))):
         # Gateway's payment summary may lag. Keep held; retry reads later.
         return False
     with transaction.atomic():
@@ -98,7 +101,11 @@ def finish(pk, remote):
             return False
         validate_refund(row, remote)
         order = local_evidence(row)
-        _cancel_locked(row.approval, org, row.approval.approver, order, refund=row)
+        if row.return_item_id:
+            from .returned_refunds import complete
+            complete(row, org, order)
+        else:
+            _cancel_locked(row.approval, org, row.approval.approver, order, refund=row)
         row.gateway_refund_id, row.state = rid, Refund.State.PROCESSED
         row.save(update_fields=['gateway_refund_id','state','updated_at'])
         transaction.on_commit(lambda: invalidate_storefront_cache(org.pk), robust=True)
@@ -107,6 +114,9 @@ def finish(pk, remote):
 
 def process_refund(pk):
     if not refund_enabled():
+        return False
+    from .returned_refunds import enabled as return_refund_enabled
+    if Refund.objects.filter(pk=pk,return_item__isnull=False).exists() and not return_refund_enabled():
         return False
     now = timezone.now()
     due = Refund.objects.filter(pk=pk, state__in=['QUEUED','CREATING','PENDING'], next_attempt_at__lte=now)
@@ -146,8 +156,10 @@ def reconcile_refunds(limit=10):
     if not refund_enabled():
         return {'refunds_completed':0,'refunds_deferred':0}
     counts = {'refunds_completed':0,'refunds_deferred':0}
-    for pk in list(Refund.objects.filter(state__in=['QUEUED','CREATING','PENDING'],
-            attempt__key_id=settings.RAZORPAY_KEY_ID, next_attempt_at__lte=timezone.now())
-            .order_by('next_attempt_at','pk').values_list('pk',flat=True)[:limit]):
+    from .returned_refunds import enabled as return_refund_enabled
+    due = Refund.objects.filter(state__in=['QUEUED','CREATING','PENDING'],attempt__key_id=settings.RAZORPAY_KEY_ID,next_attempt_at__lte=timezone.now())
+    if not return_refund_enabled():
+        due=due.filter(return_item__isnull=True)
+    for pk in list(due.order_by('next_attempt_at','pk').values_list('pk',flat=True)[:limit]):
         counts['refunds_completed' if process_refund(pk) else 'refunds_deferred'] += 1
     return counts
