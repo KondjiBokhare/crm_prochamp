@@ -1,12 +1,14 @@
 """Local PostgreSQL return intake and independent eligibility decisions; no provider calls."""
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone as utc_timezone
+from types import SimpleNamespace
+import pyotp
 from unittest import skipUnless
 from unittest.mock import patch
 from django.db import connection
 from django.test import override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient, APITestCase
-from accounts.models import Organization
+from accounts.models import Organization, TotpDevice
 from . import test_order_fulfillment_approvals as fixtures
 from .test_checkout_allocation import CheckoutFixtures
 from .models import Order, OrderShipment, CheckoutAllocation as Allocation, BusinessApprovalRequest as Approval, OrderReturnRequest as Return, SecureReturnItem, StockMovement, Notification
@@ -21,8 +23,23 @@ from .shipment_approvals import DELIVER
     RAZORPAY_WEBHOOK_ENABLED=False, CHECKOUT_RESERVATION_TEST_MODE=False, STAFF_TOTP_REQUIRED=True)
 class ReturnApprovalTests(CheckoutFixtures, APITestCase):
     url='/api/crm/approvals/returns/'
-    write=fixtures.FulfillmentTests.write
     decision=fixtures.FulfillmentTests.decision
+
+    def write(self, actor, path, body, *, key=None, otp=True):
+        if not otp:
+            return fixtures.FulfillmentTests.write(self, actor, path, body, key=key, otp=False)
+        # Consecutive actions in a fast test need distinct real TOTP counters.
+        # Advance only the action-MFA clock; never reset the device or bypass
+        # the production verifier. Business timestamps retain real time.
+        import uuid
+        totp = pyotp.TOTP(actor[2])
+        last = TotpDevice.objects.get(user=actor[0]).last_counter
+        counter = max(int(timezone.now().timestamp()) // totp.interval, last + 1)
+        instant = datetime.fromtimestamp(counter * totp.interval + 1, tz=utc_timezone.utc)
+        with patch('accounts.action_mfa.timezone', SimpleNamespace(now=lambda: instant)):
+            return actor[1].post(path, body, format='json',
+                HTTP_IDEMPOTENCY_KEY=str(key or uuid.uuid4()),
+                HTTP_X_ACTION_OTP=totp.generate_otp(counter))
 
     def actor(self,name,role,stage,org=None):
         user, client, secret=fixtures.FulfillmentTests.actor(self,name,role,None,org)
@@ -127,3 +144,139 @@ class ReturnApprovalTests(CheckoutFixtures, APITestCase):
         other=self.actor('return-foreign','OPERATIONS','MAKER',Organization.objects.create(name='Return foreign'))
         self.assertEqual(other[1].get(self.url+'records/').data['results'],[])
         self.assertEqual(self.write(other,self.url,payload).status_code,409)
+
+    def warehouse_target(self, action):
+        response=self.maker[1].get(self.url+f'records/?targets=1&action={action}')
+        self.assertEqual(response.status_code,200,response.data)
+        return response.data['results']
+
+    def warehouse_submit(self, action, target, **changes):
+        from .return_approvals import RECEIVE
+        data={'return_id':target['return_id'],'expected_fingerprint':target['fingerprint']}
+        if action==RECEIVE:
+            data.update(receipt_reference='WH-R-001',received_quantity=1,serial_mode='SERIALIZED',serial_numbers=['SN-001'],physically_received=True)
+        else:
+            data.update(inspection_reference='QC-R-001',identity_reference='MATCH-001',saleable_quantity=0,damaged_quantity=1,hold_quantity=0,findings='Defect confirmed',identity_checked=True)
+        data.update(changes)
+        return self.write(self.maker,self.url,{'action':action,'payload':data,'reason':'Warehouse evidence verified'})
+
+    def pickup_approved(self):
+        pk=self.proposal();self.verify(pk)
+        result=self.decision(self.approver,pk,'approve');self.assertEqual(result.status_code,200,result.data)
+        return pk
+
+    def receipt_approved(self):
+        from .return_approvals import RECEIVE
+        self.pickup_approved()
+        result=self.warehouse_submit(RECEIVE,self.warehouse_target(RECEIVE)[0]);self.assertEqual(result.status_code,201,result.data)
+        pk=result.data['id'];self.verify(pk)
+        result=self.decision(self.approver,pk,'approve');self.assertEqual(result.status_code,200,result.data)
+        return pk
+
+    def test_warehouse_full_lifecycle_with_no_financial_or_stock_mutation(self):
+        import uuid
+        from .models import SecureReturnReceipt, SecureReturnInspection, RazorpayRefund
+        from .return_approvals import RECEIVE, INSPECT
+        self.pickup_approved()
+        before=Order.objects.get().crm_data
+        self.assertEqual(self.warehouse_target(INSPECT),[])
+        target=self.warehouse_target(RECEIVE)[0]
+        result=self.warehouse_submit(RECEIVE,target);self.assertEqual(result.status_code,201,result.data);pk=result.data['id']
+        self.verify(pk);self.assertFalse(SecureReturnReceipt.objects.exists())
+        key=uuid.uuid4();result=self.decision(self.approver,pk,'approve',key=key);self.assertEqual(result.status_code,200,result.data)
+        self.assertEqual(self.decision(self.approver,pk,'approve',key=key,otp=False).status_code,200)
+        self.assertEqual(SecureReturnReceipt.objects.count(),1)
+        self.assertEqual(Return.objects.get().status,'ITEM_RECEIVED')
+        self.assertEqual(self.warehouse_target(RECEIVE),[])
+        target=self.warehouse_target(INSPECT)[0];self.assertEqual(target['serial_numbers'],['SN-001'])
+        result=self.warehouse_submit(INSPECT,target);self.assertEqual(result.status_code,201,result.data);pk=result.data['id']
+        self.verify(pk);self.assertFalse(SecureReturnInspection.objects.exists())
+        key=uuid.uuid4();result=self.decision(self.approver,pk,'approve',key=key);self.assertEqual(result.status_code,200,result.data)
+        self.assertEqual(self.decision(self.approver,pk,'approve',key=key,otp=False).status_code,200)
+        inspection=SecureReturnInspection.objects.get();self.assertEqual((inspection.saleable_quantity,inspection.damaged_quantity,inspection.hold_quantity),(0,1,0))
+        self.assertEqual(Return.objects.get().status,'INSPECTED');self.assertEqual(self.warehouse_target(INSPECT),[])
+        self.product.refresh_from_db();self.order.refresh_from_db();self.allocation.refresh_from_db()
+        self.assertEqual((self.product.stock,self.order.status,self.order.crm_data,self.allocation.state),(3,'DELIVERED',before,'COMMITTED'))
+        self.assertEqual(StockMovement.objects.count(),1);self.assertFalse(RazorpayRefund.objects.exists())
+        public=self.client.get(self.customer_url).data['requests'][0]
+        self.assertEqual((public['status'],public['received_quantity'],public['damaged_quantity']),('INSPECTED',1,1))
+        self.assertNotIn('serial_numbers',public);self.assertNotIn('identity_reference',public)
+        self.assertEqual(Notification.objects.filter(source='return-approval').count(),3)
+
+    def test_warehouse_receipt_needs_exact_quantity_and_serial_evidence(self):
+        from .return_approvals import RECEIVE
+        self.pickup_approved();target=self.warehouse_target(RECEIVE)[0]
+        self.assertEqual(self.warehouse_submit(RECEIVE,target,received_quantity=2,serial_numbers=['A','B']).status_code,409)
+        for changes in [{'physically_received':False},{'serial_numbers':[]},{'serial_numbers':['A','a']},{'serial_mode':'NON_SERIALIZED'},{'stock':5}]:
+            self.assertEqual(self.warehouse_submit(RECEIVE,target,**changes).status_code,400,changes)
+        response=self.warehouse_submit(RECEIVE,target,serial_mode='NON_SERIALIZED',serial_numbers=[])
+        self.assertEqual(response.status_code,201,response.data)
+        self.assertEqual(self.warehouse_submit(RECEIVE,target).status_code,409)
+
+    def test_warehouse_requires_applied_pickup_not_status_string(self):
+        from .return_approvals import RECEIVE, INSPECT
+        pk=self.pickup_approved();target=self.warehouse_target(RECEIVE)[0]
+        Approval.objects.filter(pk=pk).update(status='REJECTED')
+        self.assertEqual(self.warehouse_target(RECEIVE),[])
+        self.assertEqual(self.warehouse_submit(RECEIVE,target).status_code,409)
+        Return.objects.update(status='ITEM_RECEIVED')
+        self.assertEqual(self.warehouse_target(INSPECT),[])
+
+    def test_inspection_condition_counts_and_attestation(self):
+        from .return_approvals import INSPECT
+        self.receipt_approved();target=self.warehouse_target(INSPECT)[0]
+        self.assertEqual(self.warehouse_submit(INSPECT,target,saleable_quantity=1).status_code,409)
+        self.assertEqual(self.warehouse_submit(INSPECT,target,damaged_quantity=0).status_code,409)
+        self.assertEqual(self.warehouse_submit(INSPECT,target,identity_checked=False).status_code,400)
+        self.assertEqual(self.warehouse_submit(INSPECT,target,refund_amount=1000).status_code,400)
+        response=self.warehouse_submit(INSPECT,target,damaged_quantity=0,hold_quantity=1)
+        self.assertEqual(response.status_code,201,response.data)
+
+    def test_inspection_stale_receipt_blocks_final_decision(self):
+        from .models import SecureReturnReceipt, SecureReturnInspection
+        from .return_approvals import INSPECT
+        self.receipt_approved();result=self.warehouse_submit(INSPECT,self.warehouse_target(INSPECT)[0]);self.assertEqual(result.status_code,201,result.data);pk=result.data['id'];self.verify(pk)
+        SecureReturnReceipt.objects.update(serial_numbers=['CHANGED'])
+        self.assertEqual(self.decision(self.approver,pk,'approve').status_code,409)
+        self.assertFalse(SecureReturnInspection.objects.exists());self.assertEqual(Return.objects.get().status,'ITEM_RECEIVED')
+
+    def test_receipt_rejection_and_audit_failure_do_not_advance(self):
+        from .models import SecureReturnReceipt
+        from .return_approvals import RECEIVE
+        self.pickup_approved();target=self.warehouse_target(RECEIVE)[0];result=self.warehouse_submit(RECEIVE,target);self.assertEqual(result.status_code,201,result.data);pk=result.data['id'];self.verify(pk)
+        self.assertEqual(self.decision(self.approver,pk,'reject').status_code,200)
+        self.assertEqual(Return.objects.get().status,'APPROVED');self.assertFalse(SecureReturnReceipt.objects.exists())
+        result=self.warehouse_submit(RECEIVE,self.warehouse_target(RECEIVE)[0]);self.assertEqual(result.status_code,201,result.data);pk=result.data['id'];self.verify(pk)
+        with patch('crm.return_approvals.create_audit_log',side_effect=RuntimeError('audit unavailable')):
+            with self.assertRaises(RuntimeError):self.decision(self.approver,pk,'approve')
+        self.assertFalse(SecureReturnReceipt.objects.exists());self.assertEqual(Return.objects.get().status,'APPROVED')
+        self.assertEqual(Approval.objects.get(pk=pk).status,'PENDING_APPROVAL')
+
+    def test_warehouse_stage_mfa_and_tenant_scope(self):
+        from .return_approvals import RECEIVE
+        self.pickup_approved();target=self.warehouse_target(RECEIVE)[0]
+        payload={'action':RECEIVE,'payload':{'return_id':target['return_id'],'expected_fingerprint':target['fingerprint'],'receipt_reference':'WH-R-001','received_quantity':1,'serial_mode':'NON_SERIALIZED','serial_numbers':[],'physically_received':True},'reason':'Receive'}
+        self.assertEqual(self.write(self.maker,self.url,payload,otp=False).status_code,403)
+        self.assertEqual(self.write(self.reviewer,self.url,payload).status_code,403)
+        other=self.actor('receipt-foreign','OPERATIONS','MAKER',Organization.objects.create(name='Foreign receipt'))
+        self.assertEqual(other[1].get(self.url+f'records/?targets=1&action={RECEIVE}').data['results'],[])
+        self.assertEqual(self.write(other,self.url,payload).status_code,409)
+
+    def test_mixed_condition_classification_never_releases_saleable_stock(self):
+        from .models import SecureReturnInspection
+        from .return_approvals import RECEIVE, INSPECT
+        result=self.intake(quantity=2);self.assertEqual(result.status_code,201,result.data)
+        target=self.warehouse_target(AUTHORIZE)[0]
+        result=self.write(self.maker,self.url,{'action':AUTHORIZE,'payload':{'return_id':target['return_id'],'expected_fingerprint':target['fingerprint']},'reason':'Approve full return'})
+        self.assertEqual(result.status_code,201,result.data);pk=result.data['id'];self.verify(pk)
+        self.assertEqual(self.decision(self.approver,pk,'approve').status_code,200)
+        result=self.warehouse_submit(RECEIVE,self.warehouse_target(RECEIVE)[0],received_quantity=2,serial_numbers=['Ab-001','Ab-002'])
+        self.assertEqual(result.status_code,201,result.data);pk=result.data['id'];self.verify(pk)
+        self.assertEqual(self.decision(self.approver,pk,'approve').status_code,200)
+        target=self.warehouse_target(INSPECT)[0];self.assertEqual(target['serial_numbers'],['Ab-001','Ab-002'])
+        result=self.warehouse_submit(INSPECT,target,saleable_quantity=1,damaged_quantity=0,hold_quantity=1)
+        self.assertEqual(result.status_code,201,result.data);pk=result.data['id'];self.verify(pk)
+        self.assertEqual(self.decision(self.approver,pk,'approve').status_code,200)
+        inspection=SecureReturnInspection.objects.get();self.assertEqual((inspection.saleable_quantity,inspection.damaged_quantity,inspection.hold_quantity),(1,0,1))
+        self.product.refresh_from_db();self.assertEqual(self.product.stock,3)
+        self.assertEqual(StockMovement.objects.count(),1)

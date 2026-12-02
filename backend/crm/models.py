@@ -269,6 +269,7 @@ class OrderReturnRequest(models.Model):
         APPROVED = "APPROVED", "Approved"
         REJECTED = "REJECTED", "Rejected"
         ITEM_RECEIVED = "ITEM_RECEIVED", "Item received"
+        INSPECTED = "INSPECTED", "Inspected"
         REFUND_PENDING = "REFUND_PENDING", "Refund pending"
         CLOSED = "CLOSED", "Closed"
 
@@ -1613,3 +1614,32 @@ class SecureReturnItem(models.Model):
 
     class Meta:
         constraints = [models.CheckConstraint(condition=models.Q(quantity__gt=0), name='crm_return_quantity_positive')]
+
+
+class SecureReturnReceipt(models.Model):
+    """Approved warehouse receipt; quantities remain segregated, not available stock."""
+    item = models.OneToOneField(SecureReturnItem, on_delete=models.PROTECT, related_name='warehouse_receipt')
+    approval = models.OneToOneField(BusinessApprovalRequest, on_delete=models.PROTECT, related_name='+')
+    organization = models.ForeignKey(Organization, on_delete=models.PROTECT, related_name='+')
+    reference = models.CharField(max_length=120)
+    quantity = models.PositiveIntegerField()
+    serial_mode = models.CharField(max_length=16, choices=[('SERIALIZED', 'Serialized'), ('NON_SERIALIZED', 'Non-serialized')])
+    serial_numbers = models.JSONField(default=list)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['organization', 'reference'], name='crm_return_receipt_ref_unique'),
+                       models.CheckConstraint(condition=models.Q(quantity__gt=0), name='crm_return_receipt_qty_positive')]
+
+
+class SecureReturnInspection(models.Model):
+    """Approved condition classification only; no stock, payment or resolution write."""
+    receipt = models.OneToOneField(SecureReturnReceipt, on_delete=models.PROTECT, related_name='inspection')
+    approval = models.OneToOneField(BusinessApprovalRequest, on_delete=models.PROTECT, related_name='+')
+    reference = models.CharField(max_length=120)
+    identity_reference = models.CharField(max_length=120)
+    saleable_quantity = models.PositiveIntegerField()
+    damaged_quantity = models.PositiveIntegerField()
+    hold_quantity = models.PositiveIntegerField()
+    findings = models.CharField(max_length=1000)
+    created_at = models.DateTimeField(auto_now_add=True)

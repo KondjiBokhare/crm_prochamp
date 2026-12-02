@@ -464,6 +464,25 @@ class OrderReturnRequestAdmin(admin.ModelAdmin):
     search_fields = ("order__order_number", "description", "resolution_note")
     readonly_fields = ("requested_by", "reviewed_by", "created_at", "updated_at")
 
+    # Secure return records are business evidence, not editable admin forms.
+    def has_add_permission(self, request):
+        from django.conf import settings
+        return not getattr(settings, 'RETURN_APPROVAL_REQUIRED', False) and super().has_add_permission(request)
+
+    def has_change_permission(self, request, obj=None):
+        from django.conf import settings
+        if getattr(settings, 'RETURN_APPROVAL_REQUIRED', False) or (obj and hasattr(obj, 'secure_item')):
+            return False
+        return super().has_change_permission(request, obj)
+
+    def has_delete_permission(self, request, obj=None):
+        # No bulk delete, and no deletion of secure return evidence.
+        from django.conf import settings
+        if obj is None or getattr(settings, 'RETURN_APPROVAL_REQUIRED', False) or hasattr(obj, 'secure_item'):
+            return False
+        return super().has_delete_permission(request, obj)
+
+
 @admin.register(OrderActivityEvent)
 class OrderActivityEventAdmin(admin.ModelAdmin):
     list_display = ("id", "order", "event_type", "created_by", "organization", "created_at")

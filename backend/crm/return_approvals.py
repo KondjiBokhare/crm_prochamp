@@ -1,4 +1,4 @@
-"""Customer-owned return intake and pickup eligibility only; no financial/stock writes."""
+"""Customer-owned return intake, eligibility, receipt and inspection; no financial/stock writes."""
 import hashlib
 import json
 from datetime import timedelta
@@ -17,7 +17,7 @@ from accounts.models import Organization
 from accounts.permissions import HasCRMPagePermission
 from .business_approvals import ApprovalConflict, ApprovalDecisionMixin, CategoryApprovalView, StrictSerializer, _stage
 from .models import (BusinessApprovalRequest as Approval, CheckoutAllocation as Allocation,
-    Order, OrderShipment, OrderReturnRequest as Return, SecureReturnItem, OrderActivityEvent, Notification, RazorpayAttempt, RazorpayRefund)
+    Order, OrderShipment, OrderReturnRequest as Return, SecureReturnItem, SecureReturnReceipt, SecureReturnInspection, OrderActivityEvent, Notification, RazorpayAttempt, RazorpayRefund)
 from .services import create_audit_log
 from .shipment_approvals import DELIVER, delivery_enabled
 from .storefront_account_views import IsStorefrontCustomer
@@ -26,6 +26,10 @@ from .storefront_utils import get_storefront_organization
 POLICY = 'RETURN_APPROVAL_REQUIRED'
 AUTHORIZE = 'AUTHORIZE_RETURN_PICKUP'
 DECLINE = 'DECLINE_RETURN_REQUEST'
+RECEIVE = 'CONFIRM_RETURN_RECEIPT'
+INSPECT = 'CONFIRM_RETURN_INSPECTION'
+ACTIONS = (AUTHORIZE, DECLINE, RECEIVE, INSPECT)
+STATUS_FOR_ACTION = {AUTHORIZE: Return.Status.REQUESTED, DECLINE: Return.Status.REQUESTED, RECEIVE: Return.Status.APPROVED, INSPECT: Return.Status.ITEM_RECEIVED}
 WINDOW = timedelta(days=7)
 
 
@@ -112,7 +116,7 @@ class CustomerReturnView(APIView):
         org, order = self.owned_order(request, order_number)
         rows = SecureReturnItem.objects.filter(return_request__organization=org, return_request__order=order,
             return_request__requested_by=request.user).select_related('return_request','allocation_line')
-        existing = [_public(i) for i in rows]
+        existing = [{**_public(i), **_warehouse_summary(i)} for i in rows]
         try:
             _, _, shipment, _, lines = _delivery(org.pk, order.pk)
             allowed = timezone.now() <= shipment.delivered_at + WINDOW
@@ -151,13 +155,13 @@ class CustomerReturnView(APIView):
         return Response(_public(item), status=201)
 
 
-def _snapshot(org_id, return_id, lock=False):
-    qs = Return.objects.filter(pk=return_id, organization_id=org_id, status=Return.Status.REQUESTED)
+def _snapshot(org_id, return_id, lock=False, action=AUTHORIZE):
+    qs = Return.objects.filter(pk=return_id, organization_id=org_id, status=STATUS_FOR_ACTION[action])
     if lock:
         qs = qs.select_for_update()
     row = qs.first()
     if not row:
-        raise ApprovalConflict('Return is not awaiting eligibility authorization.')
+        raise ApprovalConflict('Return is not awaiting this operation.')
     item = SecureReturnItem.objects.filter(return_request=row).select_related('allocation_line').first()
     order, allocation, shipment, proof, lines = _delivery(org_id, row.order_id, lock=lock)
     if not item or row.requested_by_id != order.source_user_id or item.allocation_line.allocation_id != allocation.pk or not 1 <= item.quantity <= item.allocation_line.quantity or not shipment.delivered_at <= row.created_at <= shipment.delivered_at + WINDOW:
@@ -167,8 +171,58 @@ def _snapshot(org_id, return_id, lock=False):
         'delivery_approval_id': proof.pk, 'delivered_at': shipment.delivered_at.isoformat(),
         'shipment_id': shipment.pk, 'shipment_updated_at': shipment.updated_at.isoformat(),
         'expected_updated_at': row.updated_at.isoformat(), 'order_updated_at': order.updated_at.isoformat()}
+    if action in (RECEIVE, INSPECT):
+        pickup = Approval.objects.filter(organization_id=org_id, module='returns', action=AUTHORIZE,
+            status=Approval.Status.APPLIED, result_id=row.pk, payload__return_id=row.pk).first()
+        if not _matching_approval(pickup, evidence) or pickup.payload.get('status') != Return.Status.REQUESTED:
+            raise ApprovalConflict('Matching applied pickup authorization required.')
+        evidence['pickup_approval_id'] = pickup.pk
+        receipt = SecureReturnReceipt.objects.filter(item=item).select_related('approval').first()
+        if action == RECEIVE:
+            if receipt:
+                raise ApprovalConflict('A warehouse receipt already exists.')
+        else:
+            if not receipt or receipt.organization_id != org_id or receipt.quantity != item.quantity or SecureReturnInspection.objects.filter(receipt=receipt).exists():
+                raise ApprovalConflict('A matching, uninspected receipt is required.')
+            receipt_data = {'receipt_reference': receipt.reference, 'received_quantity': receipt.quantity,
+                'serial_mode': receipt.serial_mode, 'serial_numbers': receipt.serial_numbers, 'physically_received': True}
+            receipt_approval = receipt.approval
+            if (receipt_approval.action != RECEIVE or receipt_approval.organization_id != org_id or
+                receipt_approval.module != 'returns' or receipt_approval.payload.get('status') != Return.Status.APPROVED or not _matching_approval(receipt_approval, evidence) or
+                any(receipt_approval.payload.get(k) != v for k,v in receipt_data.items())):
+                raise ApprovalConflict('Applied warehouse receipt evidence does not match.')
+            evidence.update(receipt_data, receipt_id=receipt.pk, receipt_approval_id=receipt_approval.pk)
     evidence['fingerprint'] = hashlib.sha256(json.dumps(evidence, sort_keys=True, separators=(',', ':'), ensure_ascii=True).encode()).hexdigest()
     return row, evidence
+
+
+def _matching_approval(proof, current):
+    # Return lifecycle updates change only these snapshot fields. All other prior
+    # evidence must still match, including delivery, item and order versions.
+    if not proof or proof.status != Approval.Status.APPLIED or proof.result_id != current['return_id'] or not proof.decided_at or not proof.reviewer_id or not proof.approver_id:
+        return False
+    if len({proof.maker_id, proof.reviewer_id, proof.approver_id}) != 3:
+        return False
+    for key, value in current.items():
+        if key not in ('status','expected_updated_at','fingerprint') and proof.payload.get(key) != value:
+            return False
+    return True
+
+
+def _warehouse_payload(action, submitted, target, org_id):
+    if action == RECEIVE:
+        data = {k: submitted[k] for k in ('receipt_reference','received_quantity','serial_mode','serial_numbers','physically_received')}
+        if data['received_quantity'] != target['quantity']:
+            raise ApprovalConflict('Received quantity must equal authorized quantity; quarantine discrepancies.')
+        if SecureReturnReceipt.objects.filter(organization_id=org_id, reference=data['receipt_reference']).exists():
+            raise ApprovalConflict('Warehouse receipt reference already used.')
+        return data
+    if action == INSPECT:
+        data = {k: submitted[k] for k in ('inspection_reference','identity_reference','saleable_quantity','damaged_quantity','hold_quantity','findings','identity_checked')}
+        if sum(data[k] for k in ('saleable_quantity','damaged_quantity','hold_quantity')) != target['received_quantity']:
+            raise ApprovalConflict('Condition counts must equal received quantity.')
+        return data
+    return {}
 
 
 class ReturnCapabilitiesView(APIView):
@@ -186,10 +240,13 @@ class ReturnRecordsView(APIView):
         if not enabled():
             raise NotFound()
         qs = SecureReturnItem.objects.filter(return_request__organization_id=request.user.organization_id).select_related('return_request__order','allocation_line__product').order_by('-return_request_id')
+        action = request.query_params.get('action', AUTHORIZE)
+        if action not in ACTIONS:
+            raise serializers.ValidationError({'action': 'Unknown return operation.'})
         if request.query_params.get('targets') == '1':
             if _stage(request.user, 'returns') != 'MAKER':
                 raise PermissionDenied('Return Maker authority required.')
-            qs = qs.filter(return_request__status=Return.Status.REQUESTED)
+            qs = qs.filter(return_request__status=STATUS_FOR_ACTION[action])
         search = request.query_params.get('search','').strip()[:50]
         if search:
             qs = qs.filter(return_request__order__order_number__icontains=search)
@@ -199,13 +256,28 @@ class ReturnRecordsView(APIView):
         for item in page:
             if request.query_params.get('targets') == '1':
                 try:
-                    _, evidence = _snapshot(request.user.organization_id, item.return_request_id)
+                    _, evidence = _snapshot(request.user.organization_id, item.return_request_id, action=action)
                     results.append(evidence)
                 except ApprovalConflict:
                     continue
             else:
-                results.append({**_public(item), 'order_number': item.return_request.order.order_number, 'product_name': item.allocation_line.product.name})
+                results.append({**_public(item), **_warehouse_summary(item, staff=True), 'order_number': item.return_request.order.order_number, 'product_name': item.allocation_line.product.name})
         return paginator.get_paginated_response(results)
+
+
+def _warehouse_summary(item, staff=False):
+    receipt = SecureReturnReceipt.objects.filter(item=item).first()
+    if not receipt:
+        return {}
+    data = {'received_quantity': receipt.quantity}
+    if staff:
+        data.update(receipt_reference=receipt.reference, receipt_approval_id=receipt.approval_id)
+    inspection = SecureReturnInspection.objects.filter(receipt=receipt).first()
+    if inspection:
+        data.update(saleable_quantity=inspection.saleable_quantity, damaged_quantity=inspection.damaged_quantity, hold_quantity=inspection.hold_quantity)
+        if staff:
+            data.update(inspection_reference=inspection.reference, inspection_approval_id=inspection.approval_id)
+    return data
 
 
 class ReturnPayload(StrictSerializer):
@@ -213,12 +285,46 @@ class ReturnPayload(StrictSerializer):
     expected_fingerprint = serializers.RegexField(r'\A[0-9a-f]{64}\Z')
 
 
+class ReceiptPayload(ReturnPayload):
+    receipt_reference = serializers.RegexField(r'\A[A-Za-z0-9][A-Za-z0-9._:/-]{2,119}\Z')
+    received_quantity = serializers.IntegerField(min_value=1, max_value=100)
+    physically_received = serializers.BooleanField()
+    serial_mode = serializers.ChoiceField(choices=('SERIALIZED','NON_SERIALIZED'))
+    serial_numbers = serializers.ListField(child=serializers.RegexField(r'\A[A-Za-z0-9][A-Za-z0-9._:/-]{0,119}\Z'), max_length=100, allow_empty=True)
+    def validate(self, attrs):
+        if self.initial_data.get('physically_received') is not True:
+            raise serializers.ValidationError('Explicit receipt and segregation attestation required.')
+        attrs['receipt_reference'] = attrs['receipt_reference'].upper()
+        if any(not isinstance(v, str) for v in self.initial_data['serial_numbers']):
+            raise serializers.ValidationError('Serial numbers must be strings.')
+        serials = attrs['serial_numbers']
+        if len({v.casefold() for v in serials}) != len(serials) or (len(serials) != attrs['received_quantity'] if attrs['serial_mode'] == 'SERIALIZED' else bool(serials)):
+            raise serializers.ValidationError('Record one distinct serial per unit, or explicitly select non-serialized.')
+        attrs['serial_numbers'] = serials
+        return attrs
+
+
+class InspectionPayload(ReturnPayload):
+    inspection_reference = serializers.CharField(min_length=3, max_length=120)
+    identity_reference = serializers.CharField(min_length=3, max_length=120)
+    saleable_quantity = serializers.IntegerField(min_value=0, max_value=100)
+    damaged_quantity = serializers.IntegerField(min_value=0, max_value=100)
+    hold_quantity = serializers.IntegerField(min_value=0, max_value=100)
+    findings = serializers.CharField(min_length=3, max_length=1000)
+    identity_checked = serializers.BooleanField()
+    def validate(self, attrs):
+        if self.initial_data.get('identity_checked') is not True:
+            raise serializers.ValidationError('Explicit product identity and physical condition attestation required.')
+        return attrs
+
+
 class SubmitReturn(StrictSerializer):
-    action = serializers.ChoiceField(choices=(AUTHORIZE, DECLINE))
+    action = serializers.ChoiceField(choices=ACTIONS)
     payload = serializers.DictField()
     reason = serializers.CharField(max_length=500)
     def validate(self, attrs):
-        s = ReturnPayload(data=attrs['payload']); s.is_valid(raise_exception=True)
+        serializer = {RECEIVE: ReceiptPayload, INSPECT: InspectionPayload}.get(attrs['action'], ReturnPayload)
+        s = serializer(data=attrs['payload']); s.is_valid(raise_exception=True)
         attrs['payload'] = dict(s.validated_data)
         return attrs
 
@@ -226,7 +332,7 @@ class SubmitReturn(StrictSerializer):
 class ReturnApprovalView(CategoryApprovalView):
     crm_page_permission = 'returns'
     policy_setting = POLICY
-    actions = (AUTHORIZE, DECLINE)
+    actions = ACTIONS
     submit_serializer = SubmitReturn
     label = 'return'
     def initial(self, request, *args, **kwargs):
@@ -234,25 +340,48 @@ class ReturnApprovalView(CategoryApprovalView):
             raise NotFound()
         super().initial(request, *args, **kwargs)
     def prepare_payload(self, action, submitted, org_id):
-        _, evidence = _snapshot(org_id, submitted['return_id'], lock=True)
+        _, evidence = _snapshot(org_id, submitted['return_id'], lock=True, action=action)
         if evidence['fingerprint'] != submitted['expected_fingerprint']:
             raise ApprovalConflict('Return evidence changed. Refresh.')
+        evidence.update(_warehouse_payload(action, submitted, evidence, org_id))
         return evidence
     def check_duplicate(self, candidates, action, payload):
         if candidates.filter(payload__return_id=payload['return_id']).exists():
             raise ApprovalConflict('A live return proposal already exists.')
     def validate_execution(self, row, org_id):
-        target, evidence = _snapshot(org_id, row.payload['return_id'], lock=True)
+        target, evidence = _snapshot(org_id, row.payload['return_id'], lock=True, action=row.action)
+        if row.action in (RECEIVE, INSPECT):
+            fields = ReceiptPayload if row.action == RECEIVE else InspectionPayload
+            input_data = {k: row.payload[k] for k in fields().fields if k in row.payload}
+            input_data['expected_fingerprint'] = row.payload['fingerprint']
+            validator = fields(data=input_data)
+            if not validator.is_valid():
+                raise ApprovalConflict('Stored warehouse evidence is invalid.')
+            evidence.update(_warehouse_payload(row.action, validator.validated_data, evidence, org_id))
         if row.payload != evidence:
             raise ApprovalConflict('Return evidence changed. Submit a fresh proposal.')
         return target
     def apply_operation(self, row, org, actor, validated):
         target = validated
-        target.status = Return.Status.APPROVED if row.action == AUTHORIZE else Return.Status.REJECTED
+        if row.action == RECEIVE:
+            p = row.payload
+            SecureReturnReceipt.objects.create(item=target.secure_item, approval=row, organization=org,
+                reference=p['receipt_reference'], quantity=p['received_quantity'], serial_mode=p['serial_mode'], serial_numbers=p['serial_numbers'])
+            target.status = Return.Status.ITEM_RECEIVED
+            message = 'Warehouse receipt authorized; goods held for inspection.'
+        elif row.action == INSPECT:
+            p = row.payload
+            SecureReturnInspection.objects.create(receipt_id=p['receipt_id'], approval=row, reference=p['inspection_reference'],
+                identity_reference=p['identity_reference'], saleable_quantity=p['saleable_quantity'], damaged_quantity=p['damaged_quantity'],
+                hold_quantity=p['hold_quantity'], findings=p['findings'])
+            target.status = Return.Status.INSPECTED
+            message = 'Warehouse inspection authorized; awaiting resolution. No refund or stock release yet.'
+        else:
+            target.status = Return.Status.APPROVED if row.action == AUTHORIZE else Return.Status.REJECTED
+            message = 'Return pickup authorized; awaiting physical receipt.' if row.action == AUTHORIZE else 'Return eligibility declined; contact support for details.'
         target.reviewed_by = actor
-        target.resolution_note = f'Eligibility decision recorded in approval #{row.pk}.'
+        target.resolution_note = f'{row.action} recorded in approval #{row.pk}.'
         target.save(update_fields=['status','reviewed_by','resolution_note','updated_at'])
-        message = 'Return pickup authorized; awaiting physical inspection.' if row.action == AUTHORIZE else 'Return eligibility declined; contact support for details.'
         OrderActivityEvent.objects.create(organization=org, order=target.order, event_type=OrderActivityEvent.EventType.RETURN,
             message=message, metadata={'return_request_id': target.pk, 'approval_id': row.pk}, created_by=actor)
         create_audit_log(org, actor, 'UPDATE', 'OrderReturnRequest', target.pk, f'{message} Approval #{row.pk}.')
