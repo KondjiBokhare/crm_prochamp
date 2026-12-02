@@ -1713,6 +1713,8 @@ class BannerListCreateView(generics.ListCreateAPIView):
         return queryset.order_by("-created_at")
 
     def perform_create(self, serializer):
+        from .promotion_approvals import require_workflow
+        require_workflow()
         organization = _require_organization(self.request)
         banner = serializer.save(organization=organization, created_by=self.request.user)
         _record_api_audit(self.request, "CREATE", "Banner", banner.id, f"Created banner '{banner.name}'.")
@@ -1728,6 +1730,8 @@ class BannerDetailView(generics.RetrieveUpdateAPIView):
         return _Banner.objects.filter(organization=_require_organization(self.request))
 
     def perform_update(self, serializer):
+        from .promotion_approvals import require_workflow
+        require_workflow()
         banner = serializer.save()
         _record_api_audit(self.request, "UPDATE", "Banner", banner.id, f"Updated banner '{banner.name}'.")
         invalidate_storefront_cache(banner.organization_id)
@@ -1738,6 +1742,8 @@ class BannerStatusView(APIView):
     permission_classes = [HasCRMPagePermission]
 
     def patch(self, request, pk):
+        from .promotion_approvals import require_workflow
+        require_workflow()
         organization = _require_organization(request)
         banner = get_object_or_404(_Banner, organization=organization, pk=pk)
         next_status = str(request.data.get("status", ""))
@@ -1782,6 +1788,8 @@ class HomepagePromotionSettingsView(APIView):
         return self._save(request)
 
     def _save(self, request):
+        from .promotion_approvals import require_workflow
+        require_workflow()
         organization = _require_organization(request)
         settings_obj = _HomepagePromotionSettings.objects.filter(organization=organization).first()
         serializer = _HomepagePromotionSettingsSerializer(
@@ -1799,7 +1807,10 @@ class CrmBannerListView(APIView):
 
     def get(self, request):
         organization_id = _public_store_organization_id(request)
-        key = storefront_cache_key("banners", organization_id, request.GET.urlencode())
+        placement = request.query_params.get("placement", "All") or "All"
+        if placement not in ("All", "HERO", "PROMO"):
+            return Response([])
+        key = storefront_cache_key("banners", organization_id, "placement=" + placement)
 
         def build():
             # Banner start/end dates are selected in the India-based Crm UI.
@@ -1807,9 +1818,19 @@ class CrmBannerListView(APIView):
             today = timezone.localdate(timezone=ZoneInfo("Asia/Kolkata"))
             queryset = _Banner.objects.filter(status="Active", start_date__lte=today, end_date__gte=today)
             queryset = queryset.filter(organization_id=organization_id) if organization_id else queryset.none()
-            placement = request.query_params.get("placement", "All")
-            if placement and placement != "All": queryset = queryset.filter(placement=placement)
-            return _BannerSerializer(queryset.order_by("-created_at"), many=True).data
+            if placement != "All": queryset = queryset.filter(placement=placement)
+            from .promotion_approvals import enabled, safe_urls
+            rows = queryset.order_by("-created_at")
+            if enabled():
+                safe = []
+                for row in rows:
+                    try:
+                        safe_urls(row.target_url, row.image_url)
+                    except ValidationError:
+                        continue
+                    safe.append(row)
+                rows = safe
+            return _BannerSerializer(rows, many=True).data
 
         return Response(cache.get_or_set(key, build, 60))
 

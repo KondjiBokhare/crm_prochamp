@@ -26,6 +26,7 @@ def invalidate_storefront_cache(organization_id):
         return
     cache.delete_many(
         [storefront_cache_key(name, organization_id) for name in STOREFRONT_CACHE_NAMES]
+        + [storefront_cache_key("banners", organization_id, "placement=" + p) for p in ("All", "HERO", "PROMO")]
     )
 
 

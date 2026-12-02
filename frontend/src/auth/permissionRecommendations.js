@@ -24,6 +24,8 @@ const LIVE_APPROVALS = {
   support: 'Ticket assignment, priority, resolution and status',
   productReviews: 'Verified review publication and policy moderation',
   campaigns: 'Draft creation, editing, scheduling, unscheduling and cancellation (no dispatch)',
+  banners: 'Draft creation, editing, activation, pause and deletion',
+  homepagePromotions: 'Featured selection and display settings',
 };
 export function recommendedPages(role) {
   const normalized = normalizeRoleName(role);

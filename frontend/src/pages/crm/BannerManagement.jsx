@@ -1,3 +1,4 @@
+import PromotionApprovalGate from "../../components/crm/PromotionApprovalWorkspace";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { CalendarDays, Eye, Image as ImageIcon, MousePointerClick, Pencil, Pause, Play, Plus, RefreshCw } from "lucide-react";
 import { crmBannersMode, createBanner, getBanners, setBannerStatus, updateBanner } from "../../services/crmService";
@@ -261,4 +262,4 @@ function BannerManagement() {
   );
 }
 
-export default BannerManagement;
+export default function SecureBannerManagement() { return <PromotionApprovalGate module="banners" apiMode={crmBannersMode === "api"} Legacy={BannerManagement}/>; }

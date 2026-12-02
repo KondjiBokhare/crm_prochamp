@@ -1,3 +1,4 @@
+import PromotionApprovalGate from "../../components/crm/PromotionApprovalWorkspace";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ArrowDown, ArrowUp, Check,  Package, RotateCcw, Save, Sparkles } from "lucide-react";
 import { useAuth } from "../../context/AuthContext";
@@ -191,4 +192,4 @@ function PlusIcon() {
   return <span aria-hidden="true" className="crm-promo-plus">+</span>;
 }
 
-export default HomepagePromotions;
+export default function SecureHomepagePromotions() { return <PromotionApprovalGate module="homepagePromotions" apiMode={crmHomepagePromotionsMode === "api"} Legacy={HomepagePromotions}/>; }

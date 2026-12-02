@@ -7,6 +7,7 @@ at `/api/storefront/account/` by the project URL configuration.
 from django.urls import path
 
 from . import views
+from .promotion_approvals import BannerCapabilities, BannerTargets, BannerApproval, BannerDecision, PromotionCapabilities, PromotionTargets, PromotionApproval, PromotionDecision
 from .campaign_approvals import Capabilities as CampaignCapabilities, Targets as CampaignTargets, Segments as CampaignSegments, CampaignApprovalView, CampaignDecisionView
 from .review_approvals import Capabilities as ReviewCapabilities, Targets as ReviewTargets, ReviewApprovalView, ReviewDecisionView, CustomerEdit
 from .support_approvals import Capabilities as SupportCapabilities, Targets as SupportTargets, SupportApprovalView, SupportDecisionView
@@ -23,6 +24,14 @@ from .return_disposition import DispositionCapabilitiesView, DispositionRecordsV
 
 # Tenant CRM: customer records, interactions, orders, campaigns, reporting.
 urlpatterns = [
+    path("approvals/banners/capabilities/", BannerCapabilities.as_view(), name="banners-approval-capabilities"),
+    path("approvals/banners/targets/", BannerTargets.as_view(), name="banners-approval-targets"),
+    path("approvals/banners/", BannerApproval.as_view(), name="banners-approval-list"),
+    path("approvals/banners/<int:pk>/decision/", BannerDecision.as_view(), name="banners-approval-decision"),
+    path("approvals/homepage-promotions/capabilities/", PromotionCapabilities.as_view(), name="homepage-promotions-approval-capabilities"),
+    path("approvals/homepage-promotions/targets/", PromotionTargets.as_view(), name="homepage-promotions-approval-targets"),
+    path("approvals/homepage-promotions/", PromotionApproval.as_view(), name="homepage-promotions-approval-list"),
+    path("approvals/homepage-promotions/<int:pk>/decision/", PromotionDecision.as_view(), name="homepage-promotions-approval-decision"),
     path("approvals/campaigns/capabilities/", CampaignCapabilities.as_view(), name="campaign-approval-capabilities"),
     path("approvals/campaigns/targets/", CampaignTargets.as_view(), name="campaign-approval-targets"),
     path("approvals/campaigns/segments/", CampaignSegments.as_view(), name="campaign-approval-segments"),

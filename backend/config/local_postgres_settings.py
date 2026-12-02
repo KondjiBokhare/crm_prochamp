@@ -60,4 +60,5 @@ RETURN_REFUND_APPROVAL_REQUIRED = os.getenv("LOCAL_RETURN_REFUND_APPROVAL_REQUIR
 
 SUPPORT_APPROVAL_REQUIRED = os.getenv("LOCAL_SUPPORT_APPROVAL_REQUIRED", "false").lower() in {"true", "1", "yes"}
 CAMPAIGN_APPROVAL_REQUIRED = os.getenv("LOCAL_CAMPAIGN_APPROVAL_REQUIRED", "false").lower() in {"true", "1", "yes"}
+PROMOTION_APPROVAL_REQUIRED = os.getenv("LOCAL_PROMOTION_APPROVAL_REQUIRED", "false").lower() in {"true", "1", "yes"}
 REVIEW_APPROVAL_REQUIRED = os.getenv("LOCAL_REVIEW_APPROVAL_REQUIRED", "false").lower() in {"true", "1", "yes"}

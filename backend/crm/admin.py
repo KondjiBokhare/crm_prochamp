@@ -372,6 +372,18 @@ class LeadAdmin(admin.ModelAdmin):
 
 @admin.register(Banner)
 class BannerAdmin(admin.ModelAdmin):
+    def has_add_permission(self, request):
+        from .promotion_approvals import enabled
+        return not enabled() and super().has_add_permission(request)
+
+    def has_change_permission(self, request, obj=None):
+        from .promotion_approvals import enabled
+        return not enabled() and super().has_change_permission(request, obj)
+
+    def has_delete_permission(self, request, obj=None):
+        from .promotion_approvals import enabled
+        return not enabled() and super().has_delete_permission(request, obj)
+
     list_display = ("id", "name", "placement", "status", "start_date", "end_date", "impressions", "clicks", "organization")
     list_filter = ("organization", "placement", "status")
     search_fields = ("name", "title", "eyebrow")
@@ -380,6 +392,18 @@ class BannerAdmin(admin.ModelAdmin):
 
 @admin.register(HomepagePromotionSettings)
 class HomepagePromotionSettingsAdmin(admin.ModelAdmin):
+    def has_add_permission(self, request):
+        from .promotion_approvals import enabled
+        return not enabled() and super().has_add_permission(request)
+
+    def has_change_permission(self, request, obj=None):
+        from .promotion_approvals import enabled
+        return not enabled() and super().has_change_permission(request, obj)
+
+    def has_delete_permission(self, request, obj=None):
+        from .promotion_approvals import enabled
+        return not enabled() and super().has_delete_permission(request, obj)
+
     list_display = ("organization", "enabled", "selection_mode", "updated_by", "updated_at")
     list_filter = ("enabled", "selection_mode")
     readonly_fields = ("created_at", "updated_at")
