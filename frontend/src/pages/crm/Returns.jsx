@@ -1,76 +1,24 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { ClipboardList, RefreshCw } from "lucide-react";
-import { useAuth } from "../../context/AuthContext";
-import { getOrderManagementOrders, crmReturnsMode } from "../../services/crmService";
-import { createOrderReturn, getOrderReturns, updateOrderReturnStatus } from "../../services/crmOrderOperationsApiService";
-import { EmptyState, MetricCard, PageHeader, SectionCard, StatusBadge } from "../../components/crm/CrmUI";
-
-const REASONS = ["DAMAGED", "DEFECTIVE", "WRONG_ITEM", "NOT_AS_DESCRIBED", "CHANGE_OF_MIND", "OTHER"];
-const STATUSES = ["REQUESTED", "APPROVED", "REJECTED", "ITEM_RECEIVED", "REFUND_PENDING", "CLOSED"];
-const NEXT_STATUSES = { REQUESTED: ["APPROVED", "REJECTED"], APPROVED: ["ITEM_RECEIVED", "CLOSED"], REJECTED: ["CLOSED"], ITEM_RECEIVED: ["REFUND_PENDING", "CLOSED"], REFUND_PENDING: ["CLOSED"], CLOSED: [] };
-const label = (value) => String(value || "—").replaceAll("_", " ");
-const dateLabel = (value) => value ? new Date(value).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" }) : "—";
-
-export default function Returns() {
-  const { authenticatedRequest } = useAuth();
-  const [orders, setOrders] = useState([]); const [rows, setRows] = useState([]);
-  const [form, setForm] = useState({ orderId: "", reason: "DAMAGED", description: "" });
-  const [drafts, setDrafts] = useState({}); const [search, setSearch] = useState(""); const [statusFilter, setStatusFilter] = useState("All");
-  const [loading, setLoading] = useState(true); const [saving, setSaving] = useState(false); const [error, setError] = useState(""); const [notice, setNotice] = useState(""); const [reloadToken, setReloadToken] = useState(0);
-
-  const refresh = useCallback(async () => {
-    if (crmReturnsMode !== "api") { setLoading(false); return; }
-    setLoading(true); setError("");
-    try {
-      const [orderRows, returnRows] = await Promise.all([getOrderManagementOrders({}, authenticatedRequest), getOrderReturns({ search, status: statusFilter }, authenticatedRequest)]);
-      setOrders(orderRows.filter((order) => order.apiId)); setRows(returnRows);
-      setForm((current) => ({ ...current, orderId: current.orderId || String(orderRows.find((order) => order.apiId)?.apiId || "") }));
-      setDrafts(Object.fromEntries(returnRows.map((row) => [row.id, { status: row.status, resolutionNote: row.resolutionNote || "" }])));
-    } catch (err) { setError(err?.message || "Could not load return requests."); }
-    finally { setLoading(false); }
-  }, [authenticatedRequest, search, statusFilter, reloadToken]);
-  useEffect(() => { refresh(); }, [refresh]);
-
-  const metrics = useMemo(() => ({ total: rows.length, review: rows.filter((row) => row.status === "REQUESTED").length, approved: rows.filter((row) => row.status === "APPROVED" || row.status === "ITEM_RECEIVED").length, refundPending: rows.filter((row) => row.status === "REFUND_PENDING").length }), [rows]);
-
-  async function submit(event) {
-    event.preventDefault(); setError(""); setNotice(""); setSaving(true);
-    try {
-      if (!form.orderId) throw new Error("Choose an existing Django order first.");
-      await createOrderReturn(form, authenticatedRequest);
-      setNotice("Return request recorded in Django. No refund or customer notification was triggered.");
-      setForm((current) => ({ ...current, description: "" })); setReloadToken((value) => value + 1);
-    } catch (err) { setError(err?.message || "Could not create return request."); }
-    finally { setSaving(false); }
-  }
-
-  async function saveStatus(row) {
-    const draft = drafts[row.id] || { status: row.status, resolutionNote: row.resolutionNote || "" };
-    if (draft.status === row.status && draft.resolutionNote === row.resolutionNote) return;
-    setError(""); setNotice(""); setSaving(true);
-    try {
-      await updateOrderReturnStatus(row.id, draft, authenticatedRequest);
-      setNotice(`Return request #${row.id} updated to ${label(draft.status)}.`); setReloadToken((value) => value + 1);
-    } catch (err) { setError(err?.message || "Could not update return status."); }
-    finally { setSaving(false); }
-  }
-
-  return <div className="crm-page">
-    <PageHeader title="Returns & RMA" description="Record and manage return requests against existing orders. Statuses are internal workflow only; no payment gateway or refund API is connected." action={<button type="button" className="crm-button crm-button-secondary crm-button-small" onClick={() => setReloadToken((value) => value + 1)}><RefreshCw size={13}/> Refresh</button>} />
-    {crmReturnsMode !== "api" && <div className="crm-demo-notice">API mode is not enabled. Add VITE_CRM_RETURNS_MODE=api to frontend/.env.local and restart Vite.</div>}
-    <div className="crm-demo-notice">This staff-only screen records a return request for an existing Django order. It is not a customer return portal, and “Refund pending” does not send money.</div>
-    {notice && <div className="crm-success-banner" role="status">{notice}</div>}{error && <div className="crm-error-banner" role="alert">{error}</div>}
-    <div className="crm-metrics-grid"><MetricCard label="Return requests" value={metrics.total} note="Saved in Django" tone="blue"/><MetricCard label="Needs review" value={metrics.review} note="Newly recorded requests" tone="orange"/><MetricCard label="Approved / received" value={metrics.approved} note="Return workflow in progress" tone="green"/><MetricCard label="Refund pending" value={metrics.refundPending} note="Manual finance action required" tone="purple"/></div>
-    <SectionCard title="Record a return request" subtitle="Select an order from this organization's Django order list.">
-      <form className="crm-form" onSubmit={submit}><div className="crm-form-grid">
-        <label className="crm-form-field"><span>Order *</span><select required value={form.orderId} onChange={(event) => setForm({ ...form, orderId: event.target.value })}><option value="">Select order</option>{orders.map((order) => <option key={order.apiId} value={order.apiId}>{order.orderNumber || order.id} · {order.customerName} · ₹{order.total.toLocaleString("en-IN")}</option>)}</select></label>
-        <label className="crm-form-field"><span>Return reason *</span><select value={form.reason} onChange={(event) => setForm({ ...form, reason: event.target.value })}>{REASONS.map((value) => <option key={value} value={value}>{label(value)}</option>)}</select></label>
-        <label className="crm-form-field crm-comm-span-two"><span>Description</span><textarea maxLength={4000} rows={3} value={form.description} onChange={(event) => setForm({ ...form, description: event.target.value })} placeholder="Describe the issue or customer request…"/></label>
-      </div><div className="crm-form-actions"><button className="crm-button crm-button-primary" type="submit" disabled={saving || loading || !orders.length}><ClipboardList size={14}/>{saving ? "Saving…" : "Record return request"}</button></div></form>
-    </SectionCard>
-    <SectionCard title="Return request queue" subtitle="Only allowed status transitions can be saved. The timeline records each update.">
-      <div className="crm-toolbar"><label className="crm-search-field"><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search order, reason or description…"/></label><label className="crm-filter-field"><span>Status</span><select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}><option>All</option>{STATUSES.map((value) => <option key={value} value={value}>{label(value)}</option>)}</select></label><span className="crm-result-count">{rows.length} requests</span></div>
-      {loading ? <div className="crm-loading">Loading returns…</div> : rows.length === 0 ? <EmptyState title="No return requests" message="Record a return request for an existing order to begin the queue."/> : <div className="crm-table-wrap"><table className="crm-table"><thead><tr><th>Request</th><th>Order / customer</th><th>Reason</th><th>Status</th><th>Resolution note</th><th>Updated</th><th>Save</th></tr></thead><tbody>{rows.map((row) => { const draft = drafts[row.id] || { status: row.status, resolutionNote: row.resolutionNote || "" }; const options = [...new Set([row.status, ...(NEXT_STATUSES[row.status] || [])])]; return <tr key={row.id}><td><strong>RET-{row.id}</strong><small>{dateLabel(row.createdAt)}</small></td><td><strong>{row.orderNumber}</strong><small>{row.customerName}</small></td><td><strong>{label(row.reason)}</strong><small>{row.description || "No description"}</small></td><td><StatusBadge status={label(row.status)}/><select aria-label={`Return ${row.id} next status`} value={draft.status} onChange={(event) => setDrafts((current) => ({ ...current, [row.id]: { ...draft, status: event.target.value } }))}>{options.map((value) => <option key={value} value={value}>{label(value)}</option>)}</select></td><td><textarea aria-label={`Return ${row.id} resolution note`} rows={2} maxLength={4000} value={draft.resolutionNote} onChange={(event) => setDrafts((current) => ({ ...current, [row.id]: { ...draft, resolutionNote: event.target.value } }))}/></td><td>{dateLabel(row.updatedAt)}</td><td><button className="crm-button crm-button-secondary crm-button-small" type="button" disabled={saving || (draft.status === row.status && draft.resolutionNote === row.resolutionNote)} onClick={() => saveStatus(row)}>Save</button></td></tr>; })}</tbody></table></div>}
-    </SectionCard>
-  </div>;
+import {useEffect,useRef,useState} from 'react';
+import {useAuth} from '../../context/AuthContext';
+import {PageHeader,SectionCard,StatusBadge} from '../../components/crm/CrmUI';
+import {returnPolicy,returnRecords,returnQueue,returnPayload,submitReturn,decideReturn,returnDecisions,ACTIONS,actionLabel} from '../../services/returnApproval';
+import {createWriteRequestIdentity} from '../../services/writeRequestIdentity';
+import '../../styles/return-management.css';
+const label=s=>String(s||'').replaceAll('_',' ');
+function Pager({page,data,change,busy}){return <div className="return-pager"><button type="button" className="crm-button crm-button-secondary" disabled={busy||page===1} onClick={()=>change(page-1)}>Previous</button><span>Page {page}</span><button type="button" className="crm-button crm-button-secondary" disabled={busy||!data?.next} onClick={()=>change(page+1)}>Next</button></div>;}
+function Evidence({data}){return <div className="return-evidence"><h3>{data.order_number} · Return #{data.return_id||data.id}</h3><dl><div><dt>Product</dt><dd>{data.product_name} (#{data.product_id})</dd></div><div><dt>Requested / purchased</dt><dd>{data.quantity} / {data.purchased_quantity??'—'}</dd></div><div><dt>Preferred resolution</dt><dd>{label(data.preferred_resolution)}</dd></div><div><dt>Reason</dt><dd>{label(data.reason)}</dd></div>{data.delivered_at&&<div><dt>Delivered at</dt><dd>{new Date(data.delivered_at).toLocaleString()}</dd></div>}{data.delivery_approval_id&&<div><dt>Delivery approval</dt><dd>#{data.delivery_approval_id}</dd></div>}</dl><p><strong>Customer description</strong><br/>{data.description}</p></div>;}
+export default function Returns(){
+  const {authenticatedRequest:request}=useAuth();
+  const [policy,setPolicy]=useState(null),[tab,setTab]=useState('records'),[records,setRecords]=useState(null),[targets,setTargets]=useState(null),[queue,setQueue]=useState(null),[page,setPage]=useState(1),[targetPage,setTargetPage]=useState(1),[queuePage,setQueuePage]=useState(1),[search,setSearch]=useState(''),[query,setQuery]=useState(''),[reload,setReload]=useState(0),[target,setTarget]=useState(null),[selected,setSelected]=useState(null),[action,setAction]=useState(ACTIONS[0]),[decision,setDecision]=useState(''),[note,setNote]=useState(''),[otp,setOtp]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
+  const identity=useRef(null),inFlight=useRef(false);if(!identity.current)identity.current=createWriteRequestIdentity();
+  const stage=policy?.stage;
+  useEffect(()=>{let live=true;setPolicy(null);returnPolicy(request).then(d=>{if(live)setPolicy(d);}).catch(e=>{if(live)setError(e.message||'Return policy unavailable.');});return()=>{live=false;};},[request,reload]);
+  useEffect(()=>{if(!policy?.enabled)return;let live=true;setRecords(null);returnRecords(request,page,query).then(d=>{if(live)setRecords(d);}).catch(e=>{if(live)setError(e.message);});return()=>{live=false;};},[request,policy?.enabled,page,query,reload]);
+  useEffect(()=>{if(stage!=='MAKER')return;let live=true;setTargets(null);returnRecords(request,targetPage,query,true).then(d=>{if(live)setTargets(d);}).catch(e=>{if(live)setError(e.message);});return()=>{live=false;};},[request,stage,targetPage,query,reload]);
+  useEffect(()=>{if(!stage)return;let live=true;setQueue(null);returnQueue(request,queuePage).then(d=>{if(live)setQueue(d);}).catch(e=>{if(live)setError(e.message);});return()=>{live=false;};},[request,stage,queuePage,reload]);
+  function clear(){setTarget(null);setSelected(null);setNote('');setOtp('');setDecision('');}
+  function refresh(){clear();setReload(v=>v+1);setPage(1);setTargetPage(1);setQueuePage(1);}
+  const allowed=selected&&Date.parse(selected.expires_at)>Date.now()?returnDecisions(stage,selected.status):[];
+  async function submit(e){e.preventDefault();if(inFlight.current||!note.trim()||!/^\d{6}$/.test(otp)||(!target&&!allowed.includes(decision)))return;inFlight.current=true;setBusy(true);setError('');setNotice('');try{const key=identity.current.keyFor(stage,target?[action,returnPayload(target),note.trim()]:[selected.id,decision,note.trim()]);const result=target?await submitReturn(request,target,action,note,otp,key):await decideReturn(request,selected,stage,decision,note,otp,key);identity.current.clear();setNotice(`Approval #${result.id}: ${label(result.status)}`);refresh();}catch(e){setError(e.message||'Return decision failed.');if(e.status===409||e.status===404)refresh();}finally{inFlight.current=false;setBusy(false);setOtp('');}}
+  return <div className="crm-page return-management"><PageHeader title="Returns & RMA" description="Customer requests and independent pickup eligibility approval." action={<button type="button" className="crm-button crm-button-secondary" disabled={busy} onClick={refresh}>Refresh</button>}/>{error&&<div role="alert" className="crm-error-banner">{error}</div>}{notice&&<div role="status" className="crm-success-banner">{notice}</div>}{!policy?.enabled?<div className="crm-demo-notice">{policy?'Secure returns are disabled. No return actions available.':'Checking return policy…'}</div>:<><div className="return-tabs"><button type="button" aria-pressed={tab==='records'} disabled={busy} onClick={()=>setTab('records')}>Return records</button>{stage&&<button type="button" aria-pressed={tab==='approvals'} disabled={busy} onClick={()=>setTab('approvals')}>Return approvals · {stage}</button>}</div><form className="return-search" onSubmit={e=>{e.preventDefault();clear();setQuery(search.trim());setPage(1);setTargetPage(1);}}><label className="crm-form-field"><span>Search order number</span><input maxLength={50} value={search} disabled={busy} onChange={e=>setSearch(e.target.value)}/></label><button className="crm-button crm-button-secondary" disabled={busy}>Search</button></form>{tab==='records'||!stage?<SectionCard title="Customer return records"><div className="crm-table-wrap"><table className="crm-table"><thead><tr><th>Return / order</th><th>Product</th><th>Qty</th><th>Preferred resolution</th><th>Status</th></tr></thead><tbody>{records?.results.map(r=><tr key={r.id}><td>#{r.id}<br/>{r.order_number}</td><td>{r.product_name}</td><td>{r.quantity}</td><td>{label(r.preferred_resolution)}</td><td><StatusBadge status={label(r.status)}/></td></tr>)}</tbody></table></div>{!records?.results.length&&<p>{records?'No secure return records.':'Loading…'}</p>}<Pager page={page} data={records} change={setPage} busy={busy}/></SectionCard>:<div className="return-columns"><SectionCard title={stage==='MAKER'?'Prepare proposal':'Awaiting your decision'}>{stage==='MAKER'&&<div className="return-stack"><label className="crm-form-field"><span>Eligible customer request</span><select disabled={busy||!targets} value={target?.return_id||''} onChange={e=>{clear();setTarget(targets?.results.find(t=>String(t.return_id)===e.target.value)||null);}}><option value="">Select request</option>{targets?.results.map(t=><option key={t.return_id} value={t.return_id}>#{t.return_id} · {t.order_number} · {t.product_name}</option>)}</select></label><Pager page={targetPage} data={targets} change={p=>{clear();setTargetPage(p);}} busy={busy}/></div>}<h3>{stage==='MAKER'?'My proposals':'Approval queue'}</h3><div className="return-stack">{queue?.results.map(r=><button className="return-queue-item" type="button" key={r.id} disabled={busy} aria-pressed={selected?.id===r.id} onClick={()=>{clear();setSelected(r);}}><strong>#{r.id} · {r.payload.order_number}</strong><span>{actionLabel(r.action)} · {label(r.status)}</span></button>)}{!queue?.results.length&&<p>{queue?'No proposals.':'Loading queue…'}</p>}</div><Pager page={queuePage} data={queue} change={p=>{clear();setQueuePage(p);}} busy={busy}/></SectionCard><SectionCard title="Request evidence">{!target&&!selected?<p>Select a request to inspect.</p>:<form className="return-stack" onSubmit={submit}><Evidence data={target||selected.payload}/>{selected&&<div className="return-evidence"><p><strong>Operation:</strong> {actionLabel(selected.action)}</p><p>Maker: {selected.maker_reason}</p>{selected.reviewer_id&&<p>Reviewer: {selected.review_note}</p>}{selected.approver_id&&<p>Approver: {selected.approval_note}</p>}</div>}{target&&<label className="crm-form-field"><span>Operation</span><select disabled={busy} value={action} onChange={e=>setAction(e.target.value)}>{ACTIONS.map(a=><option key={a} value={a}>{actionLabel(a)}</option>)}</select></label>}{allowed.length>0&&<label className="crm-form-field"><span>Decision</span><select required disabled={busy} value={decision} onChange={e=>setDecision(e.target.value)}><option value="">Select</option>{allowed.map(d=><option key={d} value={d}>{d==='verify'?'Verify and forward':d==='approve'?'Final authorization':'Reject proposal'}</option>)}</select></label>}{(target||allowed.length>0)&&<><label className="crm-form-field"><span>Business reason / decision note *</span><textarea required maxLength={500} rows={3} disabled={busy} value={note} onChange={e=>setNote(e.target.value)}/></label><label className="crm-form-field"><span>Fresh authenticator code *</span><input required type="password" autoComplete="one-time-code" inputMode="numeric" pattern="[0-9]{6}" maxLength={6} disabled={busy} value={otp} onChange={e=>setOtp(e.target.value.replace(/\D/g,'').slice(0,6))}/></label><p className="return-muted">Final authorization changes eligibility only. No stock, refund or pickup booking occurs. Rejecting a proposal leaves the customer request awaiting a new decision.</p><button className={`crm-button ${decision==='reject'?'crm-button-secondary':'crm-button-primary'}`} disabled={busy||!note.trim()||otp.length!==6||(!target&&!allowed.includes(decision))}>{busy?'Submitting…':target?'Submit for review':decision==='verify'?'Verify and forward':decision==='reject'?'Reject proposal':'Final authorization'}</button></>}</form>}</SectionCard></div>}</>}</div>;
 }

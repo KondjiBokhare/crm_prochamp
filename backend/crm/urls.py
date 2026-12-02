@@ -7,6 +7,7 @@ at `/api/storefront/account/` by the project URL configuration.
 from django.urls import path
 
 from . import views
+from .return_approvals import CustomerReturnView, ReturnCapabilitiesView, ReturnRecordsView, ReturnApprovalView, ReturnDecisionView
 from .shipment_approvals import ShipmentCapabilitiesView, ShipmentTargetsView, ShipmentApprovalView, ShipmentDecisionView
 from .order_fulfillment_approvals import FulfillmentCapabilitiesView, FulfillmentTargetsView, FulfillmentApprovalView, FulfillmentDecisionView
 from .razorpay_service import RazorpayCapabilityView, RazorpayStartView, RazorpayVerifyView, RazorpayReconcileView
@@ -18,6 +19,10 @@ from .inventory_approvals import InventoryApprovalView, InventoryApprovalDecisio
 
 # Tenant CRM: customer records, interactions, orders, campaigns, reporting.
 urlpatterns = [
+    path("approvals/returns/capabilities/", ReturnCapabilitiesView.as_view(), name="return-approval-capabilities"),
+    path("approvals/returns/records/", ReturnRecordsView.as_view(), name="return-approval-records"),
+    path("approvals/returns/", ReturnApprovalView.as_view(), name="return-approval-list"),
+    path("approvals/returns/<int:pk>/decision/", ReturnDecisionView.as_view(), name="return-approval-decision"),
     path("approvals/shipments/capabilities/", ShipmentCapabilitiesView.as_view(), name="shipment-approval-capabilities"),
     path("approvals/shipments/targets/", ShipmentTargetsView.as_view(), name="shipment-approval-targets"),
     path("approvals/shipments/", ShipmentApprovalView.as_view(), name="shipment-approval-list"),
@@ -154,6 +159,7 @@ storefront_account_urlpatterns = [
     path("payment-methods/<int:pk>/", views.StorefrontSavedPaymentMethodDetailView.as_view(), name="storefront-customer-payment-method-detail"),
     path("orders/", views.StorefrontOrderListCreateView.as_view(), name="storefront-customer-order-list-create"),
     path("payments/capabilities/", RazorpayCapabilityView.as_view(), name="razorpay-test-capability"),
+    path("orders/<str:order_number>/returns/", CustomerReturnView.as_view(), name="customer-order-returns"),
     path("orders/<str:order_number>/payment/start/", RazorpayStartView.as_view(), name="razorpay-test-start"),
     path("orders/<str:order_number>/payment/verify/", RazorpayVerifyView.as_view(), name="razorpay-test-verify"),
     path("orders/<str:order_number>/payment/reconcile/", RazorpayReconcileView.as_view(), name="razorpay-test-reconcile"),

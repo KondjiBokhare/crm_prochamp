@@ -3,6 +3,7 @@ import { Search, ChevronDown } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
  
 import OrderCard from "../../components/orders/OrderCard";
+import CustomerReturnPanel from "../../components/orders/CustomerReturnPanel";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { getDemoOrders } from "../../services/demoOrderService";
 import { useAuth } from "../../context/AuthContext";
@@ -121,7 +122,7 @@ function MyOrders() {
         {!storefrontOrdersApiEnabled && orders.some((order) => order.demoOnly) && <div className="crm-demo-notice">Demo orders are stored in this browser only. They are not real payments or shipments.</div>}
         <div className="orders-list">
           {paymentError && <div role="alert" className="crm-error-banner">{paymentError}</div>}
-          {visibleOrders.map((order) => <OrderCard key={order.id} order={order} paymentBusy={paymentBusy} onResumePayment={order.backendStatus === 'PENDING' && order.paymentStatus === 'Unpaid — Razorpay test reservation' ? () => resumePayment(order) : undefined}/>)}
+          {visibleOrders.map((order) => <div key={order.id} className="customer-order-with-return"><OrderCard order={order} paymentBusy={paymentBusy} onResumePayment={order.backendStatus === 'PENDING' && order.paymentStatus === 'Unpaid — Razorpay test reservation' ? () => resumePayment(order) : undefined}/>{storefrontOrdersApiEnabled && order.backendStatus === "DELIVERED" && !order.demoOnly && <CustomerReturnPanel order={order} request={authenticatedRequest}/>}</div>)}
           {visibleOrders.length === 0 && <div className="orders-empty-state"><h3>{orders.length ? "No orders match these filters" : "No orders yet"}</h3><p>{orders.length ? "Try a different status, search term or date range." : (storefrontOrdersApiEnabled ? "Place an order from your signed-in customer account to create a CRM order." : "Place a demo order and it will appear here with its actual products and total.")}</p></div>}
         </div>
       </main>

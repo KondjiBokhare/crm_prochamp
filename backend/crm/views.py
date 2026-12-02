@@ -3702,6 +3702,14 @@ class OrderShipmentDetailView(generics.RetrieveUpdateAPIView):
 
 
 class OrderReturnRequestListCreateView(generics.ListCreateAPIView):
+    def post(self, request, *args, **kwargs):
+        from django.conf import settings
+        from .return_approvals import POLICY
+        from .business_approvals import ApprovalConflict
+        if getattr(settings, POLICY, False):
+            raise ApprovalConflict("Return intake and decisions require the authorized return workflow.")
+        return super().post(request, *args, **kwargs)
+
     serializer_class = OrderReturnRequestSerializer
     crm_page_permission = "returns"
     permission_classes = [HasCRMPagePermission]
@@ -3748,6 +3756,11 @@ class OrderReturnRequestStatusView(_APIView):
     }
 
     def patch(self, request, pk):
+        from django.conf import settings
+        from .return_approvals import POLICY
+        from .business_approvals import ApprovalConflict
+        if getattr(settings, POLICY, False):
+            raise ApprovalConflict("Return decisions require the authorized return workflow.")
         try:
             item = OrderReturnRequest.objects.select_related("order").get(pk=pk, organization=request.user.organization)
         except OrderReturnRequest.DoesNotExist:

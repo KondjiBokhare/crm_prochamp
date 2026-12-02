@@ -20,6 +20,7 @@ const LIVE_APPROVALS = {
   coupons: 'Creation, terms and status',
   orders: 'Confirmed storefront order fulfillment',
   shipments: 'Whole-order packing and courier handover',
+  returns: 'Customer return eligibility and pickup authorization',
 };
 export function recommendedPages(role) {
   const normalized = normalizeRoleName(role);

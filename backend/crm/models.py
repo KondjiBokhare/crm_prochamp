@@ -1602,3 +1602,14 @@ class RazorpayRefund(models.Model):
     next_attempt_at = models.DateTimeField(default=timezone.now)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+
+
+class SecureReturnItem(models.Model):
+    """One immutable request per purchased SKU; legacy returns have no item record."""
+    return_request = models.OneToOneField(OrderReturnRequest, on_delete=models.PROTECT, related_name='secure_item')
+    allocation_line = models.OneToOneField(CheckoutAllocationLine, on_delete=models.PROTECT, related_name='return_item')
+    quantity = models.PositiveIntegerField()
+    preferred_resolution = models.CharField(max_length=12, choices=[('REFUND', 'Refund'), ('REPLACEMENT', 'Replacement')])
+
+    class Meta:
+        constraints = [models.CheckConstraint(condition=models.Q(quantity__gt=0), name='crm_return_quantity_positive')]
