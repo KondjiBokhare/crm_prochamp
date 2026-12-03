@@ -212,6 +212,8 @@ REST_FRAMEWORK = {
         "staff-invite": "25/hour",
         "auth-register": "5/minute",
         "auth-email-verify": "5/minute",
+        "auth-password-reset-request": "5/minute",
+        "auth-password-reset-confirm": "10/minute",
     },
 }
 
@@ -219,6 +221,8 @@ REST_FRAMEWORK = {
 # --------------------------------------------------
 # Password validation
 # --------------------------------------------------
+
+PASSWORD_RESET_TIMEOUT = 15 * 60
 
 AUTH_PASSWORD_VALIDATORS = [
     {

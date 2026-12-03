@@ -680,3 +680,11 @@ Approved-device administration: developer-only root gateway identity during the 
 ## Audit Logs workspace readability
 - Scoped responsive audit styles: padded security/integrity cards, two-column overview when no alert table is present, consistent filter fields and MFA export form, readable audit table with local horizontal scrolling. Existing API requests, authorization, audit integrity, MFA and CSV behavior unchanged.
 - JSX/CSS parse checks and frontend Node tests 230/230 passed. Chromium static layout fixture checked at 1366, 1024 and 390 px; live React/production browser and Vite build remain pending.
+
+## Customer password reset and staff recovery separation
+- Removed the locked-staff recovery entry from the normal storefront sign-in; retained the existing restricted workflow at `/staff-recovery`. Added forgot/reset password pages and customer-only email reset endpoints with short-lived password-bound links, cooldowns, validation, single-use redemption and session revocation. Existing staff MFA, approval and recovery rules unchanged.
+- No new dependency or migration. Python/JSX syntax and clean patch application verified; existing frontend Node tests 230/230 passed. Django regression tests authored, runtime and real provider delivery still require isolated testing.
+
+## Authentication regression test transport isolation
+- Local password-reset regression run: 21/24 passed; the remaining legacy JSON-refresh assertions failed with cookie transport active. Explicitly select JSON transport in customer email login and locked account recovery test classes, consistent with the password reset suite. Dedicated browser-refresh tests retain explicit cookie mode and CSRF coverage. No runtime authentication settings or behavior changed.
+- Pending: rerun all 24 targeted tests and the dedicated browser-refresh suite; actual email delivery and production deployment validation remain pending.

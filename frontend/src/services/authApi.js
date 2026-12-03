@@ -157,6 +157,18 @@ export async function getDjangoCurrentUser(accessToken) {
   return authJsonRequest("/api/auth/me/", { accessToken });
 }
 
+export function requestPasswordReset(email) {
+  return authJsonRequest("/api/auth/password-reset/request/", {
+    method: "POST", body: { email: String(email || "").trim().toLowerCase() },
+  });
+}
+
+export function confirmPasswordReset(uid, token, password) {
+  return authJsonRequest("/api/auth/password-reset/confirm/", {
+    method: "POST", body: { uid, token, password },
+  });
+}
+
 export function verifyEmail(token) {
   return authJsonRequest("/api/auth/verify-email/", {
     method: "POST",

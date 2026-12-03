@@ -15,6 +15,7 @@ from .views import (
 )
 
 from .browser_refresh import browser_csrf
+from .customer_password_reset import request_customer_password_reset, confirm_customer_password_reset
 from .staff_invitation_views import StaffInvitationView
 from .action_quota_views import MyActionQuotaView
 from .mfa_views import verify_mfa_login
@@ -36,6 +37,8 @@ urlpatterns = [
     path("staff-invitations/", StaffInvitationView.as_view(), name="staff-invitations"),
     path("register/", RegisterView.as_view(), name="register"),
     path("login/", custom_login, name="custom-login"),
+    path("password-reset/request/", request_customer_password_reset, name="customer-password-reset-request"),
+    path("password-reset/confirm/", confirm_customer_password_reset, name="customer-password-reset-confirm"),
     path("mfa/verify/", verify_mfa_login, name="verify-mfa-login"),
     path("refresh/", custom_refresh, name="custom-refresh"),
     path("logout/", custom_logout, name="custom-logout"),

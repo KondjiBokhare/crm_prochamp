@@ -31,6 +31,8 @@ const Home = lazy(() => import("../pages/customer/Home"));
 const Products = lazy(() => import("../pages/customer/Products"));
 const ProductDetails = lazy(() => import("../pages/customer/ProductDetails"));
 const Login = lazy(() => import("../pages/customer/Login"));
+const ForgotPassword = lazy(() => import("../pages/customer/ForgotPassword"));
+const ResetPassword = lazy(() => import("../pages/customer/ResetPassword"));
 const Signup = lazy(() => import("../pages/customer/Signup"));
 const CheckYourEmail = lazy(() => import("../pages/customer/CheckYourEmail"));
 const VerifyEmail = lazy(() => import("../pages/customer/VerifyEmail"));
@@ -145,7 +147,10 @@ function AppRouteContent() {
 
   const isCustomerAuthPath =
     location.pathname === "/login" ||
-    location.pathname === "/signup";
+    location.pathname === "/signup" ||
+    location.pathname === "/forgot-password" ||
+    location.pathname === "/reset-password" ||
+    location.pathname === "/staff-recovery";
 
   const backgroundLocation =
     location.state?.backgroundLocation ||
@@ -500,7 +505,10 @@ function AppRouteContent() {
       {isCustomerAuthPath && (
         <Suspense fallback={<RouteLoading />}>
           <Routes location={location}>
-            <Route path="/login" element={<Login />} />
+            <Route path="/login" element={<Login key="normal-login" />} />
+            <Route path="/forgot-password" element={<ForgotPassword />} />
+            <Route path="/reset-password" element={<ResetPassword />} />
+            <Route path="/staff-recovery" element={<Login key="staff-recovery" />} />
             <Route path="/signup" element={<Signup />} />
           </Routes>
         </Suspense>

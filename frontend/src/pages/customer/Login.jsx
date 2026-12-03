@@ -28,12 +28,8 @@ function Login() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [mfa, setMfa] = useState(null);
-  const [lockedRecovery, setLockedRecovery] = useState(false);
+  const lockedRecovery = location.pathname === "/staff-recovery";
   const submitting = useRef(false);
-  const switchRecoveryMode = (enabled) => {
-    setLockedRecovery(enabled);
-    setError("");
-  };
 
   const getPostLoginPath = (authenticatedUser, requestedPath) => {
     const role = String(authenticatedUser?.role || "")
@@ -46,7 +42,7 @@ function Login() {
       typeof requestedPath === "string" &&
       requestedPath.startsWith("/") &&
       !requestedPath.startsWith("//") &&
-      !["/login", "/signup", "/crm/login"].includes(
+      !["/login", "/signup", "/crm/login", "/staff-recovery", "/forgot-password", "/reset-password"].includes(
         requestedPath
       );
 
@@ -86,6 +82,7 @@ function Login() {
     const password = String(formData.get("password") || "");
 
     try {
+      if (lockedRecovery && !isApiAuthEnabled) throw new Error("Staff recovery requires the backend.");
       let authenticatedUser;
 
       if (isApiAuthEnabled) {
@@ -177,7 +174,7 @@ function Login() {
         {mfa ? <MfaLoginForm
           key={mfa.challenge}
           challenge={mfa}
-          onCancel={() => { setMfa(null); setError(""); setLockedRecovery(false); }}
+          onCancel={() => { setMfa(null); setError(""); }}
           onVerify={async (code, options) => {
             const authenticatedUser = await loginWithBackend("", "", { challenge: mfa.challenge, code, ...options });
             if (authenticatedUser?.mfa_required) { setMfa(authenticatedUser); return; }
@@ -186,6 +183,7 @@ function Login() {
           }}
         /> : <form onSubmit={handleSubmit}>
           {lockedRecovery && <div className="tg-security-note" role="note"><ShieldAlert size={18} aria-hidden="true" /><span>For security-locked staff only. Enter your work email and existing password. Independent recovery and unlock approval are required.</span></div>}
+          {!lockedRecovery && location.state?.passwordResetComplete && <p role="status">Password updated. Sign in with your new password.</p>}
           {error && (
             <div className="crm-error-banner" role="alert">
               {error}
@@ -217,7 +215,7 @@ function Login() {
                 Password
               </label>
 
-              {!lockedRecovery && <Link to="/forgot-password">Forgot password?</Link>}
+              {!lockedRecovery && <Link to="/forgot-password" state={location.state}>Forgot password?</Link>}
             </div>
 
             <div className="auth-input-wrapper">
@@ -260,10 +258,9 @@ function Login() {
           >
             {loading ? "Processing…" : lockedRecovery ? "Start restricted recovery" : "Sign In"}
           </button>
-          {isApiAuthEnabled && <button type="button" className="tg-login-recovery-link" disabled={loading} onClick={() => switchRecoveryMode(!lockedRecovery)}>
-            {lockedRecovery ? <ArrowLeft size={15} aria-hidden="true" /> : <ShieldAlert size={15} aria-hidden="true" />}
-            {lockedRecovery ? "Back to normal sign-in" : "Staff account locked? Recover access"}
-          </button>}
+          {lockedRecovery && <Link className="tg-login-recovery-link" to="/login" state={location.state}>
+            <ArrowLeft size={15} aria-hidden="true" /> Back to normal sign-in
+          </Link>}
         </form>}
 
         {!mfa && !lockedRecovery && <p className="auth-switch">

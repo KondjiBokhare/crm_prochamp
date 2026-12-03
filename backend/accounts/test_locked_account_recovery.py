@@ -14,6 +14,7 @@ from .mfa_recovery import issue_recovery_codes
 
 
 @override_settings(ACTION_STEP_UP_REQUIRED=False, ACTION_QUOTA_ENABLED=False, STAFF_TOTP_REQUIRED=True,
+                   BROWSER_REFRESH_COOKIE_ENABLED=False,
                    EMAIL_PROVIDER='smtp', EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend')
 class LockedAccountRecoveryTests(APITestCase):
     make_user = fixtures.EmergencyLockTests.make_user

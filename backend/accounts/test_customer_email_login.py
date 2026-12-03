@@ -15,6 +15,7 @@ from .views import issue_session_tokens
 
 
 @override_settings(CUSTOMER_EMAIL_OTP_REQUIRED=True, STAFF_TOTP_REQUIRED=False,
+                   BROWSER_REFRESH_COOKIE_ENABLED=False,
                    ACTION_QUOTA_ENABLED=False, MFA_ENCRYPTION_KEY=Fernet.generate_key().decode(), EMAIL_PROVIDER='smtp',
                    EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend')
 class CustomerEmailLoginTests(APITestCase):
