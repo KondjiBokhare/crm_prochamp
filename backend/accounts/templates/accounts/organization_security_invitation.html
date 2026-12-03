@@ -1,0 +1,21 @@
+{% extends "admin/base_site.html" %}
+{% block content %}
+<p>Appoint one independent organization security officer. No business permissions are granted. Existing accounts are never promoted or replaced.</p>
+{% if error %}<p class="errornote" role="alert">{{ error }}</p>{% endif %}
+{% if not reviewer %}
+<div class="module" style="padding:16px"><h2>Invite Organization Security Officer</h2>
+<form method="post">{% csrf_token %}{{ form.as_p }}<button type="submit">Request independent approval</button></form></div>
+{% endif %}
+<h2>Invitation history</h2>
+{% for item in items %}<div class="module" style="padding:16px">
+<h3>#{{ item.pk }} — {{ item.organization.name }} — {{ item.name }}</h3>
+<p>{{ item.email }} · {{ item.display_status }} · Expires {{ item.expires_at }}</p>
+<p>Requested by {{ item.requested_by.email }}: {{ item.request_note }}</p>
+{% if item.decided_by %}<p>Decision by {{ item.decided_by.email }}: {{ item.decision_note }}</p>{% endif %}
+{% if reviewer and item.display_status == 'PENDING' %}
+<form method="post">{% csrf_token %}<input type="hidden" name="target" value="{{ item.pk }}">
+<p><label>Independent verification note <textarea name="note" maxlength="500" required></textarea></label></p>
+<p><label>Fresh authenticator code <input name="otp" type="password" autocomplete="one-time-code" minlength="6" maxlength="6" required></label></p>
+<button name="action" value="APPROVE">Approve and email invitation</button> <button name="action" value="REJECT">Reject</button></form>
+{% endif %}</div>{% empty %}<p>No invitations.</p>{% endfor %}
+{% endblock %}

@@ -11,8 +11,10 @@ from accounts.invitation_views import activate_organization_admin, organization_
 from accounts.staff_invitation_views import activate_staff, staff_activated
 
 from accounts.privileged_credentials import recover_organization_admin
+from accounts.organization_security_invitation import activate as activate_organization_security
 
 urlpatterns = [
+    path("organization-security/activate/", activate_organization_security, name="organization-security-activate"),
     path("api/payments/razorpay/webhook/", webhook, name="razorpay-test-webhook"),
     path("organization-admin/recover/", recover_organization_admin, name="organization-admin-recover"),
     path("staff/activate/", activate_staff, name="staff-activate"),

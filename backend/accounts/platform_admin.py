@@ -73,7 +73,9 @@ class PlatformAdminSite(AdminSite):
         from .staff_remediation import remediation_view
         from .staff_restoration import restoration_view
         from .temporary_admin import grant_view
-        return [path("action-quota/", self.admin_view(self.action_quota), name="action_quota"),
+        from .organization_security_invitation import invitation_view
+        return [path("organization-security-invitations/", self.admin_view(invitation_view(self)), name="organization_security_invitation"),
+                path("action-quota/", self.admin_view(self.action_quota), name="action_quota"),
                 path("temporary-admin/", self.admin_view(grant_view(self)), name="temporary_admin"),
                 path("staff-restoration/", self.admin_view(restoration_view(self)), name="staff_restoration"),
                 path("staff-remediation/", self.admin_view(remediation_view(self)), name="staff_remediation"),

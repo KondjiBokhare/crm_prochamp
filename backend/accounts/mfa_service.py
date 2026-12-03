@@ -29,7 +29,7 @@ def mfa_required(user):
     if user.role == User.Role.CUSTOMER and not user.is_superuser:
         # Previously enrolled customers transition to email instead of TOTP.
         return settings.CUSTOMER_EMAIL_OTP_REQUIRED or TotpDevice.objects.filter(user=user, confirmed_at__isnull=False).exists()
-    return settings.STAFF_TOTP_REQUIRED or TotpDevice.objects.filter(user=user, confirmed_at__isnull=False).exists()
+    return user.security_recovery_approver or settings.STAFF_TOTP_REQUIRED or TotpDevice.objects.filter(user=user, confirmed_at__isnull=False).exists()
 
 
 def session_mfa_valid(user, session):

@@ -272,6 +272,28 @@ class StaffInvitation(models.Model):
         constraints = [models.UniqueConstraint(fields=['organization', 'email'], condition=models.Q(accepted_at__isnull=True, revoked_at__isnull=True), name='one_pending_staff_invite')]
 
 
+class OrganizationSecurityInvitation(models.Model):
+    """Independent platform authorization for a new tenant security approver."""
+    organization = models.ForeignKey(Organization, on_delete=models.PROTECT)
+    email = models.EmailField()
+    name = models.CharField(max_length=150)
+    requested_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='+')
+    decided_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name='+')
+    accepted_user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name='+')
+    request_note = models.CharField(max_length=500)
+    decision_note = models.CharField(max_length=500, blank=True, default='')
+    status = models.CharField(max_length=16, choices=[(s, s) for s in ('PENDING', 'AUTHORIZED', 'REJECTED', 'EXPIRED', 'ACCEPTED')], default='PENDING')
+    token_digest = models.CharField(max_length=64, unique=True, null=True, blank=True, editable=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+    decided_at = models.DateTimeField(null=True, blank=True)
+    expires_at = models.DateTimeField()
+    accepted_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['organization'], condition=models.Q(status__in=['PENDING', 'AUTHORIZED']), name='one_open_org_security_invite')]
+        ordering = ['-pk']
+
+
 class AccountRecoveryRequest(models.Model):
     """Mailbox-verified intake only; never grants a CRM session."""
     class Status(models.TextChoices):
