@@ -665,3 +665,18 @@ Do not enable platform panel on public production yet. MFA, private network acce
 ## Laptop private administration candidate
 - Added dedicated private settings, restricted URL configuration, loopback Waitress ingress and boundary unit tests. Public deployment unchanged; root disabled and platform opt-in.
 - Pending: Django runtime, shared Redis reachability, tailnet grants and header behavior, credential rotation, browser acceptance and live deployment.
+
+## Root maintenance access and operator identity binding
+- Added interactive, process-local 1–10 minute root-only maintenance window with wall-clock and monotonic expiry, root-specific cookies, activation-bound root session and exact Tailscale-to-Django email binding for all private control planes. Root retains status-only access; platform routes denied during maintenance. Ordinary and public deployment defaults remain closed for root; no schema or dependency changes.
+- Added local JSONL maintenance/admission audit, not a tamper-evident centralized authentication audit. Expired windows reject new requests; existing in-flight work is not cancelled. Trusted Windows host assumption remains.
+- Boundary/maintenance unit tests: 7/7 passed in isolated patch workspace. Python syntax checks passed. Two Django root/account-binding regression tests authored, not run here because Django dependencies are unavailable. Pending: secure replacement of exposed MFA seeds, signing-key review, tailnet grant and external-device checks, Windows interactive launcher, full Django/CI and browser acceptance. Guide: `docs/LAPTOP_PRIVATE_ADMIN.md`.
+
+## Approved-device private administration
+- Added explicit opt-in `approved-devices` mode: network access is controlled by exact-device Tailscale source grants and approved registration; Django additionally checks the gateway login allowlist and the configured distinct account email for each role. Strict per-operator mode remains default. Root status-only maintenance, expiry, separate cookies, MFA and public route protections preserved. Root admission audit now also includes gateway login.
+- This is a single-operator demonstration option, not evidence of independent approvals. Device policy is external to Django and must be verified, including a same-account unapproved source device; local processes on the server remain trusted. No schema or dependency changes. Boundary tests 9/9 passed; Django regression and production browser/credential/network validation pending. Guide: `docs/LAPTOP_PRIVATE_ADMIN.md`.
+
+Approved-device administration: developer-only root gateway identity during the existing time-limited console maintenance window; explicit account credentials and MFA retained. External device policy, credential replacement and production integration acceptance remain pending.
+
+## Audit Logs workspace readability
+- Scoped responsive audit styles: padded security/integrity cards, two-column overview when no alert table is present, consistent filter fields and MFA export form, readable audit table with local horizontal scrolling. Existing API requests, authorization, audit integrity, MFA and CSV behavior unchanged.
+- JSX/CSS parse checks and frontend Node tests 230/230 passed. Chromium static layout fixture checked at 1366, 1024 and 390 px; live React/production browser and Vite build remain pending.
