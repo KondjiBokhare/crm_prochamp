@@ -10,6 +10,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from .mfa_service import cipher
+from .test_platform_totp_fixtures import consumed_platform_otp
 from .test_quota_fixtures import isolate_platform_login_budget
 from .models import (AuthSession, MfaLoginChallenge, Organization, PrivilegedAccountIncident,
                      RefreshToken, StaffInvitation, StaffAccountRemediation, TotpDevice, User)
@@ -125,7 +126,11 @@ class StaffRemediationTests(TestCase):
         self.staff.refresh_from_db(); self.assertTrue(self.staff.is_active)
 
     def test_mfa_and_active_containment(self):
-        self.assertEqual(self.request(otp=self.code(self.platform)).status_code,403)
+        replay = consumed_platform_otp(self, self.platform)
+        last = TotpDevice.objects.get(user=self.platform).last_counter
+        self.assertEqual(self.request(otp=replay).status_code,403)
+        self.assertFalse(StaffAccountRemediation.objects.exists())
+        self.assertEqual(TotpDevice.objects.get(user=self.platform).last_counter, last)
         self.assertEqual(self.request().status_code,302)
         self.incident.status='RESOLVED'; self.incident.resolved_at=self.clock; self.incident.save()
         self.assertEqual(self.decision().status_code,409)

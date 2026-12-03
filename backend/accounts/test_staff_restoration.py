@@ -10,6 +10,7 @@ from rest_framework.test import APITestCase, APIClient
 from . import test_staff_remediation as remediation_fixtures
 from . import test_locked_account_recovery as locked_fixtures
 from .mfa_service import cipher
+from .test_platform_totp_fixtures import consumed_platform_otp
 from .models import AccountSecurityLock, StaffAccountRemediation, StaffAccountRestoration, TotpDevice
 
 
@@ -86,7 +87,11 @@ class StaffRestorationTests(TestCase):
         self.staff.refresh_from_db(); self.assertFalse(self.staff.is_active)
 
     def test_expiry_duplicates_and_fresh_mfa(self):
-        self.assertEqual(self.request(otp=self.code(self.platform)).status_code,403)
+        replay = consumed_platform_otp(self, self.platform)
+        last = TotpDevice.objects.get(user=self.platform).last_counter
+        self.assertEqual(self.request(otp=replay).status_code,403)
+        self.assertFalse(StaffAccountRestoration.objects.exists())
+        self.assertEqual(TotpDevice.objects.get(user=self.platform).last_counter, last)
         self.assertEqual(self.request().status_code,302)
         self.assertEqual(self.request().status_code,409)
         StaffAccountRestoration.objects.update(requested_at=self.clock-timedelta(hours=25))

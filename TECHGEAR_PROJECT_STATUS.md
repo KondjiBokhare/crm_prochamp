@@ -658,3 +658,6 @@ Do not enable platform panel on public production yet. MFA, private network acce
 
 ## CI Static Assets and Security Test Isolation
 - GitHub CI reported 772 tests, 35 failures and 44 errors. Added production static asset collection, isolated shared platform login fixtures with unique scoped Redis keys and cleanup, reset the emergency-lock test cache, and aligned JWT role and staff invitation fixtures. No production policy changes. Full CI rerun pending.
+
+## Platform MFA replay test determinism
+- CI rerun: 771/772 Django tests passed, no runtime errors; frontend regression tests 230/230 passed. The remaining restoration test submitted an unused previous-window TOTP that may legitimately pass the existing drift allowance. Shared test-only replay fixture now uses the consumed counter and excludes accidental OTP collisions. Restoration, remediation and permission rollback assert denial, no request creation and unchanged consumed counter. Production MFA behavior unchanged; full CI rerun pending.

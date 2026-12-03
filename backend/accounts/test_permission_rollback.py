@@ -13,6 +13,7 @@ from django.utils import timezone
 from .action_quotas import redis_client
 from .incident_investigation import access_snapshot
 from .mfa_service import cipher
+from .test_platform_totp_fixtures import consumed_platform_otp
 from .models import (AuthSession, MfaLoginChallenge, Organization, PrivilegedAccountIncident,
                      RefreshToken, StaffAccessChange, StaffAccessRollback, TotpDevice, User)
 
@@ -135,7 +136,11 @@ class PermissionRollbackTests(TestCase):
     def test_fresh_mfa_and_active_containment_required(self):
         anonymous=Client(); self.assertEqual(anonymous.get(self.maker_url).status_code,302)
         self.assertEqual(self.maker.get(self.checker_url).status_code,302)
-        self.assertEqual(self.request(otp=self.code(self.platform)).status_code,403)
+        replay = consumed_platform_otp(self, self.platform)
+        last = TotpDevice.objects.get(user=self.platform).last_counter
+        self.assertEqual(self.request(otp=replay).status_code,403)
+        self.assertFalse(StaffAccessRollback.objects.exists())
+        self.assertEqual(TotpDevice.objects.get(user=self.platform).last_counter, last)
         self.assertEqual(self.request().status_code,302)
         self.incident.status='RESOLVED'; self.incident.resolved_at=self.clock; self.incident.save()
         self.assertEqual(self.decision().status_code,409)
