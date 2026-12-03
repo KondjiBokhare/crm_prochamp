@@ -327,7 +327,7 @@ class CustomJWTTokenTests(SimpleTestCase):
 
     def setUp(self):
         # A lightweight user object is sufficient for token tests.
-        self.user = SimpleNamespace(pk=123)
+        self.user = SimpleNamespace(pk=123, role="CUSTOMER")
 
     def test_create_and_decode_access_token(self):
         token = create_access_token(self.user)

@@ -655,3 +655,6 @@ Do not enable platform panel on public production yet. MFA, private network acce
 - Standard Redis readiness remains the default; explicit Upstash provider mode requires verified TLS endpoint, noeviction, no reported evictions and separate application cache. Managed startup exercises real quota Lua semantics using isolated temporary keys, including concurrent admission and expiry.
 - Local probe uses `UPSTASH_TEST_URL` only, leaving application quota configuration unchanged. Render production readiness repeats the probe before migrations.
 - Missing provider metadata is disclosed rather than fabricated. Restart durability, live provider compatibility, deployment and full Django runtime remain pending; no quota limits or approval policies changed. No schema changes.
+
+## CI Static Assets and Security Test Isolation
+- GitHub CI reported 772 tests, 35 failures and 44 errors. Added production static asset collection, isolated shared platform login fixtures with unique scoped Redis keys and cleanup, reset the emergency-lock test cache, and aligned JWT role and staff invitation fixtures. No production policy changes. Full CI rerun pending.

@@ -1,5 +1,6 @@
 from unittest.mock import patch
 from datetime import timedelta
+from django.core.cache import cache
 from django.test import override_settings
 from django.utils import timezone
 import pyotp
@@ -12,6 +13,7 @@ from .views import issue_session_tokens
 @override_settings(ACTION_STEP_UP_REQUIRED=False, ACTION_QUOTA_ENABLED=False, STAFF_TOTP_REQUIRED=True)
 class EmergencyLockTests(APITestCase):
     def setUp(self):
+        cache.clear()
         self.org = Organization.objects.create(name='Tenant A')
         self.other_org = Organization.objects.create(name='Tenant B')
         self.secrets = {}

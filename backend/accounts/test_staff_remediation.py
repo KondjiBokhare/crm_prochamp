@@ -10,6 +10,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from .mfa_service import cipher
+from .test_quota_fixtures import isolate_platform_login_budget
 from .models import (AuthSession, MfaLoginChallenge, Organization, PrivilegedAccountIncident,
                      RefreshToken, StaffInvitation, StaffAccountRemediation, TotpDevice, User)
 
@@ -20,6 +21,7 @@ class StaffRemediationTests(TestCase):
     password = 'Rollback-test-password!2408'
 
     def setUp(self):
+        isolate_platform_login_budget(self)
         cache.clear()
         self.clock = timezone.now()
         clock = patch('django.utils.timezone.now',side_effect=lambda:self.clock)

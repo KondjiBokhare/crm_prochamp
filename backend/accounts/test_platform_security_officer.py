@@ -119,6 +119,7 @@ class PlatformSecurityOfficerTests(TestCase):
         self.assertEqual(api.post('/api/auth/refresh/', {'refresh': refresh}, format='json').status_code, 401)
 
     @override_settings(ACTION_STEP_UP_REQUIRED=False)
+    @override_settings(STAFF_INVITATION_URL="https://example.com/staff/activate/")
     def test_tenant_admin_cannot_invite_or_promote_officer(self):
         api = APIClient()
         api.force_authenticate(self.admin)

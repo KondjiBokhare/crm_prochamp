@@ -11,6 +11,7 @@ from rest_framework.test import APIClient
 from crm.models import AuditLog
 from .incident_investigation import access_snapshot
 from .mfa_service import cipher
+from .test_quota_fixtures import isolate_platform_login_budget
 from .models import (Organization, PrivilegedAccountIncident, StaffAccessChange,
                      TotpDevice, User)
 from .staff_invitation import issue_staff_invitation
@@ -23,6 +24,7 @@ class IncidentInvestigationTests(TestCase):
     password = 'Investigation-test-password!9238'
 
     def setUp(self):
+        isolate_platform_login_budget(self)
         cache.clear()
         self.org = Organization.objects.create(name='Tenant A')
         self.other = Organization.objects.create(name='Tenant B')

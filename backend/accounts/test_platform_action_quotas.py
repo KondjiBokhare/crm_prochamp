@@ -33,7 +33,7 @@ class PlatformActionQuotaTests(TestCase):
         self.redis = redis_client(settings.ACTION_QUOTA_REDIS_URL)
         self.redis.ping()
         self.addCleanup(self.remove_test_keys)
-        fixtures.PrivilegedIncidentTests.setUp(self)
+        fixtures.PrivilegedIncidentTests.setUp(self, isolate_quota=False)
         self.add_url = reverse('platform_admin:accounts_organization_add')
         self.status_url = reverse('platform_admin:action_quota')
 

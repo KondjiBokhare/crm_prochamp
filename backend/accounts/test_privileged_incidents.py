@@ -11,6 +11,7 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from .mfa_service import cipher
+from .test_quota_fixtures import isolate_platform_login_budget
 from .models import (AuthSession, MfaLoginChallenge, Organization, PrivilegedAccountIncident,
                      StaffInvitation, TotpDevice, User)
 from .platform_mfa import SESSION_KEY
@@ -23,7 +24,9 @@ from .views import issue_session_tokens
 class PrivilegedIncidentTests(TestCase):
     password = 'Testing-Privileged-Password!9238'
 
-    def setUp(self):
+    def setUp(self, *, isolate_quota=True):
+        if isolate_quota:
+            isolate_platform_login_budget(self)
         cache.clear()
         self.org = Organization.objects.create(name='Tenant')
         self.admin = User.objects.create_user('tenant-admin@example.com', self.password, role=User.Role.ADMIN,

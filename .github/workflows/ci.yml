@@ -127,5 +127,8 @@ jobs:
       - name: Apply migrations
         run: python manage.py migrate --noinput
 
+      - name: Collect production static assets
+        run: python manage.py collectstatic --noinput
+
       - name: Run Django tests
         run: python manage.py test --settings=config.ci_test_settings
