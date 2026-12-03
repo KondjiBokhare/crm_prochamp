@@ -295,6 +295,9 @@ def _warehouse_summary(item, staff=False):
     refund = RazorpayRefund.objects.filter(return_item=item,attempt__allocation__organization_id=item.return_request.organization_id).first()
     if refund:
         data.update(return_refund_state=refund.state,return_refund_amount_paise=refund.amount)
+        if staff:
+            data.update(return_refund_record_id=refund.pk, return_refund_diagnostic=refund.last_diagnostic,
+                        return_refund_next_attempt_at=refund.next_attempt_at.isoformat())
     return data
 
 

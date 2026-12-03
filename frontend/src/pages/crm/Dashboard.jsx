@@ -198,8 +198,8 @@ function Dashboard() {
   return (
     <div className="crm-page">
       <PageHeader
-        title="Dashboard"
-        description="A current snapshot of customer activity and store performance."
+        title="Business Dashboard"
+        description="Business performance at a glance: customers, orders and revenue. Approval decisions are tracked separately in the Approval Control Center."
         action={(
           <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
             <button className="crm-button crm-button-secondary" type="button" onClick={() => setRefreshKey((key) => key + 1)} disabled={loading}>

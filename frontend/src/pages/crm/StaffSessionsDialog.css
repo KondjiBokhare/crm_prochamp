@@ -1,0 +1,9 @@
+.crm-staff-sessions { min-width: 0; }
+.crm-staff-sessions-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; }
+.crm-staff-session-list { display:grid; gap:8px; max-height:320px; overflow:auto; }
+.crm-staff-session-row { display:flex; align-items:center; gap:12px; padding:12px; border:1px solid var(--crm-border, #cbd5e1); border-radius:8px; min-width:0; flex-wrap:wrap; }
+.crm-staff-session-row input[type=radio] { width:auto; flex:0 0 auto; }
+.crm-staff-session-row span { min-width:0; overflow-wrap:anywhere; }
+.crm-staff-session-row small { display:block; margin-top:4px; }
+.crm-staff-session-row span:last-child { font-size:12px; }
+.crm-staff-account-actions { display:flex; gap:6px; flex-wrap:wrap; }

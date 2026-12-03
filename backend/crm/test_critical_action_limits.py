@@ -1,4 +1,4 @@
-"""Targeted integration coverage for Phase 14. Requires isolated local Redis."""
+"""Targeted integration coverage for critical action risk limits. Requires isolated local Redis."""
 from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
 from uuid import uuid4
@@ -25,14 +25,14 @@ class CriticalActionLimitTests(APITestCase):
 
     def setUp(self):
         cache.clear()
-        self.prefix = f'techgear:phase14-test:{uuid4().hex}'
+        self.prefix = f'techgear:critical-action-test:{uuid4().hex}'
         config = override_settings(ACTION_QUOTA_KEY_PREFIX=self.prefix)
         config.enable()
         self.addCleanup(config.disable)
         self.redis = redis_client(settings.ACTION_QUOTA_REDIS_URL)
         self.redis.ping()
         self.addCleanup(self.remove_test_keys)
-        self.org = Organization.objects.create(name='Phase 14 tenant')
+        self.org = Organization.objects.create(name='critical action risk limits tenant')
         self.category = Category.objects.create(organization=self.org, name='Hardware', is_active=True)
         self.maker = self.actor('maker', 'MAKER')
         self.reviewer = self.actor('reviewer', 'REVIEWER')
@@ -44,7 +44,7 @@ class CriticalActionLimitTests(APITestCase):
             self.redis.delete(*keys)
 
     def actor(self, name, stage):
-        user = User.objects.create_user(email=f'phase14-{name}@example.com', organization=self.org,
+        user = User.objects.create_user(email=f'risk-limit-{name}@example.com', organization=self.org,
             role='OPERATIONS', crm_permissions=['products', 'categories'], approval_authorities={'products': stage})
         secret = pyotp.random_base32()
         TotpDevice.objects.create(user=user, confirmed_at=timezone.now(), encrypted_secret=cipher().encrypt(secret.encode()).decode())
@@ -54,7 +54,7 @@ class CriticalActionLimitTests(APITestCase):
         return user, client, secret
 
     def payload(self, count):
-        return {'products': [{'name': f'GPU {i}', 'sku': f'P14-{i}', 'brand': 'Demo',
+        return {'products': [{'name': f'GPU {i}', 'sku': f'RISK-{i}', 'brand': 'Demo',
             'category_id': self.category.pk, 'price': '1000.00', 'stock': 0, 'status': 'Draft'} for i in range(count)]}
 
     def submit(self, count, actor=None, key=None, code=None):
@@ -138,7 +138,7 @@ class CriticalActionLimitTests(APITestCase):
         self.assertEqual(Category.objects.count(), 1)
 
     def test_critical_final_price_approval_blocked_before_mutation(self):
-        product = Product.objects.create(organization=self.org, category=self.category, name='GPU', sku='PRICE-P14',
+        product = Product.objects.create(organization=self.org, category=self.category, name='GPU', sku='PRICE-RISK',
             brand='Demo', price='1000.00', mrp='1200.00', stock=0, status='Active')
         response = self.maker[1].post(self.url, {'action': 'SET_PRICE', 'payload': {
             'product_id': product.pk, 'expected_updated_at': product.updated_at.isoformat(), 'price': '900.00', 'mrp': '1200.00'},
@@ -158,7 +158,7 @@ class CriticalActionLimitTests(APITestCase):
         self.assertEqual(summary['used'], 1)
 
     def test_critical_success_and_replay_do_not_double_charge_critical_bucket(self):
-        product = Product.objects.create(organization=self.org, category=self.category, name='GPU', sku='PRICE-P14',
+        product = Product.objects.create(organization=self.org, category=self.category, name='GPU', sku='PRICE-RISK',
             brand='Demo', price='1000.00', mrp='1200.00', stock=0, status='Active')
         response = self.maker[1].post(self.url, {'action': 'SET_PRICE', 'payload': {
             'product_id': product.pk, 'expected_updated_at': product.updated_at.isoformat(), 'price': '900.00', 'mrp': '1200.00'},
@@ -189,7 +189,7 @@ class CriticalActionLimitTests(APITestCase):
     @override_settings(PRODUCT_CREATE_APPROVAL_REQUIRED=False)
     def test_legacy_product_batch_cannot_bypass_hourly_budget(self):
         quota_snapshot(self.maker[0].pk, 'another-module', cost=24)
-        data = [{'name': f'GPU {i}', 'sku': f'P14-{i}', 'brand': 'Demo', 'category_name': self.category.name,
+        data = [{'name': f'GPU {i}', 'sku': f'RISK-{i}', 'brand': 'Demo', 'category_name': self.category.name,
                  'price': '1000.00', 'stock': 0, 'status': 'Draft'} for i in range(2)]
         response = self.maker[1].post('/api/crm/products/', data, format='json')
         self.assertEqual(response.status_code, 429, response.data)

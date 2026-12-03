@@ -1,5 +1,6 @@
 import {useCallback,useEffect,useState} from "react";
-import {RefreshCw} from "lucide-react";
+import {RefreshCw, Package, RotateCcw, History} from "lucide-react";
+import "../../styles/inventory-workspace.css";
 import {useAuth} from "../../context/AuthContext";
 import {getInventoryMovements} from "../../services/crmCommerceOpsApiService";
 import {crmInventoryMode} from "../../services/crmService";
@@ -30,11 +31,17 @@ export default function InventoryManagement(){
   const [policy,setPolicy]=useState(null),[error,setError]=useState(""),[version,setVersion]=useState(0),[historyVersion,setHistoryVersion]=useState(0);
   const refreshPolicy=useCallback(()=>{setVersion(v=>v+1);setHistoryVersion(v=>v+1);},[]);
   useEffect(()=>{if(crmInventoryMode!=="api")return;let live=true;setError("");readInventoryPolicy(authenticatedRequest).then(data=>{if(live)setPolicy(data);}).catch(err=>{if(live){setPolicy(null);setError(err.message||"Policy unavailable.");}});return()=>{live=false;};},[authenticatedRequest,version]);
-  return <div className="crm-page"><PageHeader title="Inventory Management" description="Manual stock adjustments and inspected return disposition" action={<button className="crm-button crm-button-secondary" type="button" onClick={refreshPolicy}><RefreshCw size={14}/> Refresh</button>}/>
+  const showHistory=policy&&(!policy.stage||policy.stage==="MAKER");
+  return <div className="crm-page crm-inventory-page"><PageHeader title="Inventory Management" description="Manual stock adjustments and inspected return disposition" action={<button className="crm-button crm-button-secondary" type="button" onClick={refreshPolicy}><RefreshCw size={14}/> Refresh</button>}/>
     {crmInventoryMode!=="api"?<div className="crm-demo-notice">Set VITE_CRM_INVENTORY_MODE=api to use inventory.</div>:<>
-      {error?<div className="crm-error-banner" role="alert">{error}</div>:!policy?<p role="status">Checking inventory policy…</p>:policy.enabled&&policy.stage?<InventoryApprovalWorkspace key={policy.stage} stage={policy.stage} request={authenticatedRequest} onApplied={()=>setHistoryVersion(v=>v+1)} onPolicyRefresh={refreshPolicy}/>:<div className="crm-demo-notice">{policy.enabled?"Read-only access. No inventory approval authority assigned.":"Inventory approval is disabled. Read-only access."}</div>}
-      {policy&&<ReturnDispositionWorkspace request={authenticatedRequest} version={version} onApplied={()=>setHistoryVersion(v=>v+1)}/>}
-      {policy&&(!policy.stage||policy.stage==="MAKER")&&<InventoryHistory request={authenticatedRequest} version={historyVersion}/>}
+      {policy&&<nav className="inventory-navigation" aria-label="Inventory sections">
+        <a href="#inventory-stock"><Package size={18}/><span><strong>Stock adjustments</strong><small>Manual stock changes</small></span></a>
+        <a href="#inventory-returns"><RotateCcw size={18}/><span><strong>Returned inventory</strong><small>Restock and disposition</small></span></a>
+        {showHistory&&<a href="#inventory-history"><History size={18}/><span><strong>Stock history</strong><small>Stock levels and movements</small></span></a>}
+      </nav>}
+      <div id="inventory-stock" className="inventory-section">{error?<div className="crm-error-banner" role="alert">{error}</div>:!policy?<p role="status">Checking inventory policy…</p>:policy.enabled&&policy.stage?<InventoryApprovalWorkspace key={policy.stage} stage={policy.stage} request={authenticatedRequest} onApplied={()=>setHistoryVersion(v=>v+1)} onPolicyRefresh={refreshPolicy}/>:<div className="crm-demo-notice">{policy.enabled?"Read-only access. No inventory approval authority assigned.":"Inventory approval is disabled. Read-only access."}</div>}</div>
+      {policy&&<div id="inventory-returns" className="inventory-section"><ReturnDispositionWorkspace request={authenticatedRequest} version={version} onApplied={()=>setHistoryVersion(v=>v+1)}/></div>}
+      {showHistory&&<div id="inventory-history" className="inventory-section"><InventoryHistory request={authenticatedRequest} version={historyVersion}/></div>}
     </>}
   </div>;
 }

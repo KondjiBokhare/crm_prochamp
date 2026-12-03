@@ -481,16 +481,12 @@ function Products() {
   // RESET PAGE
   // =========================================
 
-  useEffect(() => {
-
+  const [previousPageScope, setPreviousPageScope] = useState(() => ({ searchQuery, categoryQuery, appliedFilters, sortValue }));
+  if (previousPageScope.searchQuery !== searchQuery || previousPageScope.categoryQuery !== categoryQuery ||
+      previousPageScope.appliedFilters !== appliedFilters || previousPageScope.sortValue !== sortValue) {
+    setPreviousPageScope({ searchQuery, categoryQuery, appliedFilters, sortValue });
     setCurrentPage(1);
-
-  }, [
-    searchQuery,
-    categoryQuery,
-    appliedFilters,
-    sortValue,
-  ]);
+  }
 
 
   // =========================================

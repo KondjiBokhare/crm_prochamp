@@ -22,6 +22,10 @@ from . import return_approvals as returns, return_disposition as disposition
 from .support_approvals import SupportApprovalView
 from .review_approvals import ReviewApprovalView
 from .campaign_approvals import CampaignApprovalView
+from .lead_approvals import LeadApprovalView
+from .communication_approvals import CommunicationApproval
+from .segment_approvals import SegmentApprovalView
+from .storefront_settings_approvals import StorefrontSettingsApproval
 from .promotion_approvals import BannerApproval, PromotionApproval
 
 # Use the same action allowlists as the real workspaces. No arbitrary module names.
@@ -31,7 +35,7 @@ WORKSPACES = (
     (CouponApprovalView, None), (orders.FulfillmentApprovalView, orders.enabled),
     (shipments.ShipmentApprovalView, shipments.enabled), (returns.ReturnApprovalView, returns.enabled),
     (SupportApprovalView, None), (ReviewApprovalView, None), (CampaignApprovalView, None),
-    (BannerApproval, None), (PromotionApproval, None),
+    (BannerApproval, None), (PromotionApproval, None), (SegmentApprovalView, None), (LeadApprovalView, None), (StorefrontSettingsApproval, None), (CommunicationApproval, None),
 )
 STATUSES = ('PENDING_REVIEW', 'PENDING_APPROVAL', 'APPLIED', 'REJECTED', 'EXPIRED')
 PENDING = STATUSES[:2]

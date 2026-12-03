@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useMemo, useState } from 'react';
+import { useApprovalResource } from "../../hooks/useApprovalResource.js";
 import { Link } from 'react-router-dom';
 import { RefreshCw, ArrowUpRight } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
@@ -29,17 +30,23 @@ function TrendChart({trend}){
 }
 export default function ApprovalCenter(){
   const {user,authenticatedRequest}=useAuth();
-  const [data,setData]=useState(null),[error,setError]=useState(''),[loading,setLoading]=useState(true),[module,setModule]=useState(''),[status,setStatus]=useState(''),[page,setPage]=useState(1),[refresh,setRefresh]=useState(0);
-  useEffect(()=>{let active=true;setLoading(true);fetchApprovalCenter(authenticatedRequest,{module,status,page}).then(result=>{if(active){setData(result);setError('');setLoading(false)}}).catch(err=>{if(active){setData(null);setError(err?.message||'Unable to load approvals.');setLoading(false)}});return()=>{active=false}},[authenticatedRequest,user?.id,user?.organizationId,module,status,page,refresh]);
-  function changeFilter(setter,value){setLoading(true);setPage(1);setter(value);setRefresh(x=>x+1)}
+  const [module,setModule]=useState(''),[status,setStatus]=useState(''),[page,setPage]=useState(1),[refresh,setRefresh]=useState(0);
+  const requestKey = useMemo(() => ({
+    enabled: true,
+    args: [authenticatedRequest, { module, status, page }],
+    scope: [user, refresh],
+  }), [authenticatedRequest, user, module, status, page, refresh]);
+  const { data, error } = useApprovalResource(fetchApprovalCenter, requestKey, undefined, "Unable to load approvals.");
+  const loading = data === null && !error;
+  function changeFilter(setter,value){setPage(1);setter(value);setRefresh(x=>x+1)}
   const counts=data?.counts;
-  return <div className="crm-page approval-center"><PageHeader eyebrow="WORKSPACE" title="Approval control center" description={data?.overview?'Organization overview · read-only':'Your approval workspace'} action={<button className="crm-button crm-button-secondary" disabled={loading} onClick={()=>{setLoading(true);setRefresh(x=>x+1)}}><RefreshCw size={15}/> Refresh</button>}/>
+  return <div className="crm-page approval-center"><PageHeader eyebrow="WORKSPACE" title="Approval Control Center" description={data?.overview?'Organization-wide approval monitoring · read-only. Open business modules for operational records.':'Track your submitted requests and assigned decisions. Open the relevant module to act.'} action={<button className="crm-button crm-button-secondary" disabled={loading} onClick={()=>{setRefresh(x=>x+1)}}><RefreshCw size={15}/> Refresh</button>}/>
     {loading&&<div className="crm-loading" role="status">Loading approvals…</div>}
-    {!loading&&error&&<div className="crm-error-banner" role="alert">{error} <button type="button" className="crm-button crm-button-secondary" onClick={()=>{setModule('');setStatus('');setPage(1);setLoading(true);setRefresh(x=>x+1)}}>Reset & retry</button></div>}
+    {!loading&&error&&<div className="crm-error-banner" role="alert">{error} <button type="button" className="crm-button crm-button-secondary" onClick={()=>{setModule('');setStatus('');setPage(1);setRefresh(x=>x+1)}}>Reset & retry</button></div>}
     {!loading&&data&&<><div className="crm-metrics-grid ac-metrics">{Object.entries(STATUS_LABELS).map(([key,label])=><MetricCard key={key} label={label} value={counts[key]} tone={{PENDING_REVIEW:'orange',PENDING_APPROVAL:'blue',APPLIED:'green',REJECTED:'purple',EXPIRED:'orange'}[key]}/>)}</div>
       <div className="ac-charts"><StatusChart counts={counts} onFilter={v=>changeFilter(setStatus,v)}/><ModuleChart modules={data.modules} onFilter={v=>changeFilter(setModule,v)}/><TrendChart trend={data.trend}/></div>
-      <SectionCard title="Approval records" action={<span className="ac-count">{data.count} records</span>}><div className="ac-filters"><select aria-label="Filter module" value={module} onChange={e=>changeFilter(setModule,e.target.value)}><option value="">All modules</option>{data.modules.map(m=><option key={m.module} value={m.module}>{moduleLabel(m.module)} · {m.stage}</option>)}</select><select aria-label="Filter status" value={status} onChange={e=>changeFilter(setStatus,e.target.value)}><option value="">All statuses</option>{Object.entries(STATUS_LABELS).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select><button className="crm-button crm-button-secondary" type="button" onClick={()=>{setModule('');setStatus('');setPage(1);setLoading(true);setRefresh(x=>x+1)}}>Clear</button></div>
+      <SectionCard title="Approval records" action={<span className="ac-count">{data.count} records</span>}><div className="ac-filters"><select aria-label="Filter module" value={module} onChange={e=>changeFilter(setModule,e.target.value)}><option value="">All modules</option>{data.modules.map(m=><option key={m.module} value={m.module}>{moduleLabel(m.module)} · {m.stage}</option>)}</select><select aria-label="Filter status" value={status} onChange={e=>changeFilter(setStatus,e.target.value)}><option value="">All statuses</option>{Object.entries(STATUS_LABELS).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select><button className="crm-button crm-button-secondary" type="button" onClick={()=>{setModule('');setStatus('');setPage(1);setRefresh(x=>x+1)}}>Clear</button></div>
       <div className="crm-table-wrap"><table className="crm-table"><thead><tr><th>ID</th><th>Module</th><th>Action</th><th>Status</th><th>Submitted</th><th>Expires</th>{!data.overview&&<th>Workspace</th>}</tr></thead><tbody>{data.results.map(row=><tr key={row.id}><td>#{row.id}</td><td>{moduleLabel(row.module)}</td><td>{row.action.replaceAll('_',' ')}</td><td><span className="ac-status-pill" style={{color:STATUS_COLORS[row.display_status]}}>{STATUS_LABELS[row.display_status]}</span></td><td>{formatDate(row.created_at)}</td><td>{formatDate(row.expires_at)}</td>{!data.overview&&<td>{canUserAccessPage(user,row.module)&&<Link className="crm-text-link" to={PAGE_PERMISSION_REGISTRY[row.module].route}>Open <ArrowUpRight size={12}/></Link>}</td>}</tr>)}{data.results.length===0&&<tr><td colSpan={data.overview?6:7}>No matching approvals.</td></tr>}</tbody></table></div>
-      <div className="ac-pagination"><button className="crm-button crm-button-secondary" disabled={!data.previous} onClick={()=>{setLoading(true);setPage(p=>p-1)}}>Previous</button><span>Page {page}</span><button className="crm-button crm-button-secondary" disabled={!data.next} onClick={()=>{setLoading(true);setPage(p=>p+1)}}>Next</button></div></SectionCard></>}
+      <div className="ac-pagination"><button className="crm-button crm-button-secondary" disabled={!data.previous} onClick={()=>{setPage(p=>p-1)}}>Previous</button><span>Page {page}</span><button className="crm-button crm-button-secondary" disabled={!data.next} onClick={()=>{setPage(p=>p+1)}}>Next</button></div></SectionCard></>}
   </div>;
 }

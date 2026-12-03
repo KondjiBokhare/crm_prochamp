@@ -20,13 +20,13 @@ ACCOUNT_ROLE_ACCESS = {
             "GET, POST /api/auth/organizations/",
             "GET /api/auth/staff/",
             "GET, PUT, PATCH /api/auth/staff/{id}/",
-            "GET /api/crm/audit-logs/",
         ],
     },
     "ADMIN": {
         "allowed": [
             "GET /api/auth/me/",
             "GET /api/auth/role-access/",
+            "GET /api/crm/audit-logs/ (own organization; administrator only)",
             "GET /api/auth/staff/ (own organization; requires userManagement)",
             "POST /api/auth/staff-invitations/ (own organization; requires userManagement)",
             "GET, PATCH /api/auth/staff/{id}/ (own organization; requires userManagement; not self or privileged targets; department transfer is separate)",
@@ -383,6 +383,9 @@ class HasCRMPagePermission(BasePermission):
         if not page_key:
             return False
 
+        if page_key == "auditLogs":
+            return IsAuditLogReader().has_permission(request, view)
+
         # Organization administrators cannot inherit business access from
         # historical page grants. Staff cannot use administrative pages.
         if not user.is_superuser:
@@ -434,10 +437,10 @@ class IsSuperAdminOrOrganizationAdminWithCRMPagePermission(BasePermission):
 
 
 class IsAuditLogReader(BasePermission):
-    """Keep global audit access for active platform superusers only."""
+    """Organization administrators only; legacy staff page grants confer no access."""
 
     def has_permission(self, request, view):
         user = request.user
-        if user and user.is_authenticated and user.is_active and user.is_superuser:
-            return True
-        return HasCRMPagePermission().has_permission(request, view)
+        return bool(user and user.is_authenticated and user.is_active
+                    and user.role == ADMIN_ROLE and user.organization_id is not None
+                    and not user.is_superuser and not user.security_locked_at)

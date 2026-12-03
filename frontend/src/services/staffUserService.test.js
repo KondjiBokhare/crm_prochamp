@@ -80,7 +80,7 @@ test("notification API failures stay local and do not reject page loading", asyn
 test("organization administrators cannot inherit business pages from old grants", () => {
   const admin = employee({ role: "ADMIN", permissions: ["userManagement", "orders", "products", "auditLogs"] });
   assert.equal(canAccessPage(admin, "userManagement"), true);
-  for (const key of ["orders", "products", "auditLogs"]) assert.equal(canAccessPage(admin, key), false);
+  for (const key of ["orders", "products"]) assert.equal(canAccessPage(admin, key), false);
   assert.equal(canAccessPage(employee({ permissions: ["userManagement"] }), "userManagement"), false);
   assert.equal(canAccessPage(employee({ role: "PLATFORM_ADMIN", permissions: ["orders"] }), "orders"), false);
 });
@@ -116,7 +116,7 @@ test("recovery access cannot be granted by normal page permissions", () => {
     employee({ role: "ADMIN", recoveryAuthority: "REVIEWER" }),
   ]) {
     assert.equal(canAccessPage(user, "accountRecovery"), false);
-    assert.equal(getPermittedCrmPath(user, "/crm/account-recovery"), "/unauthorized");
+    assert.equal(getPermittedCrmPath(user, "/crm/account-recovery"), user.role === "ADMIN" ? "/crm/audit-logs" : "/unauthorized");
   }
 });
 
@@ -137,4 +137,49 @@ test("temporary administration is separate, time-limited and never grants user m
   for (const user of [{...delegate,role:"SALES"},{...delegate,temporaryAdminExpiresAt:new Date(Date.now()-1000).toISOString()},{...delegate,active:false}]) {
     assert.equal(canAccessPage(user,"temporaryAdmin"),false);
   }
+});
+
+
+test("staff with dashboard permission and no requested path always lands in CRM", () => {
+  const staff = employee({ role: "OPERATIONS", permissions: ["dashboard", "orders"] });
+  assert.equal(getPermittedCrmPath(staff), "/crm");
+  for (const path of ["", null, undefined, "/", "/profile", "?tab=orders", "#top", "//", "/crm/login"]) {
+    assert.equal(getPermittedCrmPath(staff, path), "/crm");
+  }
+});
+
+test("staff login preserves authorized CRM destinations and falls back from unassigned pages", () => {
+  const staff = employee({ permissions: ["dashboard", "orders"] });
+  assert.equal(getPermittedCrmPath(staff, "/crm/orders?status=CONFIRMED"), "/crm/orders?status=CONFIRMED");
+  assert.equal(getPermittedCrmPath(staff, "/crm/products"), "/crm");
+  assert.equal(getPermittedCrmPath(staff, "https://example.invalid/crm"), "/crm");
+  assert.equal(getPermittedCrmPath(staff, "//crm/orders"), "/crm");
+});
+
+test("staff without dashboard permission lands only on explicitly permitted pages", () => {
+  const staff = employee({ permissions: ["storefrontSettings"] });
+  assert.equal(getPermittedCrmPath(staff), "/crm/storefront-settings");
+  assert.equal(getPermittedCrmPath(staff, "/crm"), "/crm/storefront-settings");
+  assert.equal(getPermittedCrmPath(employee()), "/unauthorized");
+});
+
+test("CRM landing does not grant access to customers or inactive accounts", () => {
+  for (const staff of [employee({role: "CUSTOMER", permissions: ["dashboard"]}), employee({active: false, permissions: ["dashboard"]}), employee({isAuthenticated: false, permissions: ["dashboard"]})]) {
+    assert.equal(getPermittedCrmPath(staff), "/unauthorized");
+  }
+});
+
+
+test("audit access belongs only to active organization admins, never a staff page grant", () => {
+  const admin = employee({role:"ADMIN",permissions:["userManagement"]});
+  assert.equal(canAccessPage(admin,"auditLogs"),true);
+  assert.equal(getPermittedCrmPath(admin),"/crm/users");
+  assert.equal(getPermittedCrmPath(admin,"/crm/audit-logs"),"/crm/audit-logs");
+  for (const role of ["SALES","SUPPORT","MARKETING","OPERATIONS","MANAGEMENT","ANALYST","FINANCE","CUSTOMER","PLATFORM_ADMIN","PLATFORM_SECURITY_OFFICER"]) {
+    const staff=employee({role,permissions:["auditLogs"],temporaryAdminExpiresAt:new Date(Date.now()+60000).toISOString()});
+    assert.equal(canAccessPage(staff,"auditLogs"),false);
+    assert.notEqual(getPermittedCrmPath(staff,"/crm/audit-logs"),"/crm/audit-logs");
+  }
+  for (const extra of [{active:false},{isAuthenticated:false},{organizationId:null},{isSuperAdmin:true}])
+    assert.equal(canAccessPage({...admin,...extra},"auditLogs"),false);
 });

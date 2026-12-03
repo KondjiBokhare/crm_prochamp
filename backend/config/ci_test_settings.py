@@ -9,3 +9,7 @@ if len(sys.argv) < 2 or sys.argv[1] != 'test':
 ADMIN_GATEWAY_MODE = 'loopback'
 CUSTOMER_EMAIL_OTP_REQUIRED = False
 ALLOWED_HOSTS = [*ALLOWED_HOSTS, 'testserver']
+
+# Ephemeral encryption key used only by the test process.
+from cryptography.fernet import Fernet
+MFA_ENCRYPTION_KEY = Fernet.generate_key().decode()

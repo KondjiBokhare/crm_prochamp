@@ -1,3 +1,4 @@
+import { useCurrentTime } from "../../hooks/useCurrentTime";
 import { completeTestPayment } from "../../services/razorpayCheckout";
 import { Search, ChevronDown } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
@@ -37,6 +38,7 @@ function toOrderCard(order) {
 }
 
 function MyOrders() {
+  const now = useCurrentTime(60000);
   const [orders, setOrders] = useState([]);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("All Orders");
@@ -87,7 +89,6 @@ function MyOrders() {
 
   const visibleOrders = useMemo(() => {
     const query = search.trim().toLowerCase();
-    const now = Date.now();
     return orders.filter((order) => {
       const matchesStatus = statusFilter === "All Orders" || order.status === statusFilter;
       const matchesSearch = !query || `${order.id} ${(order.items || []).map((item) => item.name).join(" ")}`.toLowerCase().includes(query);
@@ -95,7 +96,7 @@ function MyOrders() {
       const matchesPeriod = period === "all" || (Number.isFinite(age) && age <= (period === "30" ? 30 : 180) * 24 * 60 * 60 * 1000);
       return matchesStatus && matchesSearch && matchesPeriod;
     });
-  }, [orders, search, statusFilter, period]);
+  }, [orders, search, statusFilter, period, now]);
 
   const resumePayment = async (order) => {
     if (paymentBusy) return;

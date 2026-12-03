@@ -190,7 +190,11 @@ class MfaLoginTests(APITestCase):
         self.assertTrue(response.data['recovery_email_required'])
         self.assertNotIn('access', response.data)
         self.assertNotIn('refresh', response.data)
-        self.assertEqual(response['Cache-Control'], 'no-store')
+        cache_directives = {directive.strip().lower()
+                            for directive in response['Cache-Control'].split(',')}
+        self.assertIn('no-store', cache_directives)
+        self.assertIn('private', cache_directives)
+        self.assertNotIn('public', cache_directives)
         self.assertEqual(MfaRecoveryCode.objects.filter(used_at__isnull=False).count(), 1)
         self.assertEqual(AuthSession.objects.count(), count)
         email = re.search(r"recovery code is: (\d{6})", mail.outbox[-1].body).group(1)

@@ -10,6 +10,7 @@ from .settings import *  # noqa: F403,E402
 
 DEBUG = True
 SECRET_KEY = "local-phase1-only-not-a-production-secret"
+AUDIT_INTEGRITY_KEY = os.getenv("LOCAL_AUDIT_INTEGRITY_KEY", "")
 JWT_SIGNING_KEY = "local-phase1-only-jwt-signing-key-1234567890"
 ALLOWED_HOSTS = ["localhost", "127.0.0.1", "testserver"]
 # Retain the existing local database file so previously created accounts survive.
@@ -29,6 +30,12 @@ STOREFRONT_ORGANIZATION_ID = os.getenv("LOCAL_STOREFRONT_ORGANIZATION_ID") or No
 MEDIA_ROOT = BASE_DIR / "media" / "phase1-local"
 SESSION_COOKIE_SECURE = False
 CSRF_COOKIE_SECURE = False
+BROWSER_REFRESH_COOKIE_ENABLED = os.getenv("LOCAL_BROWSER_REFRESH_COOKIE_ENABLED", "false").lower() in {"true", "1", "yes"}
+BROWSER_REFRESH_COOKIE_SECURE = False
+CORS_ALLOW_CREDENTIALS = BROWSER_REFRESH_COOKIE_ENABLED
+if BROWSER_REFRESH_COOKIE_ENABLED:
+    CORS_ALLOWED_ORIGINS = ["http://127.0.0.1:5173"]
+    CSRF_TRUSTED_ORIGINS = CORS_ALLOWED_ORIGINS.copy()
 SECURE_SSL_REDIRECT = False
 
 # Separate local quota store; never inherit a remote production URL.

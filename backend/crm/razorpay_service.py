@@ -1,4 +1,4 @@
-"""Local test-mode gateway adapter. Never release an exposed gateway order on timeout."""
+"""Test-mode gateway adapter. Never release an exposed gateway order on timeout."""
 import hashlib
 import hmac
 import re
@@ -14,6 +14,7 @@ from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from config.razorpay_staging import staging_mode_allowed
 from accounts.models import Organization
 from .business_approvals import StrictSerializer
 from .checkout_service import CheckoutConflict, CheckoutUnavailable
@@ -22,7 +23,7 @@ from .storefront_account_views import IsStorefrontCustomer, _storefront_customer
 
 
 def enabled():
-    return bool(settings.DEBUG and connection.vendor == 'postgresql'
+    return bool(((settings.DEBUG and not getattr(settings, 'RAZORPAY_STAGING_ENABLED', False)) or staging_mode_allowed(settings)) and connection.vendor == 'postgresql'
         and getattr(settings, 'RAZORPAY_TEST_ENABLED', False)
         and getattr(settings, 'SECURE_CHECKOUT_ENABLED', False)
         and getattr(settings, 'PRODUCT_CREATE_APPROVAL_REQUIRED', False)
@@ -36,20 +37,48 @@ def require_enabled():
         raise CheckoutUnavailable('Razorpay Test Mode is unavailable.')
 
 
-def gateway(method, path, body=None):
-    # Explicit timeout, no automatic retry, no redirect; never expose provider errors or credentials.
+class GatewayUnavailable(CheckoutUnavailable):
+    """Internal classification only; the HTTP error response remains generic."""
+    def __init__(self, diagnostic):
+        self.diagnostic = diagnostic
+        super().__init__('Gateway result uncertain. Order remains reserved; do not pay a new order.')
+
+
+def gateway(method, path, body=None, *, refund_idempotency=None):
+    # Never persist or return raw provider bodies, credentials, URLs or customer data.
+    kwargs = {}
+    if refund_idempotency is not None:
+        if (method != 'POST' or not re.fullmatch(r'payments/pay_[A-Za-z0-9]{1,64}/refund', path)
+                or not re.fullmatch(r'[A-Za-z0-9_-]{10,64}', refund_idempotency)):
+            raise ValueError('Invalid refund idempotency configuration')
+        kwargs['headers'] = {'X-Refund-Idempotency': refund_idempotency}
     try:
         response = requests.request(method, 'https://api.razorpay.com/v1/'+path,
             auth=(settings.RAZORPAY_KEY_ID, settings.RAZORPAY_KEY_SECRET), json=body,
-            timeout=(5, 15), allow_redirects=False)
-        if not 200 <= response.status_code < 300:
-            raise ValueError('Gateway response not successful')
+            timeout=(5, 15), allow_redirects=False, **kwargs)
+    except requests.Timeout:
+        raise GatewayUnavailable('NETWORK_TIMEOUT') from None
+    except requests.RequestException:
+        raise GatewayUnavailable('NETWORK_ERROR') from None
+    if not 200 <= response.status_code < 300:
+        # Only allowlisted classifications from provider error metadata.
+        reason = ''
+        try:
+            error = response.json().get('error', {})
+            raw = error.get('reason')
+            if raw in ('input_validation_failed', 'insufficient_balance', 'payment_method_not_supported',
+                       'refund_not_allowed', 'authentication_failed'):
+                reason = ':' + raw
+        except (ValueError, AttributeError, TypeError):
+            pass
+        raise GatewayUnavailable(f'HTTP_{response.status_code}{reason}')
+    try:
         result = response.json()
         if not isinstance(result, dict):
-            raise ValueError('Invalid gateway response')
+            raise ValueError()
         return result
-    except (requests.RequestException, ValueError):
-        raise CheckoutUnavailable('Gateway result uncertain. Order remains reserved; do not pay a new order.') from None
+    except ValueError:
+        raise GatewayUnavailable('INVALID_RESPONSE') from None
 
 
 def owned_allocation(request, number):

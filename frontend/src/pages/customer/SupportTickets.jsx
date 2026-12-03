@@ -53,27 +53,28 @@ function CustomerTicketDetails({ ticket: initialTicket, user, authenticatedReque
 function SupportTickets() {
   const { user, authenticatedRequest } = useAuth();
   const [tickets, setTickets] = useState([]); const [filter, setFilter] = useState("All"); const [loading, setLoading] = useState(true); const [error, setError] = useState(""); const [notice, setNotice] = useState(""); const [showCreate, setShowCreate] = useState(false); const [selected, setSelected] = useState(null); const [reloadKey, setReloadKey] = useState(0);
+  const customerEmail = user?.email;
   const load = useCallback(async () => {
-    if (!user?.email) { setTickets([]); setLoading(false); return; }
+    if (!customerEmail) { setTickets([]); setLoading(false); return; }
     setLoading(true);
     try {
       if (storefrontSupportMode === "api") {
         // Migrate this customer's browser-only demo tickets into the shared CRM
         // table before loading the canonical server-side list. Import is idempotent.
         try {
-          const legacyTickets = await getLocalMySupportTickets(user.email);
-          await importLegacyMySupportTickets(legacyTickets, user.email, authenticatedRequest);
+          const legacyTickets = await getLocalMySupportTickets(customerEmail);
+          await importLegacyMySupportTickets(legacyTickets, customerEmail, authenticatedRequest);
         } catch (migrationError) {
           console.warn("Could not import older browser support tickets:", migrationError?.message || migrationError);
         }
       }
-      const result = await getMySupportTickets(user.email, authenticatedRequest);
+      const result = await getMySupportTickets(customerEmail, authenticatedRequest);
       setTickets(Array.isArray(result) ? result : []);
       setError("");
     }
     catch (loadError) { setError(loadError.message || "Could not load your tickets."); }
     finally { setLoading(false); }
-  }, [user?.email, authenticatedRequest]);
+  }, [customerEmail, authenticatedRequest]);
   useEffect(() => { load(); }, [load, reloadKey]);
   useEffect(() => {
     const refresh = () => setReloadKey((key) => key + 1);

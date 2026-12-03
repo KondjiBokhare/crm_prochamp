@@ -20,7 +20,8 @@ from .checkout_service import CheckoutConflict, release_unstarted_gateway_reserv
 from .models import CheckoutAllocation as Allocation, RazorpayAttempt as Attempt, RazorpayWebhookReceipt as Receipt
 
 MAX_BODY = 128 * 1024
-EVENTS = {'payment.captured', 'order.paid'}
+REFUND_EVENTS = {'refund.created', 'refund.processed', 'refund.failed'}
+EVENTS = {'payment.captured', 'order.paid'} | REFUND_EVENTS
 
 
 def webhook_enabled():
@@ -64,10 +65,18 @@ def webhook(request):
         if event not in EVENTS:
             # Failed/authorized are never a proof of terminal non-payment.
             return JsonResponse({'accepted': True, 'ignored': True})
-        payment = data['payload']['payment']['entity']
-        order_id, payment_id = payment['order_id'], payment['id']
-        if not valid_id(order_id, 'order') or not valid_id(payment_id, 'pay'):
-            raise ValueError()
+        refund_id = ''
+        if event in REFUND_EVENTS:
+            refund = data['payload']['refund']['entity']
+            refund_id, payment_id = refund['id'], refund['payment_id']
+            order_id = ''  # Refund identity is linked through authenticated payment evidence.
+            if not valid_id(refund_id, 'rfnd') or not valid_id(payment_id, 'pay'):
+                raise ValueError()
+        else:
+            payment = data['payload']['payment']['entity']
+            order_id, payment_id = payment['order_id'], payment['id']
+            if not valid_id(order_id, 'order') or not valid_id(payment_id, 'pay'):
+                raise ValueError()
     except (KeyError, TypeError, ValueError, RecursionError):
         return JsonResponse({'error': 'Invalid event payload'}, status=400)
     digest = hashlib.sha256(body).hexdigest()
@@ -79,7 +88,7 @@ def webhook(request):
             # Body digest also prevents replay with an altered unsigned event-id header.
             Receipt.objects.get_or_create(body_digest=digest, defaults={
                 'event_id': event_id, 'key_id': settings.RAZORPAY_KEY_ID, 'event_type': event,
-                'gateway_order_id': order_id, 'gateway_payment_id': payment_id})
+                'gateway_order_id': order_id, 'gateway_payment_id': payment_id, 'gateway_refund_id': refund_id})
     except IntegrityError:
         if not Receipt.objects.filter(body_digest=digest).exists():
             return JsonResponse({'error': 'Event identity conflict'}, status=409)
@@ -94,6 +103,13 @@ def process_receipt(pk):
         return False
     receipt = Receipt.objects.get(pk=pk)
     try:
+        if receipt.event_type in REFUND_EVENTS:
+            if not process_refund_receipt(receipt):
+                if receipt.attempts >= 20:
+                    Receipt.objects.filter(pk=pk,state='PENDING',attempts=receipt.attempts).update(state='REVIEW')
+                return False
+            Receipt.objects.filter(pk=pk,state='PENDING').update(state='DONE')
+            return True
         attempt = Attempt.objects.filter(gateway_order_id=receipt.gateway_order_id,
             key_id=receipt.key_id).select_related('allocation').first()
         if not attempt or receipt.key_id != settings.RAZORPAY_KEY_ID:
@@ -147,3 +163,35 @@ def reconcile_batch(limit=10):
         except APIException:
             counts['deferred'] += 1
     return counts
+
+
+def process_refund_receipt(receipt):
+    """Signed event is a hint only. Never submit a refund from a webhook."""
+    from .models import RazorpayRefund as Refund
+    from .razorpay_refunds import require_recovery, find_remote, finish, validate_refund
+    from .business_approvals import ApprovalConflict
+    if receipt.key_id != settings.RAZORPAY_KEY_ID:
+        raise CheckoutConflict('Gateway account mismatch.')
+    row = Refund.objects.filter(attempt__gateway_payment_id=receipt.gateway_payment_id,
+        attempt__key_id=receipt.key_id).select_related('attempt').first()
+    if row is None:
+        # Provider auto-refund or external refund, not an authorized local operation.
+        raise CheckoutConflict('Unknown local refund.')
+    require_recovery(row)
+    if row.state == Refund.State.PROCESSED:
+        return row.gateway_refund_id == receipt.gateway_refund_id
+    if row.state not in (Refund.State.CREATING, Refund.State.PENDING):
+        return False
+    remote = find_remote(row)
+    if remote is None or remote.get('id') != receipt.gateway_refund_id:
+        return False
+    validate_refund(row, remote)
+    try:
+        finish(row.pk, remote)
+    except (CheckoutConflict, ApprovalConflict):
+        Refund.objects.filter(pk=row.pk,state__in=['CREATING','PENDING']).update(state='REVIEW',last_diagnostic='EVIDENCE_REVIEW')
+        raise
+    # A created event can be acknowledged once pending identity is verified; a
+    # processed/failed event whose summary still lags stays eligible for reads.
+    state = Refund.objects.values_list('state',flat=True).get(pk=row.pk)
+    return state == Refund.State.PROCESSED or (state == Refund.State.PENDING and receipt.event_type == 'refund.created')

@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { useApprovalResource } from "../../hooks/useApprovalResource.js";
 import { Link } from "react-router-dom";
 import { crmCustomersMode, createCustomer, getCustomers } from "../../services/crmService";
 import { useAuth } from "../../context/AuthContext";
@@ -14,12 +15,10 @@ function Customers() {
   const canManageCustomers = isCustomerApiMode
     ? ["ADMIN", "SALES"].includes(String(user?.backendRole || user?.role || "").toUpperCase())
     : ["ADMIN", "SALES"].includes(String(user?.role || "").toUpperCase());
-  const [customers, setCustomers] = useState([]);
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState("All");
   const [city, setCity] = useState("All");
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
+  const [writeError, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [showCreate, setShowCreate] = useState(false);
   const [form, setForm] = useState(emptyForm);
@@ -32,18 +31,17 @@ function Customers() {
     return () => window.clearTimeout(timer);
   }, [search, isCustomerApiMode]);
 
-  useEffect(() => {
-    let active = true;
-    setLoading(true);
-    setError("");
-    getCustomers({ search: debouncedSearch, status, city }, authenticatedRequest)
-      .then((result) => { if (active) setCustomers(result); })
-      .catch((err) => { if (active) setError(err.message || "Could not load customers. Try refreshing the page."); })
-      .finally(() => { if (active) setLoading(false); });
-    return () => { active = false; };
-  }, [debouncedSearch, status, city, reloadKey, authenticatedRequest]);
+  const requestKey = useMemo(() => ({
+    enabled: true,
+    args: [{ search: debouncedSearch, status, city }, authenticatedRequest],
+    scope: [user, reloadKey],
+  }), [debouncedSearch, status, city, authenticatedRequest, user, reloadKey]);
+  const { data, error: loadError } = useApprovalResource(getCustomers, requestKey, undefined, "Could not load customers. Try refreshing the page.");
+  const loading = data === null && !loadError;
+  const customers = data ?? [];
+  const error = writeError || loadError;
 
-  const cities = [...new Set(customers.map((customer) => customer.city).filter(Boolean))].sort();
+  const cities = [...new Set([...customers.map((customer) => customer.city).filter(Boolean), ...(city === "All" ? [] : [city])])].sort();
 
   async function handleCreate(event) {
     event.preventDefault();
@@ -110,7 +108,7 @@ function Customers() {
             {isCustomerApiMode && <label className="crm-form-field"><span>Lifecycle stage</span><select value={form.lifecycleStage} onChange={(event) => setForm({ ...form, lifecycleStage: event.target.value })}><option value="VISITOR">Visitor</option><option value="LEAD">Lead</option><option value="CUSTOMER">Customer</option><option value="REPEAT">Repeat customer</option><option value="LOYAL">Loyal customer</option></select></label>}
             {!isCustomerApiMode && <><label className="crm-form-field"><span>City</span><input maxLength={80} value={form.city} onChange={(event) => setForm({ ...form, city: event.target.value })} placeholder="Pune" /></label><label className="crm-form-field"><span>Tags</span><input value={form.tags} onChange={(event) => setForm({ ...form, tags: event.target.value })} placeholder="Repeat, High value" /></label></>}
           </div>
-          {error && <div className="crm-error-banner" role="alert">{error}</div>}
+          {writeError && <div className="crm-error-banner" role="alert">{writeError}</div>}
           <div className="crm-form-actions"><button type="button" className="crm-button crm-button-secondary" onClick={() => setShowCreate(false)}>Cancel</button><button type="submit" className="crm-button crm-button-primary" disabled={saving}>{saving ? "Saving…" : "Create customer"}</button></div>
         </form>
       </Modal>}

@@ -1,3 +1,5 @@
+import { COOKIE_SCOPE_KEY, cookieRequestBody, isCookieEndpoint, normaliseCookieSession, withBrowserAuthLock } from "./browserRefresh.js";
+import { createScopedRefresh } from "./sessionScope.js";
 import { rateLimitError } from "./rateLimitError.js";
 
 const rawBaseUrl = import.meta.env.VITE_API_BASE_URL || "http://127.0.0.1:8000";
@@ -10,10 +12,12 @@ export const AUTH_MODE = import.meta.env.PROD
 
 export const isApiAuthEnabled = AUTH_MODE === "api";
 
+export const BROWSER_REFRESH_COOKIE = String(import.meta.env.VITE_AUTH_REFRESH_COOKIE || "false").toLowerCase() === "true";
+let memoryAccess = null;
+
 export const API_ACCESS_TOKEN_KEY = "techgear_api_access_v1";
 export const API_REFRESH_TOKEN_KEY = "techgear_api_refresh_v1";
 
-let refreshInFlight = null;
 
 function apiUrl(path) {
   const normalisedPath = String(path || "").startsWith("/") ? String(path) : `/${path}`;
@@ -44,12 +48,37 @@ function messageFromPayload(payload, fallback) {
   return fallback;
 }
 
-export async function authJsonRequest(path, { method = "GET", body, accessToken, signal, actionOtp, idempotencyKey } = {}) {
+export async function authJsonRequest(path, options = {}) {
+  if (BROWSER_REFRESH_COOKIE && isCookieEndpoint(path)) {
+    return withBrowserAuthLock(async () => {
+      let csrf;
+      try {
+        const response = await fetch(apiUrl('/api/auth/csrf/'), {
+          credentials: 'include', cache: 'no-store', redirect: 'error', headers: { Accept: 'application/json' },
+        });
+        csrf = await response.json();
+        if (!response.ok || csrf?.mode !== 'refresh-cookie' || typeof csrf.csrf_token !== 'string') {
+          throw new Error('Backend browser cookie mode is not enabled or HTTPS is required.');
+        }
+      } catch (cause) {
+        const error = new Error('Could not initialize secure browser authentication. Check API URL, HTTPS and cookie configuration.', { cause });
+        error.status = 0;
+        throw error;
+      }
+      const payload = await jsonRequest(path, { ...options, body: cookieRequestBody(path, options.body), csrf: csrf.csrf_token });
+      return path === '/api/auth/logout/' ? payload : normaliseCookieSession(payload);
+    });
+  }
+  return jsonRequest(path, options);
+}
+
+async function jsonRequest(path, { method = "GET", body, accessToken, signal, actionOtp, idempotencyKey, csrf } = {}) {
   const headers = { Accept: "application/json" };
   const isMultipart = typeof FormData !== "undefined" && body instanceof FormData;
   // Let the browser set multipart boundaries for image uploads; JSON remains the default.
   if (body !== undefined && !isMultipart) headers["Content-Type"] = "application/json";
   if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
+  if (csrf) headers["X-CSRFToken"] = csrf;
   if (actionOtp) headers["X-Action-OTP"] = actionOtp;
   if (idempotencyKey) headers["Idempotency-Key"] = idempotencyKey;
 
@@ -58,14 +87,15 @@ export async function authJsonRequest(path, { method = "GET", body, accessToken,
     response = await fetch(apiUrl(path), {
       method,
       headers,
+      ...(csrf ? { credentials: "include", cache: "no-store", redirect: "error" } : BROWSER_REFRESH_COOKIE ? { credentials: "omit" } : {}),
       body: body === undefined ? undefined : (isMultipart ? body : JSON.stringify(body)),
       signal,
     });
   } catch (error) {
     const networkError = new Error(
-      "Could not connect to Django. Confirm the backend is running at the configured API URL."
+      "Could not connect to Django. Confirm the backend is running at the configured API URL.",
+      { cause: error }
     );
-    networkError.cause = error;
     networkError.status = 0;
     throw networkError;
   }
@@ -87,8 +117,7 @@ export async function authBlobRequest(path, { accessToken, signal } = {}) {
   try {
     response = await fetch(apiUrl(path), { method: "GET", headers, signal });
   } catch (error) {
-    const networkError = new Error("Could not connect to Django to load the protected profile image.");
-    networkError.cause = error;
+    const networkError = new Error("Could not connect to Django to load the protected profile image.", { cause: error });
     networkError.status = 0;
     throw networkError;
   }
@@ -142,18 +171,14 @@ export function resendVerificationEmail(email) {
   });
 }
 
-export function refreshDjangoToken(refreshToken) {
-  if (refreshInFlight) return refreshInFlight;
-
-  refreshInFlight = authJsonRequest("/api/auth/refresh/", {
-    method: "POST",
-    body: { refresh: refreshToken },
-  }).finally(() => {
-    refreshInFlight = null;
-  });
-
-  return refreshInFlight;
-}
+export const refreshDjangoToken = createScopedRefresh({
+  read: () => ({refresh: safelyReadSessionStorage(API_REFRESH_TOKEN_KEY)}),
+  write: pair => {
+    safelyWriteSessionStorage(API_ACCESS_TOKEN_KEY, pair.access);
+    safelyWriteSessionStorage(API_REFRESH_TOKEN_KEY, pair.refresh);
+  },
+  rotate: refresh => authJsonRequest("/api/auth/refresh/", {method: "POST", body: {refresh}}),
+});
 
 // Canonical role representation for the frontend is the real Django role name.
 // Legacy CRM_* aliases are only kept for compatibility when older demo data is read.
@@ -252,6 +277,13 @@ export function normaliseBackendUser(rawUser) {
 }
 export function safelyReadSessionStorage(key) {
   try {
+    if (BROWSER_REFRESH_COOKIE) {
+      // Remove legacy JWTs during migration, before restoring a browser session.
+      window.sessionStorage.removeItem(API_ACCESS_TOKEN_KEY);
+      window.sessionStorage.removeItem(API_REFRESH_TOKEN_KEY);
+      if (key === API_ACCESS_TOKEN_KEY) return memoryAccess;
+      if (key === API_REFRESH_TOKEN_KEY) return window.sessionStorage.getItem(COOKIE_SCOPE_KEY);
+    }
     return window.sessionStorage.getItem(key);
   } catch {
     return null;
@@ -260,6 +292,16 @@ export function safelyReadSessionStorage(key) {
 
 export function safelyWriteSessionStorage(key, value) {
   try {
+    if (BROWSER_REFRESH_COOKIE && key === API_ACCESS_TOKEN_KEY) {
+      memoryAccess = value || null;
+      return;
+    }
+    if (BROWSER_REFRESH_COOKIE && key === API_REFRESH_TOKEN_KEY) {
+      if (value && !value.startsWith('scope:')) throw new Error('A raw refresh token cannot be persisted in cookie mode.');
+      if (value) window.sessionStorage.setItem(COOKIE_SCOPE_KEY, value);
+      else window.sessionStorage.removeItem(COOKIE_SCOPE_KEY);
+      return;
+    }
     if (value) window.sessionStorage.setItem(key, value);
     else window.sessionStorage.removeItem(key);
   } catch {
@@ -268,7 +310,9 @@ export function safelyWriteSessionStorage(key, value) {
 }
 
 export function clearApiTokens() {
+  memoryAccess = null;
   try {
+    window.sessionStorage.removeItem(COOKIE_SCOPE_KEY);
     window.sessionStorage.removeItem(API_ACCESS_TOKEN_KEY);
     window.sessionStorage.removeItem(API_REFRESH_TOKEN_KEY);
   } catch {

@@ -159,3 +159,11 @@ class StaffDepartmentTests(APITestCase):
         self.assertEqual(verified.status_code,200,verified.data);self.assertFalse(DiscountCoupon.objects.exists())
         final=finance_client.post(decision,{'decision':'approve','note':'Budget reviewed'},format='json',HTTP_X_ACTION_OTP=pyotp.TOTP(finance_seed).now())
         self.assertEqual(final.status_code,200,final.data);self.assertTrue(DiscountCoupon.objects.filter(code='TECH10',organization=self.org,is_active=True).exists())
+
+    def test_explicit_storefront_settings_assignment_requires_cross_department_confirmation(self):
+        body={'permissions':['storefrontSettings'],'approval_authorities':{'storefrontSettings':'MAKER'}}
+        self.assertEqual(self.change(body,otp=False).status_code,400)
+        response=self.change({**body,'cross_department_confirmed':True})
+        self.assertEqual(response.status_code,200,response.data)
+        self.staff.refresh_from_db()
+        self.assertEqual(effective_authorities(self.staff),body['approval_authorities'])

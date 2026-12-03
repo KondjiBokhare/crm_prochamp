@@ -575,6 +575,11 @@ class StaffUserSerializer(serializers.ModelSerializer):
 
         return value
 
+    def validate_permissions(self, value):
+        if "auditLogs" in value:
+            raise serializers.ValidationError("Audit log access is reserved for organization administrators and is not a grantable page.")
+        return value
+
     def validate_password(self, value):
         try:
             validate_password(
@@ -650,4 +655,8 @@ class StaffUserSerializer(serializers.ModelSerializer):
             instance.set_password(password)
 
         instance.save()
+        if password:
+            from django.utils import timezone
+            from .temporary_admin import revoke_sessions
+            revoke_sessions(instance, timezone.now())
         return instance

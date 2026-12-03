@@ -8,10 +8,10 @@ const RECOMMENDED = {
   SUPPORT: ['support', 'customers', 'customerDetails', 'orders', 'returns', 'orderActivity', 'productReviews'],
   MARKETING: ['campaigns', 'coupons', 'banners', 'homepagePromotions', 'communications', 'segments'],
   FINANCE: ['orders', 'returns', 'analytics'],
-  MANAGEMENT: ['dashboard', 'analytics', 'auditLogs'],
+  MANAGEMENT: ['dashboard', 'analytics'],
   ANALYST: ['analytics', 'abandonedCarts'],
 };
-const RESTRICTED = new Set(['userManagement', 'storefrontSettings']);
+const RESTRICTED = new Set(['userManagement', 'storefrontSettings', 'auditLogs']);
 // These are implemented operations, NOT a claim of full module coverage.
 const LIVE_APPROVALS = {
   categories: 'Creation and status changes',
@@ -23,9 +23,13 @@ const LIVE_APPROVALS = {
   returns: 'Customer return eligibility and pickup authorization',
   support: 'Ticket assignment, priority, resolution and status',
   productReviews: 'Verified review publication and policy moderation',
+  leads: 'Lead creation, details, qualification, assignment, follow-ups and conversion',
+  segments: 'Rule-based segment creation; existing segment edits are unavailable',
   campaigns: 'Draft creation, editing, scheduling, unscheduling and cancellation (no dispatch)',
   banners: 'Draft creation, editing, activation, pause and deletion',
   homepagePromotions: 'Featured selection and display settings',
+  communications: 'Maker templates and independent communication publication approvals',
+  storefrontSettings: 'Independent publication of logo, branding, homepage and footer settings',
 };
 export function recommendedPages(role) {
   const normalized = normalizeRoleName(role);
@@ -48,7 +52,7 @@ export function replaceSuggestedPages(form) {
 // Explicitly replaces the draft scope, never persists it. Only existing staff can
 // receive a stage in the current API contract; invitations still assign pages only.
 export function singleModuleDraft(form, module, stage, editing) {
-  if (!eligibleLiveApprovalModules(form.role).includes(module)) return form;
+  if (!eligibleLiveApprovalModules(form.role).includes(module) || (!editing && module === "storefrontSettings")) return form;
   if (editing && !APPROVAL_STAGES.includes(stage)) return form;
   return { ...form, permissions: [module], approvalAuthorities: editing ? { [module]: stage } : {} };
 }

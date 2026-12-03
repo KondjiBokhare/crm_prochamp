@@ -26,7 +26,7 @@
 {% if invitation_page.has_previous %}<a href="?incident={{ incident.pk }}&amp;invitations={{ invitation_page.previous_page_number }}">Previous</a>{% endif %} Page {{ invitation_page.number }} of {{ invitation_page.paginator.num_pages }} {% if invitation_page.has_next %}<a href="?incident={{ incident.pk }}&amp;invitations={{ invitation_page.next_page_number }}">Next</a>{% endif %}
 <h2>Existing audit records ({{ audit_page.paginator.count }})</h2>
 <p>Legacy audit descriptions may overlap structured records and do not guarantee a complete previous state. Never use them as an automatic rollback source.</p>
-{% for event in audit_page %}<p>{{ event.created_at }} — staff ID {{ event.entity_id }} — {{ event.description }}</p>{% empty %}<p>No matching audit events.</p>{% endfor %}
+{% for event in audit_page %}<p>{{ event.created_at }} — staff ID {{ event.entity_id }} — {{ event.safe_description }}</p>{% empty %}<p>No matching audit events.</p>{% endfor %}
 {% if audit_page.has_previous %}<a href="?incident={{ incident.pk }}&amp;audit={{ audit_page.previous_page_number }}">Previous</a>{% endif %} Page {{ audit_page.number }} of {{ audit_page.paginator.num_pages }} {% if audit_page.has_next %}<a href="?incident={{ incident.pk }}&amp;audit={{ audit_page.next_page_number }}">Next</a>{% endif %}
 {% endif %}
 {% endblock %}

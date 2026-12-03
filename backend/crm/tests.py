@@ -81,17 +81,7 @@ class AuditLogAPITests(APITestCase):
         self.audit_url = "/api/crm/audit-logs/"
 
     def authenticate(self, user):
-        # Audit view contract fixtures only. Real root JWT access is denied;
-        # accounts.test_root_hardening covers the authentication boundary.
-        if user.is_superuser:
-            self.client.force_authenticate(user=user)
-            return
-        self.client.force_authenticate(user=None)
-        access_token = issue_session_tokens(user)[0]
-
-        self.client.credentials(
-            HTTP_AUTHORIZATION=f"Bearer {access_token}"
-        )
+        self.client.force_authenticate(user=user)
 
     def response_items(self, response):
         # Supports paginated and non-paginated list responses.
@@ -141,47 +131,28 @@ class AuditLogAPITests(APITestCase):
             status.HTTP_401_UNAUTHORIZED,
         )
 
-    def test_organization_admin_cannot_read_audit_logs(self):
+    def test_organization_admin_reads_only_own_tenant(self):
         self.authenticate(self.admin_a)
-
+        for params in ({}, {"organization_id": self.org_b.pk}):
+            response = self.client.get(self.audit_url, params)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual({row["organization_id"] for row in self.response_items(response)}, {self.org_a.pk})
+        self.authenticate(self.admin_b)
         response = self.client.get(self.audit_url)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual({row["organization_id"] for row in self.response_items(response)}, {self.org_b.pk})
 
-        self.assertEqual(
-            response.status_code,
-            status.HTTP_403_FORBIDDEN,
-        )
-
-    def test_superadmin_can_read_logs_across_organizations(self):
+    def test_platform_superuser_cannot_use_tenant_audit_api(self):
         self.authenticate(self.superadmin)
+        self.assertEqual(self.client.get(self.audit_url).status_code, 403)
 
-        response = self.client.get(self.audit_url)
-
-        self.assertEqual(
-            response.status_code,
-            status.HTTP_200_OK,
-        )
-
-        returned_ids = {
-            str(item["entity_id"])
-            for item in self.response_items(response)
-        }
-
-        self.assertIn(str(self.customer.id), returned_ids)
-        self.assertIn("999", returned_ids)
-
-    def test_superadmin_can_filter_logs_by_organization(self):
-        self.authenticate(self.superadmin)
-
-        response = self.client.get(
-            self.audit_url,
-            {"organization_id": self.org_a.pk},
-        )
-
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(
-            {entry["organization_id"] for entry in self.response_items(response)},
-            {self.org_a.pk},
-        )
+    def test_locked_inactive_or_unassigned_admin_denied(self):
+        for attr, value in (("is_active", False), ("security_locked_at", timezone.now()), ("organization_id", None)):
+            old = getattr(self.admin_a, attr)
+            setattr(self.admin_a, attr, value)
+            self.authenticate(self.admin_a)
+            self.assertEqual(self.client.get(self.audit_url).status_code, 403)
+            setattr(self.admin_a, attr, old)
 
     def test_management_cannot_read_audit_logs(self):
         management = User.objects.create_user(
@@ -210,7 +181,7 @@ class AuditLogAPITests(APITestCase):
         )
 
     def test_audit_endpoint_is_read_only(self):
-        self.client.force_authenticate(user=self.superadmin)
+        self.client.force_authenticate(user=self.admin_a)
 
         payload = {
             "action": "CREATE",
@@ -242,7 +213,7 @@ class AuditLogAPITests(APITestCase):
         )
 
     def test_filter_by_action(self):
-        self.authenticate(self.superadmin)
+        self.authenticate(self.admin_a)
 
         response = self.client.get(
             self.audit_url,
@@ -258,7 +229,7 @@ class AuditLogAPITests(APITestCase):
         )
 
     def test_filter_by_entity_type(self):
-        self.authenticate(self.superadmin)
+        self.authenticate(self.admin_a)
 
         response = self.client.get(
             self.audit_url,
@@ -274,7 +245,7 @@ class AuditLogAPITests(APITestCase):
         )
 
     def test_invalid_action_returns_400(self):
-        self.authenticate(self.superadmin)
+        self.authenticate(self.admin_a)
 
         response = self.client.get(
             self.audit_url,
@@ -287,7 +258,7 @@ class AuditLogAPITests(APITestCase):
         )
 
     def test_invalid_date_returns_400(self):
-        self.authenticate(self.superadmin)
+        self.authenticate(self.admin_a)
 
         response = self.client.get(
             self.audit_url,
@@ -300,7 +271,7 @@ class AuditLogAPITests(APITestCase):
         )
 
     def test_start_date_after_end_date_returns_400(self):
-        self.authenticate(self.superadmin)
+        self.authenticate(self.admin_a)
 
         response = self.client.get(
             self.audit_url,
@@ -316,59 +287,54 @@ class AuditLogAPITests(APITestCase):
         )
 
     def test_date_filter_returns_only_matching_logs(self):
-        self.authenticate(self.superadmin)
-
-        today = timezone.localdate().isoformat()
-        yesterday = (
-            timezone.localdate() - timedelta(days=1)
-        ).isoformat()
+        self.authenticate(self.admin_a)
+        now = timezone.now()
+        today = timezone.localdate(now).isoformat()
+        old_log = AuditLog.objects.create(
+            organization=self.org_a,
+            user=self.admin_a,
+            action="CREATE",
+            entity_type="Customer",
+            entity_id="old-date-record",
+            description="Previous day audit event",
+        )
+        AuditLog.objects.filter(pk=old_log.pk).update(
+            created_at=now - timedelta(days=1),
+        )
+        AuditLog.objects.filter(pk__in=[self.log_a.pk, self.log_b.pk]).update(
+            created_at=now,
+        )
 
         response = self.client.get(
             self.audit_url,
-            {
-                "start_date": today,
-                "end_date": today,
-            },
+            {"start_date": today, "end_date": today},
         )
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-
-        # The test fixture's log was created today.
-        self.assertIn(
-            str(self.customer.id),
-            {
-                str(item["entity_id"])
-                for item in self.response_items(response)
-            },
+        self.assertEqual(
+            {str(item["entity_id"]) for item in self.response_items(response)},
+            {str(self.customer.id)},
         )
 
-    def test_assigned_staff_can_only_read_own_audit_logs(self):
-        self.sales_a.crm_permissions = ["auditLogs"]
+    def test_legacy_audit_permission_does_not_grant_staff_access(self):
+        for role in ("SALES", "SUPPORT", "MARKETING", "OPERATIONS", "MANAGEMENT", "ANALYST", "FINANCE", "CUSTOMER"):
+            self.sales_a.role = role
+            self.sales_a.crm_permissions = ["auditLogs"]
+            self.authenticate(self.sales_a)
+            self.assertEqual(self.client.get(self.audit_url).status_code, 403)
+
+    def test_customer_overview_does_not_expose_staff_audit_records(self):
+        self.sales_a.crm_permissions = ["customerDetails"]
         self.sales_a.save(update_fields=["crm_permissions"])
-
         self.authenticate(self.sales_a)
+        account = User.objects.create_user(email=self.customer.email, role="CUSTOMER", organization=self.org_a)
+        AuditLog.objects.create(organization=self.org_a, user=account, action="UPDATE", entity_type="User", entity_id=str(account.pk), description="Customer self-service event")
+        response = self.client.get(f"/api/crm/customers/{self.customer.pk}/profile-overview/")
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertNotIn(self.log_a.description, str(response.data))
+        self.assertIn("Customer self-service event", str(response.data))
 
-        response = self.client.get(
-            self.audit_url,
-            {"organization_id": self.org_b.pk},
-        )
 
-        self.assertEqual(
-            response.status_code,
-            status.HTTP_200_OK,
-            response.data,
-        )
-
-        items = self.response_items(response)
-
-        self.assertTrue(items)
-
-        self.assertEqual(
-            {item["organization_id"] for item in items},
-            {self.org_a.pk},
-        )
-     
-      
 class ProductAccessAPITests(APITestCase):
     """Product reads are public; catalogue writes are restricted to Management."""
 

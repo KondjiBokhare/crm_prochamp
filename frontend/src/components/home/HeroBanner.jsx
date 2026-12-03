@@ -1,3 +1,4 @@
+import { safeInternalPath, safeBannerImage } from "../../utils/safeDisplayUrl";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import {   ChevronLeft, ChevronRight,   ShieldCheck, Truck, Headphones } from "lucide-react";
@@ -56,16 +57,17 @@ function shadeHex(hex, factor = 0.58) {
 function getBannerVisual(banner) {
   const rawBaseColor = isHexColor(banner.backgroundColor) ? banner.backgroundColor : "#151914";
   const backgroundIsLight = relativeLuminance(rawBaseColor) > 0.72;
-  const background = banner.imageUrl
-    ? `linear-gradient(90deg, rgba(9, 16, 30, .78) 0%, rgba(9, 16, 30, .48) 52%, rgba(9, 16, 30, .12) 100%), url("${banner.imageUrl}") center / cover no-repeat`
+  const imageUrl = safeBannerImage(banner.imageUrl);
+  const background = imageUrl
+    ? `linear-gradient(90deg, rgba(9, 16, 30, .78) 0%, rgba(9, 16, 30, .48) 52%, rgba(9, 16, 30, .12) 100%), url("${imageUrl}") center / cover no-repeat`
     : `linear-gradient(120deg, ${shadeHex(rawBaseColor, 0.72)} 0%, ${rawBaseColor} 58%, ${shadeHex(rawBaseColor, 0.52)} 100%)`;
   const suppliedTextColor = isHexColor(banner.textColor) ? banner.textColor : "#ffffff";
-  const textColor = !banner.imageUrl && backgroundIsLight
+  const textColor = !imageUrl && backgroundIsLight
     ? "#171b15"
     : contrastRatio(suppliedTextColor, "#151914") < 4.2
       ? "#ffffff"
       : suppliedTextColor;
-  return { background, textColor, backgroundIsLight };
+  return { background, textColor, backgroundIsLight, imageUrl };
 }
 
 function formatPrice(price) {
@@ -141,9 +143,15 @@ function HeroBanner({ benefits = [] }) {
     return () => window.clearInterval(timer);
   }, [banners.length]);
 
-  useEffect(() => {
+  // Reset only when the slide count changes, before a stale track is painted.
+  const [previousProductCount, setPreviousProductCount] = useState(featuredProducts.length);
+  if (previousProductCount !== featuredProducts.length) {
+    setPreviousProductCount(featuredProducts.length);
     setCurrentProductIndex(0);
     setProductTransitionEnabled(true);
+  }
+
+  useEffect(() => {
     if (featuredProducts.length < 2) return undefined;
     const timer = window.setInterval(() => {
       setCurrentProductIndex((index) => (index >= featuredProducts.length ? 0 : index + 1));
@@ -205,15 +213,14 @@ function HeroBanner({ benefits = [] }) {
           {bannerSlides.map((item, index) => {
             const visual = getBannerVisual(item);
             const activeIndex = index % banners.length;
-            const targetUrl = String(item.targetUrl || "/products");
-            const isExternal = /^https?:\/\//i.test(targetUrl);
+            const targetUrl = safeInternalPath(item.targetUrl) || "/products";
             const title = safeText(item.title, DEFAULT_HERO_TITLE);
             const subtitle = safeText(item.subtitle, DEFAULT_HERO_SUBTITLE);
             const buttonText = safeText(item.buttonText, "Shop Now");
             return (
               <article
                 key={`${item.id ?? item.name ?? "banner"}-${index}`}
-                className={`home-hero-slide${item.imageUrl ? " has-image" : " color-only"}${visual.backgroundIsLight && !item.imageUrl ? " is-light" : ""}`}
+                className={`home-hero-slide${visual.imageUrl ? " has-image" : " color-only"}${visual.backgroundIsLight && !visual.imageUrl ? " is-light" : ""}`}
                 style={{ background: visual.background, color: visual.textColor }}
                 aria-label={title}
                 aria-hidden={activeIndex !== activeBannerIndex}
@@ -222,15 +229,9 @@ function HeroBanner({ benefits = [] }) {
                   {item.eyebrow && !isPlaceholder(item.eyebrow) && <span className="home-hero-eyebrow">{item.eyebrow}</span>}
                   <h1>{title}</h1>
                   <p>{subtitle}</p>
-                  {isExternal ? (
-                    <a className="home-hero-cta" href={targetUrl} target="_blank" rel="noreferrer" onClick={() => handleBannerClick(item)}>
-                      {buttonText}<span aria-hidden="true">↗</span>
-                    </a>
-                  ) : (
-                    <Link className="home-hero-cta" to={targetUrl} onClick={() => handleBannerClick(item)}>
-                      {buttonText}<span aria-hidden="true">↗</span>
-                    </Link>
-                  )}
+                  <Link className="home-hero-cta" to={targetUrl} onClick={() => handleBannerClick(item)}>
+                    {buttonText}<span aria-hidden="true">↗</span>
+                  </Link>
                 </div>
                 {benefits.length > 0 && activeIndex === activeBannerIndex && (
                   <div className="home-hero-benefits">

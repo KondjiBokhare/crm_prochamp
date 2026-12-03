@@ -1,9 +1,14 @@
-import { useEffect, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Image as ImageIcon, Save, Settings2, Trash2 } from "lucide-react";
-import { DEFAULT_FOOTER_LINKS, getSiteSettings, loadSiteSettings, saveSiteSettings, siteSettingsApiMode, useCategories } from "../../services/siteSettingsService";
+import { DEFAULT_FOOTER_LINKS, mergePublishedSettings, siteSettingsApiMode, useCategories } from "../../services/siteSettingsService";
 import { useAuth } from "../../context/AuthContext";
 import { compressProductImage, formatImageBytes } from "../../utils/productImageUtils";
 import { PageHeader, SectionCard } from "../../components/crm/CrmUI";
+import { useApprovalResource } from "../../hooks/useApprovalResource";
+import { createWriteRequestIdentity } from "../../services/writeRequestIdentity";
+import { settingsSnapshot, settingsPayload, settingsChanges, submitSettings, safeRasterLogo } from "../../services/storefrontSettingsApproval";
+import StorefrontSettingsApprovals, { SettingsComparison } from "../../components/crm/StorefrontSettingsApprovals";
+import "../../styles/storefront-settings-approval.css";
 
 const textFields = [
   ["brand.name", "Store / company name", "TechGear"],
@@ -41,46 +46,50 @@ function updateRow(rows, index, key, value) {
   return rows.map((row, rowIndex) => rowIndex === index ? { ...row, [key]: value } : row);
 }
 
-function StorefrontSettings() {
-  const [draft, setDraft] = useState(() => getSiteSettings());
-  const { authenticatedRequest } = useAuth();
+function SettingsEditor({ snapshot, initial, request, canPropose, onSubmitted }) {
+  const [draft, setDraft] = useState(initial);
   const categories = useCategories();
   const [logoBusy, setLogoBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-
-  useEffect(() => {
-    let active = true;
-    loadSiteSettings(authenticatedRequest).then((value) => { if (active) setDraft(value); }).catch((loadError) => {
-      if (active) setError(loadError.message || "Could not load saved storefront settings.");
-    });
-    return () => { active = false; };
-  }, [authenticatedRequest]);
+  const [reason, setReason] = useState("");
+  const [otp, setOtp] = useState("");
+  const [busy, setBusy] = useState(false);
+  const identity = useRef(null), inFlight = useRef(false);
+  if (identity.current === null) identity.current = createWriteRequestIdentity();
+  const changed = useMemo(() => settingsChanges(initial, draft).length > 0, [initial, draft]);
+  const ready = canPropose && changed && !logoBusy && !busy && reason.trim().length >= 10 && /^\d{6}$/.test(otp);
 
   const change = (path, value) => setDraft((current) => setPath(current, path, value));
 
   async function handleLogo(event) {
     const file = event.target.files?.[0];
     event.target.value = "";
-    if (!file) return;
+    if (!file || !canPropose || busy) return;
     setLogoBusy(true); setError(""); setNotice("");
     try {
       const logoImage = await compressProductImage(file);
       setDraft((current) => setPath(current, "brand.logoImage", logoImage));
-      setNotice(`Logo prepared (${formatImageBytes(logoImage)} compressed). Save settings to publish it.`);
+      setNotice(`Logo prepared (${formatImageBytes(logoImage)} compressed). Submit a proposal to request publication.`);
     } catch (err) {
       setError(err.message || "Could not process logo image.");
     } finally { setLogoBusy(false); }
   }
 
   async function save(event) {
-    event.preventDefault(); setError(""); setNotice("");
+    event.preventDefault();
+    if (!ready || inFlight.current) return;
+    inFlight.current = true; setBusy(true); setError(""); setNotice("");
     try {
       if (!String(draft.brand.name || "").trim()) throw new Error("Store name is required.");
       if (draft.contact.email && !/^\S+@\S+\.\S+$/.test(draft.contact.email)) throw new Error("Enter a valid support email address.");
-      await saveSiteSettings(draft, authenticatedRequest);
-      setNotice("Storefront settings saved to Django. Refresh the customer website to verify the changes.");
-    } catch (err) { setError(err.message || "Could not save store settings."); }
+      const payload = settingsPayload(snapshot, draft);
+      const key = identity.current.keyFor("publish", [payload, reason.trim()]);
+      const row = await submitSettings(request, payload, reason, otp, key);
+      identity.current.clear();
+      onSubmitted(row);
+    } catch (err) { setError(err.message || "Could not submit settings proposal."); }
+    finally { setOtp(""); setBusy(false); inFlight.current = false; }
   }
 
   function updatePurpose(index, key, value) {
@@ -91,21 +100,20 @@ function StorefrontSettings() {
   }
 
   return (
-    <div className="crm-page">
-      <PageHeader title="Storefront Settings" description="Manage the company logo, brand identity, homepage sections, contact details and reusable marketing content." action={<span className="crm-category-header-icon"><Settings2 size={19}/> Website controls</span>} />
-      {siteSettingsApiMode ? <div className="crm-demo-notice">API mode · settings are stored in Django for this organization. The logo is currently embedded in the settings JSON; a production deployment should use dedicated media storage.</div> : <div className="crm-demo-notice">Demo mode · these changes are stored in this browser. Backend persistence and media storage will be connected later.</div>}
+    <div className="sf-settings-editor">
       {notice && <div className="crm-success-banner" role="status">{notice}</div>}
       {error && <div className="crm-error-banner" role="alert">{error}</div>}
       <form className="crm-form crm-storefront-settings-form" onSubmit={save}>
+        <fieldset className="sf-editor-fieldset" disabled={!canPropose || busy}>
         <SectionCard title="Store identity" subtitle="The logo and text here are reused by the storefront header, checkout and footer.">
           <div className="crm-store-identity-preview">
-            {draft.brand.logoImage ? <img src={draft.brand.logoImage} alt="Current store logo"/> : <span>{draft.brand.logoMark || "TG"}</span>}
+            {safeRasterLogo(draft.brand.logoImage) ? <img src={draft.brand.logoImage} alt="Current store logo"/> : <span>{draft.brand.logoMark || "TG"}</span>}
             <div><strong>{draft.brand.name || "Your store"}</strong><small>{draft.brand.tagline}</small></div>
           </div>
           <div className="crm-store-logo-upload">
             <label className="crm-image-upload-button"><ImageIcon size={16}/><span>{logoBusy ? "Optimizing logo…" : "Upload logo image"}<input type="file" accept="image/jpeg,image/png,image/webp" disabled={logoBusy} onChange={handleLogo}/></span></label>
             {draft.brand.logoImage && <button className="crm-button crm-button-secondary crm-button-small" type="button" onClick={() => change("brand.logoImage", "")}><Trash2 size={13}/> Remove logo</button>}
-            <small>JPG, PNG or WebP. The image is compressed in your browser before it is saved with the storefront settings.</small>
+            <small>JPG, PNG or WebP. Compressed in your browser; the new image is not published until final approval.</small>
           </div>
           <div className="crm-form-grid">
             {textFields.slice(0, 6).map(([path, label, placeholder]) => <label className="crm-form-field" key={path}><span>{label}</span><input value={readPath(draft, path) || ""} maxLength={path === "brand.name" ? 70 : 160} onChange={(event) => change(path, event.target.value)} placeholder={placeholder}/></label>)}
@@ -149,7 +157,7 @@ function StorefrontSettings() {
               <label className="crm-form-field"><span>Icon key</span><select value={item.icon || "package"} onChange={(event) => updatePurpose(index, "icon", event.target.value)}>{["gamepad", "briefcase", "video", "education", "tv", "package"].map((icon) => <option key={icon}>{icon}</option>)}</select></label>
               <button className="crm-button crm-button-secondary crm-button-small" type="button" onClick={() => change("homepage.purposes", draft.homepage.purposes.filter((_, rowIndex) => rowIndex !== index))}><Trash2 size={13}/> Remove card</button>
             </div>)}
-            <button className="crm-button crm-button-secondary" type="button" onClick={() => change("homepage.purposes", [...draft.homepage.purposes, { id: `purpose-${Date.now()}`, title: "New purpose", description: "Describe who this is for", category: "Laptops", icon: "package" }])}>Add purpose card</button>
+            <button className="crm-button crm-button-secondary" type="button" onClick={() => change("homepage.purposes", [...draft.homepage.purposes, { id: `purpose-${globalThis.crypto.randomUUID()}`, title: "New purpose", description: "Describe who this is for", category: "Laptops", icon: "package" }])}>Add purpose card</button>
           </div>
         </SectionCard>
 
@@ -161,7 +169,7 @@ function StorefrontSettings() {
               <label className="crm-form-field"><span>Icon key</span><select value={item.icon || "package"} onChange={(event) => updateBenefit(index, "icon", event.target.value)}>{["shield", "truck", "credit-card", "return", "support", "package"].map((icon) => <option key={icon}>{icon}</option>)}</select></label>
               <button className="crm-button crm-button-secondary crm-button-small" type="button" onClick={() => change("homepage.benefits", draft.homepage.benefits.filter((_, rowIndex) => rowIndex !== index))}><Trash2 size={13}/> Remove benefit</button>
             </div>)}
-            <button className="crm-button crm-button-secondary" type="button" onClick={() => change("homepage.benefits", [...draft.homepage.benefits, { id: `benefit-${Date.now()}`, title: "New benefit", description: "Describe the store benefit", icon: "package" }])}>Add benefit</button>
+            <button className="crm-button crm-button-secondary" type="button" onClick={() => change("homepage.benefits", [...draft.homepage.benefits, { id: `benefit-${globalThis.crypto.randomUUID()}`, title: "New benefit", description: "Describe the store benefit", icon: "package" }])}>Add benefit</button>
           </div>
         </SectionCard>
 
@@ -192,10 +200,47 @@ function StorefrontSettings() {
           </div>
         </SectionCard>
 
-        <div className="crm-form-actions"><button className="crm-button crm-button-primary" type="submit"><Save size={15}/> Save storefront settings</button></div>
+        </fieldset>
+        {canPropose && <SectionCard title="Review draft and request publication" subtitle="Changes become visible only after independent review and final approval.">
+          <div className="sf-approval-body">
+            <SettingsComparison before={snapshot.settings} after={draft}/>
+            <label className="crm-form-field">Reason / evidence<textarea required minLength={10} maxLength={500} rows={3} disabled={busy} value={reason} onChange={e=>setReason(e.target.value)}/></label>
+            <label className="crm-form-field">Fresh authenticator code<input required type="password" inputMode="numeric" autoComplete="one-time-code" maxLength={6} disabled={busy} value={otp} onChange={e=>setOtp(e.target.value.replace(/\D/g,''))}/></label>
+            {!changed?<small>Change at least one published setting.</small>:reason.trim().length<10?<small>Enter a reason of at least 10 characters.</small>:otp.length!==6?<small>Enter the six-digit authenticator code.</small>:logoBusy?<small>Wait for logo compression to finish.</small>:null}
+            <div className="crm-form-actions"><button className="crm-button crm-button-primary" type="submit" disabled={!ready}><Save size={15}/>{busy?"Submitting…":"Submit for review"}</button></div>
+          </div>
+        </SectionCard>}
       </form>
     </div>
   );
 }
 
-export default StorefrontSettings;
+function SettingsWorkspace({request}) {
+  const [tab,setTab]=useState('published'), [reload,setReload]=useState(0), [notice,setNotice]=useState('');
+  const key=useMemo(()=>({enabled:true,args:[request],scope:[request,reload]}),[request,reload]);
+  const {data:snapshot,error}=useApprovalResource(settingsSnapshot,key);
+  const editor=useMemo(()=>{if(!snapshot)return null;try{return {initial:mergePublishedSettings(snapshot.settings)}}catch(err){return {error:err.message||'Existing settings need migration.'}}},[snapshot]);
+  const canPropose=snapshot?.enabled===true&&snapshot.stage==='MAKER'&&siteSettingsApiMode;
+  const canDecide=snapshot?.enabled===true&&!!snapshot.stage&&siteSettingsApiMode;
+  return <div className="crm-page sf-settings-page">
+    <PageHeader title="Storefront Settings" description="Brand identity, homepage sections, contact information and footer links. Only approved settings are published." action={<button className="crm-button crm-button-secondary" onClick={()=>{setTab('published');setNotice('');setReload(v=>v+1);}}><Settings2 size={16}/> Refresh published</button>}/>
+    {error&&<div className="crm-error-banner" role="alert">{error}</div>}
+    {notice&&<div className="crm-success-banner" role="status">{notice}</div>}
+    {!snapshot&&!error&&<p>Loading settings and authority…</p>}
+    {snapshot&&<>
+      <div className="sf-approval-tabs">
+        <button className="crm-button crm-button-secondary" aria-pressed={tab==='published'} onClick={()=>setTab('published')}>Published settings</button>
+        {canPropose&&<button className="crm-button crm-button-secondary" aria-pressed={tab==='draft'} onClick={()=>setTab('draft')}>Prepare proposal</button>}
+        {canDecide&&<button className="crm-button crm-button-secondary" aria-pressed={tab==='approvals'} onClick={()=>setTab('approvals')}>Approvals · {snapshot.stage}</button>}
+        <button className="crm-button crm-button-secondary" aria-pressed={tab==='history'} onClick={()=>setTab('history')}>Publication history</button>
+      </div>
+      {!siteSettingsApiMode&&<div className="crm-error-banner">Storefront settings require Django API mode. Set VITE_CRM_STOREFRONT_SETTINGS_MODE=api and restart Vite.</div>}
+      {!snapshot.enabled&&<div className="crm-error-banner">Publication policy is unavailable. Settings are read-only.</div>}
+      {tab==='approvals'&&canDecide?<StorefrontSettingsApprovals stage={snapshot.stage} request={request} onPublished={()=>{setNotice('Settings published. Refresh the customer storefront to verify the changes.');setTab('published');setReload(v=>v+1);}}/>:tab==='history'?<StorefrontSettingsApprovals key="history" request={request} history/>:editor?.error?<div className="crm-error-banner" role="alert">{editor.error}</div>:<SettingsEditor initial={editor.initial} key={`${reload}:${tab}:${snapshot.fingerprint}`} snapshot={snapshot} request={request} canPropose={tab==='draft'&&canPropose} onSubmitted={row=>{setNotice(`Proposal #${row.id} submitted for independent review. No settings published.`);setTab('approvals');}}/>}
+    </>}
+  </div>;
+}
+export default function StorefrontSettings() {
+  const {user,authenticatedRequest}=useAuth();
+  return <SettingsWorkspace key={`${user?.id}:${user?.organizationId}:${user?.email}`} request={authenticatedRequest}/>;
+}

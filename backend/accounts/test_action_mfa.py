@@ -59,6 +59,20 @@ class ActionMfaTests(APITestCase):
         self.staff.refresh_from_db()
         self.assertEqual(self.staff.approval_authorities, {})
 
+    def test_invalid_action_mfa_records_security_signal(self):
+        from unittest.mock import patch
+        from crm.models import StaffSecurityEvent
+        from crm.security_alerts import recent_alerts
+        now = timezone.now()
+        with patch('crm.security_alerts.timezone.now', return_value=now):
+            self.assertEqual(self.submit().status_code, 403)
+            self.assertFalse(StaffSecurityEvent.objects.exists())
+            for _ in range(3):
+                self.assertEqual(self.submit('not-a-code').status_code, 403)
+            row = StaffSecurityEvent.objects.get(organization=self.org, actor_id=self.admin.pk)
+            self.assertEqual((row.kind, row.event_count), ('ACTION_MFA_INVALID', 3))
+            self.assertEqual(recent_alerts(self.org.pk)['results'][0]['severity'], 'HIGH')
+
     def test_invitation_requires_fresh_code(self):
         data = {'name':'New Staff', 'email':'new@example.com', 'role':'OPERATIONS', 'permissions':['products']}
         url = '/api/auth/staff-invitations/'

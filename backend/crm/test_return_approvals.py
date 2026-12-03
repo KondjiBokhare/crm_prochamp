@@ -603,3 +603,79 @@ class ReturnApprovalTests(CheckoutFixtures, APITestCase):
         with patch('crm.razorpay_service.gateway',side_effect=[self.return_payment_remote(),remote,remote]):
             self.assertFalse(process_refund(row.pk))
         row.refresh_from_db();self.assertEqual(row.state,'PENDING');self.assertEqual(Return.objects.get().status,'REFUND_PENDING')
+
+    def test_recovery_default_never_posts_for_legacy_claim(self):
+        from .razorpay_refunds import recover_existing
+        from .models import RazorpayRefund
+        row=self.returned_refund_authorized()
+        RazorpayRefund.objects.filter(pk=row.pk).update(state='CREATING',next_attempt_at=timezone.now())
+        with patch('crm.razorpay_service.gateway',return_value={'count':0,'items':[]}) as calls:
+            self.assertEqual(recover_existing(row.pk),'REMOTE_NOT_FOUND_NO_RETRY')
+            self.assertEqual(calls.call_count,1)
+            self.assertEqual(calls.call_args.args[0],'GET')
+        row.refresh_from_db();self.assertEqual(row.idempotency_key,'')
+        self.assertEqual(row.state,'CREATING')
+
+    def test_legacy_retry_requires_confirmation_and_keeps_original_body(self):
+        from .razorpay_refunds import recover_existing
+        from .models import RazorpayRefund
+        from .checkout_service import CheckoutConflict
+        row=self.returned_refund_authorized();remote=self.return_refund_remote(row)
+        RazorpayRefund.objects.filter(pk=row.pk).update(state='CREATING',next_attempt_at=timezone.now())
+        empty={'count':0,'items':[]}
+        with patch('crm.razorpay_service.gateway',return_value=empty) as calls:
+            with self.assertRaises(CheckoutConflict):recover_existing(row.pk,retry=True)
+            self.assertEqual(calls.call_count,1)
+        with patch('crm.razorpay_service.gateway',side_effect=[empty,self.return_payment_remote(),remote,remote,self.return_payment_remote(True)]) as calls:
+            self.assertEqual(recover_existing(row.pk,retry=True,allow_legacy=True),'PROCESSED')
+            post=calls.call_args_list[2]
+            self.assertEqual(post.args,('POST',f'payments/{self.attempt.gateway_payment_id}/refund',{'amount':row.amount,'speed':'normal','receipt':row.receipt}))
+        row.refresh_from_db();self.assertEqual(post.kwargs['refund_idempotency'],row.idempotency_key)
+        self.assertEqual(row.recovery_attempts,1);self.assertEqual(Return.objects.get().status,'CLOSED')
+
+    def test_recovery_reuses_key_after_timeout_and_never_automatically_posts(self):
+        from .razorpay_refunds import recover_existing,process_refund
+        from .razorpay_service import GatewayUnavailable
+        from .models import RazorpayRefund
+        row=self.returned_refund_authorized();empty={'count':0,'items':[]}
+        with patch('crm.razorpay_service.gateway',side_effect=[self.return_payment_remote(),GatewayUnavailable('NETWORK_TIMEOUT')]) as calls:
+            self.assertFalse(process_refund(row.pk));first=calls.call_args_list[1]
+        row.refresh_from_db();self.assertEqual(row.last_diagnostic,'NETWORK_TIMEOUT');self.assertTrue(row.idempotency_key)
+        RazorpayRefund.objects.filter(pk=row.pk).update(next_attempt_at=timezone.now())
+        with patch('crm.razorpay_service.gateway',return_value=empty) as calls:
+            self.assertFalse(process_refund(row.pk));self.assertEqual(calls.call_args.args[0],'GET')
+        RazorpayRefund.objects.filter(pk=row.pk).update(next_attempt_at=timezone.now())
+        with patch('crm.razorpay_service.gateway',side_effect=[empty,self.return_payment_remote(),GatewayUnavailable('HTTP_409')]) as calls:
+            self.assertEqual(recover_existing(row.pk,retry=True),'CREATING');second=calls.call_args_list[2]
+        self.assertEqual(first,second)
+        row.refresh_from_db();self.assertEqual(row.recovery_attempts,1);self.assertEqual(row.last_diagnostic,'HTTP_409')
+
+    def test_signed_refund_event_requires_authenticated_evidence_and_is_idempotent(self):
+        import hashlib,hmac,json
+        from .models import RazorpayRefund,RazorpayWebhookReceipt
+        from .razorpay_reconciliation import process_receipt
+        row=self.returned_refund_authorized();remote=self.return_refund_remote(row)
+        RazorpayRefund.objects.filter(pk=row.pk).update(state='CREATING')
+        secret='independent-test-webhook-secret-123456789'
+        body=json.dumps({'event':'refund.processed','payload':{'refund':{'entity':{**remote,'amount':1}}}}).encode()
+        signature=hmac.new(secret.encode(),body,hashlib.sha256).hexdigest()
+        with override_settings(RAZORPAY_WEBHOOK_ENABLED=True,RAZORPAY_WEBHOOK_SECRET=secret):
+            with patch('crm.razorpay_service.gateway') as calls:
+                for event_id in ('evt_refund','evt_replay'):
+                    result=APIClient(enforce_csrf_checks=True).post('/api/payments/razorpay/webhook/',body,content_type='application/json',HTTP_X_RAZORPAY_SIGNATURE=signature,HTTP_X_RAZORPAY_EVENT_ID=event_id)
+                    self.assertEqual(result.status_code,200)
+                calls.assert_not_called()
+            event=RazorpayWebhookReceipt.objects.get();self.assertEqual(event.gateway_refund_id,remote['id'])
+            with patch('crm.razorpay_service.gateway',side_effect=[{'count':1,'items':[remote]},remote,self.return_payment_remote(True)]) as calls:
+                self.assertTrue(process_receipt(event.pk));self.assertFalse(process_receipt(event.pk))
+                self.assertTrue(all(c.args[0]=='GET' for c in calls.call_args_list))
+        row.refresh_from_db();self.assertEqual(row.state,'PROCESSED');self.assertEqual(Return.objects.get().status,'CLOSED')
+
+    def test_refund_webhook_cannot_create_queued_refund(self):
+        from .models import RazorpayWebhookReceipt
+        from .razorpay_reconciliation import process_receipt
+        row=self.returned_refund_authorized()
+        event=RazorpayWebhookReceipt.objects.create(event_id='evt_queued',body_digest='1'*64,key_id=row.attempt.key_id,event_type='refund.created',gateway_payment_id=row.attempt.gateway_payment_id,gateway_refund_id='rfnd_fixture',gateway_order_id='')
+        with patch('crm.razorpay_service.gateway') as calls:
+            self.assertFalse(process_receipt(event.pk));calls.assert_not_called()
+        row.refresh_from_db();self.assertEqual(row.state,'QUEUED')

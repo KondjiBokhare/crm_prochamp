@@ -1,4 +1,4 @@
-// Phase 26 CRM APIs: inventory movements, discount coupon administration, and abandoned carts.
+// CRM APIs: inventory movements, discount coupon administration, and abandoned carts.
 function requireStaffRequest(authenticatedRequest, label) {
   if (typeof authenticatedRequest !== "function") {
     throw new Error(`${label} requires an authenticated Django staff session. Please sign in to CRM again.`);

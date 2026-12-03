@@ -8,6 +8,7 @@ from django.utils import timezone
 
 
 ACCESS_TOKEN_LIFETIME = timedelta(minutes=30)
+STAFF_ACCESS_TOKEN_LIFETIME = timedelta(minutes=10)
 REFRESH_TOKEN_LIFETIME = timedelta(days=7)
 
 
@@ -50,7 +51,8 @@ def create_token(user, token_type, lifetime, session=None):
     )
 
 def create_access_token(user, session=None):
-    return create_token(user, "access", ACCESS_TOKEN_LIFETIME, session)
+    lifetime = ACCESS_TOKEN_LIFETIME if user.role == "CUSTOMER" else STAFF_ACCESS_TOKEN_LIFETIME
+    return create_token(user, "access", lifetime, session)
 
 
 def create_refresh_token(user, session=None):

@@ -95,7 +95,7 @@ export async function createStorefrontOrder(input, authenticatedRequest) {
   if (body.payment_method !== 'Cash on Delivery') {
     if (order.backendStatus === 'PENDING' && order.paymentStatus === 'Unpaid — Razorpay test reservation') {
       try { order = mapStorefrontOrder(await completeTestPayment(order.id, request)); }
-      catch (error) { throw new Error(`${error.message} Order ${order.id}: resume from My Orders, not a new checkout.`); }
+      catch (error) { throw new Error(`${error.message} Order ${order.id}: resume from My Orders, not a new checkout.`, { cause: error }); }
     }
     if (order.backendStatus !== 'CONFIRMED' || order.paymentStatus !== 'Paid — Razorpay Test Mode') throw new Error(`Payment not confirmed for ${order.id}. Check My Orders.`);
   }

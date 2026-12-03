@@ -31,6 +31,7 @@ from .serializers import (
     StaffUserSerializer,
     UserSerializer,
 )
+from .browser_refresh import cookie_auth_endpoint, refresh_from_request
 from .token_service import (
     TokenError,
     REFRESH_TOKEN_LIFETIME,
@@ -430,7 +431,7 @@ class StaffUserDetailView(generics.RetrieveUpdateAPIView):
             if target.role not in ORDINARY_ROLES or target.is_staff or target.is_superuser:
                 raise PermissionDenied('Only ordinary staff access may be edited.')
             pages = serializer.validated_data.get("crm_permissions", target.crm_permissions)
-            if "userManagement" in pages or "storefrontSettings" in pages:
+            if "userManagement" in pages:
                 raise ValidationError({"permissions": "Staff cannot be granted administrative access."})
             from .incident_investigation import access_snapshot
             from .models import StaffAccessChange
@@ -455,6 +456,9 @@ class StaffUserDetailView(generics.RetrieveUpdateAPIView):
 
             if user.organization_id:
                 current_access = access_snapshot(user)
+                if current_access != previous_access or previous_quota != user.action_quota_limit:
+                    from .temporary_admin import revoke_sessions
+                    revoke_sessions(user, timezone.now())
                 if current_access != previous_access:
                     StaffAccessChange.objects.create(organization_id=user.organization_id,
                         actor_id=actor.pk, target_id=user.pk, before=previous_access, after=current_access)
@@ -476,6 +480,7 @@ class StaffUserDetailView(generics.RetrieveUpdateAPIView):
 @permission_classes([AllowAny])
 @authentication_classes([])
 @throttle_classes([ScopedRateThrottle])
+@cookie_auth_endpoint("login")
 def custom_login(request):
     """
     Authenticate using email and password.
@@ -561,9 +566,10 @@ custom_login.cls.throttle_scope = "auth-login"
 @permission_classes([AllowAny])
 @authentication_classes([])
 @throttle_classes([ScopedRateThrottle])
+@cookie_auth_endpoint("refresh")
 def custom_refresh(request):
     """Validate and rotate a refresh token."""
-    raw_token = request.data.get("refresh")
+    raw_token = refresh_from_request(request)
 
     if not isinstance(raw_token, str) or not raw_token:
         return Response(
@@ -581,34 +587,32 @@ def custom_refresh(request):
         )
 
     with transaction.atomic():
+        # Use the same user -> session lock order as administrative revocation.
+        # A rotated token remains evidence of replay until its signed expiry.
         try:
+            user = User.objects.select_for_update().get(pk=user_id)
             session = AuthSession.objects.select_for_update().get(
-                pk=session_id, user_id=user_id, revoked_at__isnull=True,
+                pk=session_id, user=user, revoked_at__isnull=True,
                 expires_at__gt=timezone.now(),
             )
-            stored_token = (
-                RefreshToken.objects
-                .select_for_update()
-                .get(
-                    user_id=user_id,
-                    session=session,
-                    jti=token_jti,
-                    revoked_at__isnull=True,
-                    expires_at__gt=timezone.now(),
-                )
+            stored_token = RefreshToken.objects.select_for_update().get(
+                user=user, session=session, jti=token_jti,
+                expires_at__gt=timezone.now(),
             )
+        except (User.DoesNotExist, AuthSession.DoesNotExist, RefreshToken.DoesNotExist, ValueError):
+            return Response({"detail": "Refresh token is invalid, expired, or revoked."},
+                            status=status.HTTP_401_UNAUTHORIZED)
 
-        except (AuthSession.DoesNotExist, RefreshToken.DoesNotExist, ValueError):
-            return Response(
-                {
-                    "detail": (
-                        "Refresh token is invalid, expired, or revoked."
-                    )
-                },
-                status=status.HTTP_401_UNAUTHORIZED,
-            )
-
-        user = stored_token.user
+        if stored_token.revoked_at is not None:
+            now = timezone.now()
+            session.revoked_at = now
+            session.save(update_fields=["revoked_at"])
+            RefreshToken.objects.filter(session=session, revoked_at__isnull=True).update(revoked_at=now)
+            from crm.security_alerts import record_staff_event
+            # Telemetry is independent of the revocation transaction.
+            transaction.on_commit(lambda: record_staff_event(user, 'REFRESH_TOKEN_REUSE'), robust=True)
+            return Response({"detail": "Session revoked. Please sign in again.", "code": "session_revoked"},
+                            status=status.HTTP_401_UNAUTHORIZED)
 
         if user.is_superuser or user.role in (User.Role.PLATFORM_ADMIN, User.Role.PLATFORM_SECURITY_OFFICER):
             return Response({"detail": "Invalid refresh token."}, status=status.HTTP_401_UNAUTHORIZED)
@@ -649,9 +653,10 @@ custom_refresh.cls.throttle_scope = "auth-login"
 @api_view(["POST"])
 @permission_classes([AllowAny])
 @authentication_classes([])
+@cookie_auth_endpoint("logout")
 def custom_logout(request):
     """Revoke the entire session and all of its refresh tokens."""
-    raw_token = request.data.get("refresh")
+    raw_token = refresh_from_request(request)
 
     if not isinstance(raw_token, str) or not raw_token:
         return Response(

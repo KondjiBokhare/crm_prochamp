@@ -8,7 +8,7 @@ test('every recommendation is an actual non-admin page; unknown and privileged r
     const pages = recommendedPages(role);
     assert.ok(pages.length);
     assert.equal(new Set(pages).size, pages.length);
-    assert.ok(pages.every(p => Object.hasOwn(PAGE_PERMISSION_REGISTRY,p) && !['userManagement','storefrontSettings'].includes(p)));
+    assert.ok(pages.every(p => Object.hasOwn(PAGE_PERMISSION_REGISTRY,p) && !['userManagement','storefrontSettings','auditLogs'].includes(p)));
   }
   for (const role of ['ADMIN','CUSTOMER','ROOT_SUPERUSER','PLATFORM_ADMIN','__proto__','unknown']) assert.deepEqual(recommendedPages(role), []);
 });
@@ -24,7 +24,11 @@ test('replacing pages never grants a stage and removes grants outside the select
   assert.deepEqual(replaceSuggestedPages({role:'OPERATIONS',approvalAuthorities:{}}).approvalAuthorities,{});
 });
 test('category, product, inventory, coupon and order fulfillment and shipment workspaces are implemented', () => {
-  for (const role of ['OPERATIONS','SALES','SUPPORT','MARKETING','FINANCE','ANALYST','MANAGEMENT']) assert.deepEqual(eligibleLiveApprovalModules(role),['categories','products','inventory','coupons','orders','shipments','returns','support','productReviews','campaigns','banners','homepagePromotions']);
+  for (const role of ['OPERATIONS','SALES','SUPPORT','MARKETING','FINANCE','ANALYST','MANAGEMENT']) {
+    const expected=['categories','products','inventory','coupons','orders','shipments','returns','support','productReviews','campaigns','banners','homepagePromotions','communications','storefrontSettings'];
+    expected.splice(9,0,'leads','segments');
+    assert.deepEqual(eligibleLiveApprovalModules(role),expected);
+  }
   for (const role of ['ADMIN','CUSTOMER','PLATFORM_ADMIN','unknown']) assert.deepEqual(eligibleLiveApprovalModules(role),[]); assert.equal(approvalCoverage('coupons'),'Creation, terms and status'); assert.match(approvalCoverage('products'),/Creation, bulk, details, status/);
 });
 test('single-module preset on invite assigns only page access, never approval authority', () => {
@@ -39,4 +43,11 @@ test('single-module existing staff preset requires valid stage and eligible impl
   assert.equal(singleModuleDraft(form,'categories','ADMIN',true),form);
   const marketing={...form,role:'MARKETING'};
   assert.deepEqual(singleModuleDraft(marketing,'products','MAKER',true),{...marketing,permissions:['products'],approvalAuthorities:{products:'MAKER'}});
+});
+
+test('storefront settings permission and stage require an explicit existing staff edit',()=>{
+  const form={role:'MARKETING',permissions:['campaigns'],approvalAuthorities:{}};
+  assert.ok(!recommendedPages('MARKETING').includes('storefrontSettings'));
+  assert.equal(singleModuleDraft(form,'storefrontSettings','MAKER',false),form);
+  assert.deepEqual(singleModuleDraft(form,'storefrontSettings','MAKER',true),{...form,permissions:['storefrontSettings'],approvalAuthorities:{storefrontSettings:'MAKER'}});
 });

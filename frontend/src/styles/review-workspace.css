@@ -1,0 +1,80 @@
+/* Scoped to CRM Product Reviews; use the existing muted workspace palette. */
+.crm-product-reviews { container-type: inline-size; min-width: 0; }
+.crm-product-reviews .review-tabs,
+.crm-product-reviews .review-workspace-toolbar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  padding: 9px; margin-bottom: 14px;
+  border: 1px solid var(--crm-neutral-border, #cbd3dc);
+  background: var(--crm-surface, #f1f3f5); border-radius: 10px;
+}
+.crm-product-reviews .review-tabs button {
+  border: 1px solid transparent; border-radius: 7px; background: transparent;
+  color: #41516a; padding: 9px 14px; min-height: 40px; font: inherit;
+  font-size: 13px; font-weight: 600; cursor: pointer;
+}
+.crm-product-reviews .review-tabs button[aria-pressed="true"],
+.crm-product-reviews .review-queue-item[aria-pressed="true"] {
+  color: #174f9a; background: #e2ebf8; border-color: #a8c3e6;
+}
+.crm-product-reviews .review-workspace-toolbar { justify-content: space-between; padding: 11px 14px; }
+.crm-product-reviews .review-workspace-toolbar > div { display: flex; gap: 9px; align-items: center; flex-wrap: wrap; }
+.crm-product-reviews .review-workspace-toolbar strong { font-size: 13px; color: #26364d; }
+.crm-product-reviews .review-stage, .crm-product-reviews .review-count { display: inline-flex; align-items: center; white-space: nowrap; font-size: 11px; font-weight: 650; border: 1px solid var(--crm-neutral-border, #cbd3dc); background: var(--crm-inset-surface, #e7ecf0); padding: 4px 8px; border-radius: 6px; color: #41516a; }
+.crm-product-reviews .review-workspace-columns { display: grid; grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr); gap: 16px; align-items: start; }
+.crm-product-reviews .review-column { min-width: 0; display: grid; gap: 16px; }
+.crm-product-reviews .review-panel { margin: 0; min-width: 0; }
+.crm-product-reviews .review-panel .crm-card-header { padding: 13px 16px; flex-wrap: wrap; }
+.crm-product-reviews .review-panel .crm-card-header h2 { font-size: 14px; }
+.crm-product-reviews .review-panel-body { display: grid; min-width: 0; gap: 12px; padding: 14px 16px; }
+.crm-product-reviews .review-search { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: end; }
+.crm-product-reviews .crm-form-field { font-size: 12px; line-height: 1.45; }
+.crm-product-reviews .crm-form-field :is(input,select,textarea) { min-height: 42px; font-size: 13px; box-sizing: border-box; }
+.crm-product-reviews .crm-form-field textarea { min-height: 84px; }
+.crm-product-reviews .crm-button { gap: 6px; white-space: normal; min-height: 40px; }
+.crm-product-reviews .review-search .crm-button { min-height: 42px; }
+.crm-product-reviews .review-pager { display: flex; justify-content: center; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12px; color: #41516a; }
+.crm-product-reviews .review-pager .crm-button { min-height: 33px; padding-inline: 10px; }
+.crm-product-reviews .review-help, .crm-product-reviews .crm-form-field .review-field-note { color: #526174; font-size: 12px; line-height: 1.55; margin: 0; overflow-wrap: anywhere; }
+.crm-product-reviews .review-queue-list { display: grid; gap: 8px; min-width: 0; }
+.crm-product-reviews .review-queue-item { display: grid; gap: 6px; padding: 11px; width: 100%; min-width: 0; text-align: left; font: inherit; font-size: 12px; color: #41516a; background: var(--crm-field-surface, #f7f8f9); border: 1px solid var(--crm-neutral-border, #cbd3dc); border-radius: 8px; cursor: pointer; overflow-wrap: anywhere; }
+.crm-product-reviews .review-queue-item:disabled { opacity: .6; cursor: not-allowed; }
+.crm-product-reviews .review-queue-heading, .crm-product-reviews .review-evidence-heading { display: flex; align-items: flex-start; flex-wrap: wrap; justify-content: space-between; gap: 7px; min-width: 0; }
+.crm-product-reviews .review-evidence-heading > div { min-width: 0; }
+.crm-product-reviews .review-queue-heading strong { font-size: 13px; color: #26364d; }
+.crm-product-reviews .review-evidence-card, .crm-product-reviews .review-proposal-summary { display: grid; gap: 11px; padding: 14px; min-width: 0; border-radius: 9px; background: var(--crm-inset-surface, #e7ecf0); border: 1px solid var(--crm-neutral-border, #cbd3dc); color: #26364d; overflow-wrap: anywhere; }
+.crm-product-reviews .review-evidence-card h3 { font-size: 16px; line-height: 1.4; margin: 3px 0 0; }
+.crm-product-reviews .review-evidence-card small { color: #526174; font-size: 12px; }
+.crm-product-reviews .review-rating, .crm-product-reviews .review-rating > span, .crm-product-reviews .review-record-rating { display: inline-flex; align-items: center; gap: 4px; }
+.crm-product-reviews .review-rating { gap: 9px; font-size: 13px; }
+.crm-product-reviews .review-star-filled, .crm-product-reviews .review-record-rating svg { color: #9a6b13; }
+.crm-product-reviews .review-star-empty { color: #7b8794; }
+.crm-product-reviews .review-quote { display: grid; gap: 6px; padding: 12px; background: var(--crm-surface, #f1f3f5); border-radius: 7px; }
+.crm-product-reviews .review-quote h4 { font-size: 14px; margin: 0; line-height: 1.5; }
+.crm-product-reviews .review-quote p, .crm-product-reviews .review-proposal-summary p { font-size: 13px; line-height: 1.6; white-space: pre-wrap; margin: 0; }
+.crm-product-reviews .review-purchase { display: flex; gap: 8px; padding: 10px; color: #805514; border: 1px solid #d9c99f; border-radius: 7px; background: #f4eddd; font-size: 12px; }
+.crm-product-reviews .review-purchase-verified { color: #265b47; border-color: #bccfc5; background: #e5eee8; }
+.crm-product-reviews .review-purchase svg, .crm-product-reviews .review-policy-note svg { flex: 0 0 auto; }
+.crm-product-reviews .review-purchase > div { min-width: 0; }
+.crm-product-reviews .review-purchase p { font-size: 12px; line-height: 1.5; margin: 4px 0 0; }
+.crm-product-reviews .review-empty { display: grid; justify-items: center; gap: 8px; padding: 24px 12px; text-align: center; color: #526174; }
+.crm-product-reviews .review-empty strong { color: #26364d; font-size: 14px; }
+.crm-product-reviews .review-empty p { font-size: 12px; line-height: 1.5; margin: 0; max-width: 300px; }
+.crm-product-reviews .review-policy-note { display: flex; gap: 8px; align-items: flex-start; background: var(--crm-inset-surface, #e7ecf0); border-radius: 7px; padding: 10px; margin: 0; font-size: 12px; color: #41516a; line-height: 1.55; }
+.crm-product-reviews .review-otp { max-width: 240px; }
+.crm-product-reviews .review-otp input { letter-spacing: .15em; }
+.crm-product-reviews .review-submit { display: grid; justify-items: start; gap: 6px; }
+.crm-product-reviews .review-records .crm-toolbar { align-items: end; }
+.crm-product-reviews .review-records .crm-search-field { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.crm-product-reviews .review-records .crm-search-field input { flex: 1; min-width: 0; }
+.crm-product-reviews .review-records .crm-table td { vertical-align: top; font-size: 12px; }
+.crm-product-reviews .review-records .crm-review-comment { white-space: pre-wrap; overflow-wrap: anywhere; max-width: 380px; }
+.crm-product-reviews .review-records .review-verified-label { color: #265b47; }
+.crm-product-reviews :is(button,input,textarea,select):focus-visible { outline: 2px solid #3273c7; outline-offset: 2px; }
+@container (max-width: 740px) {
+  .crm-product-reviews .review-workspace-columns { grid-template-columns: minmax(0, 1fr); }
+}
+@container (max-width: 360px) {
+  .crm-product-reviews .review-search { grid-template-columns: minmax(0, 1fr); }
+  .crm-product-reviews .review-panel-body { padding: 12px; }
+  .crm-product-reviews .review-tabs button, .crm-product-reviews .review-submit .crm-button { width: 100%; }
+}

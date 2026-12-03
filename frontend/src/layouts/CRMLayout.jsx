@@ -3,6 +3,7 @@ import Sidebar from "../components/Sidebar";
 import CRMNotificationCenter from "../components/crm/CRMNotificationCenter";
 import ActionQuotaIndicator from "../components/crm/ActionQuotaIndicator";
 import "../styles/crm.css";
+import "../styles/crm-workspaces.css";
 
 function CRMLayout() {
   return (

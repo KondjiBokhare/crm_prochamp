@@ -70,6 +70,10 @@ services:
           type: keyvalue
           property: connectionString
       
+      # Provision a separate, private, non-evicting security quota store.
+      - key: ACTION_QUOTA_REDIS_URL
+        sync: false
+
       - key: STOREFRONT_ORGANIZATION_ID
         value: "1"
 

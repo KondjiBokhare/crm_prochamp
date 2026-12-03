@@ -21,10 +21,20 @@ class OrganizationAdminPermissionTests(VerifiedAdminWrites, APITestCase):
 
     def test_admin_can_list_users_but_not_business_resources(self):
         self.assertEqual(self.client.get("/api/auth/staff/").status_code, 200)
-        for path in ("categories/", "products/", "orders/", "audit-logs/", "notifications/"):
+        for path in ("categories/", "products/", "orders/", "notifications/"):
             with self.subTest(path=path):
                 self.assertEqual(self.client.get("/api/crm/" + path).status_code, 403)
                 self.assertEqual(self.client.post("/api/crm/" + path, {}, format="json").status_code, 403)
+
+    def test_admin_audit_is_read_only(self):
+        self.assertEqual(self.client.get("/api/crm/audit-logs/").status_code, 200)
+        self.assertEqual(self.client.post("/api/crm/audit-logs/", {}, format="json").status_code, 405)
+
+    def test_admin_cannot_grant_staff_audit_access(self):
+        response = self.admin_write("patch", f"/api/auth/staff/{self.staff.pk}/", {"permissions": ["auditLogs"]})
+        self.assertEqual(response.status_code, 400)
+        self.staff.refresh_from_db()
+        self.assertEqual(self.staff.crm_permissions, ["categories"])
 
     def test_staff_can_access_assigned_business_page(self):
         self.client.credentials()

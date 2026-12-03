@@ -1,6 +1,8 @@
 """Independent CRM coupon configuration; redemption remains order-owned."""
 from decimal import Decimal
 from datetime import timedelta
+import re
+import unicodedata
 
 from django.conf import settings
 from django.db import IntegrityError, transaction
@@ -10,7 +12,7 @@ from rest_framework import serializers
 from rest_framework.exceptions import ValidationError
 
 from .business_approvals import (ApprovalConflict, ApprovalDecisionMixin,
-    CategoryApprovalCapabilitiesView, CategoryApprovalView, StrictSerializer)
+    CategoryApprovalCapabilitiesView, CategoryApprovalView, StrictSerializer, Decision)
 from .models import DiscountCoupon
 from .services import create_audit_log
 
@@ -25,15 +27,71 @@ def require_coupon_workflow():
         raise ApprovalConflict('Coupon changes require independent approval. Use /api/crm/approvals/coupons/. Permanent deletion is disabled.')
 
 
+# Business allowlists are input validation, not SQL escaping. All database
+# access below uses tenant-scoped Django ORM filters and bound parameters.
+COUPON_CODE = re.compile(r'[A-Za-z0-9_-]{1,32}')
+COUPON_NAME_PUNCTUATION = " .,&'’()+%/_₹-"
+ISO_INSTANT = re.compile(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]{1,6})?)?(?:Z|[+-][0-9]{2}:[0-9]{2})')
+
+
+def validate_coupon_name(value):
+    if not any(unicodedata.category(c)[0] in 'LN' for c in value) or any(
+            unicodedata.category(c)[0] not in 'LMN' and c not in COUPON_NAME_PUNCTUATION for c in value):
+        raise serializers.ValidationError('Use letters, numbers and ordinary name punctuation.')
+    return value
+
+
+def validate_coupon_code(value):
+    if not COUPON_CODE.fullmatch(value):
+        raise serializers.ValidationError('Use 1–32 ASCII letters, numbers, underscores or hyphens.')
+    return value.upper()
+
+
+def validate_coupon_reason(value):
+    if any(unicodedata.category(c) in ('Cc', 'Cf', 'Cs') and c not in '\n\r\t' for c in value):
+        raise serializers.ValidationError('Remove hidden control characters.')
+    return value
+
+
+class CouponTextField(serializers.CharField):
+    def to_internal_value(self, data):
+        if not isinstance(data, str):
+            raise serializers.ValidationError('Expected text.')
+        return super().to_internal_value(data)
+
+
+class CouponDecimalField(serializers.DecimalField):
+    def to_internal_value(self, data):
+        if isinstance(data, bool) or not re.fullmatch(r'[0-9]+(?:\.[0-9]{1,2})?', str(data).strip()):
+            raise serializers.ValidationError('Enter a decimal amount with at most two decimal places.')
+        return super().to_internal_value(data)
+
+
+class CouponUsageField(serializers.IntegerField):
+    def to_internal_value(self, data):
+        if isinstance(data, bool) or not re.fullmatch(r'[0-9]+', str(data)):
+            raise serializers.ValidationError('Enter a whole number.')
+        return super().to_internal_value(data)
+
+
+class CouponInstantField(serializers.DateTimeField):
+    def to_internal_value(self, data):
+        if not isinstance(data, str) or not ISO_INSTANT.fullmatch(data) or int(data[:4]) < 1000:
+            raise serializers.ValidationError('Choose a valid ISO date/time with a timezone.')
+        if data[-1] != 'Z' and (int(data[-5:-3]) > 23 or int(data[-2:]) > 59):
+            raise serializers.ValidationError('Invalid timezone offset.')
+        return super().to_internal_value(data)
+
+
 class Terms(StrictSerializer):
-    name = serializers.CharField(max_length=120)
+    name = CouponTextField(max_length=120, validators=[validate_coupon_name])
     discount_type = serializers.ChoiceField(choices=('PERCENT','FIXED'))
-    value = serializers.DecimalField(max_digits=10, decimal_places=2, min_value=Decimal('0.01'))
-    min_order_value = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal('0'), default=Decimal('0'))
-    max_discount = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal('0.01'), allow_null=True, default=None)
-    starts_at = serializers.DateTimeField(allow_null=True, default=None)
-    ends_at = serializers.DateTimeField()
-    usage_limit = serializers.IntegerField(min_value=1, max_value=1000)
+    value = CouponDecimalField(max_digits=10, decimal_places=2, min_value=Decimal('0.01'))
+    min_order_value = CouponDecimalField(max_digits=12, decimal_places=2, min_value=Decimal('0'), default=Decimal('0'))
+    max_discount = CouponDecimalField(max_digits=12, decimal_places=2, min_value=Decimal('0.01'), allow_null=True, default=None)
+    starts_at = CouponInstantField(allow_null=True, default=None)
+    ends_at = CouponInstantField()
+    usage_limit = CouponUsageField(min_value=1, max_value=1000)
 
     def validate(self, attrs):
         per_use = attrs['value']
@@ -52,11 +110,11 @@ class Terms(StrictSerializer):
 
 
 class CreateTerms(Terms):
-    code = serializers.RegexField(r'^[A-Za-z0-9_-]+$', max_length=32)
+    code = CouponTextField(max_length=32)
     is_active = serializers.BooleanField(default=False)
 
     def validate_code(self, code):
-        return code.upper()
+        return validate_coupon_code(code)
 
 
 class Target(StrictSerializer):
@@ -89,7 +147,7 @@ def validate_payload(action, data):
 class SubmitCoupon(StrictSerializer):
     action = serializers.ChoiceField(choices=(CREATE, EDIT, STATUS))
     payload = serializers.DictField()
-    reason = serializers.CharField(max_length=500)
+    reason = CouponTextField(max_length=500, validators=[validate_coupon_reason])
 
     def validate(self, attrs):
         attrs['payload'] = validate_payload(attrs['action'], attrs['payload'])
@@ -183,5 +241,9 @@ class CouponApprovalView(CategoryApprovalView):
         return coupon.pk
 
 
+class CouponDecision(Decision):
+    note = CouponTextField(max_length=500, validators=[validate_coupon_reason])
+
+
 class CouponApprovalDecisionView(ApprovalDecisionMixin,CouponApprovalView):
-    pass
+    decision_serializer = CouponDecision

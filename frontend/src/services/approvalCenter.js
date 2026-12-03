@@ -1,11 +1,11 @@
-import { CROSS_DEPARTMENT_MODULES, ORDINARY_ROLES, APPROVAL_STAGES } from '../auth/approvalAuthorities.js';
+import { CROSS_DEPARTMENT_MODULES, ORDINARY_ROLES, APPROVAL_STAGES, eligibleApprovalModule } from '../auth/approvalAuthorities.js';
 export const CENTER_PATH='/crm/approval-center';
 export const STATUS_LABELS={PENDING_REVIEW:'Awaiting review',PENDING_APPROVAL:'Awaiting approval',APPLIED:'Applied',REJECTED:'Rejected',EXPIRED:'Expired'};
 export const STATUS_COLORS={PENDING_REVIEW:'#d97706',PENDING_APPROVAL:'#2563eb',APPLIED:'#16a34a',REJECTED:'#dc2626',EXPIRED:'#94a3b8'};
 export function canAccessApprovalCenter(user){
   if (!user?.isAuthenticated || user.active!==true || !user.organizationId || user.isSuperAdmin || user.isDemo || !Array.isArray(user.permissions)) return false;
   if(user.role==='ADMIN') return user.permissions.includes('userManagement');
-  return ORDINARY_ROLES.includes(user.role) && Object.entries(user.approvalAuthorities||{}).some(([module,stage])=>CROSS_DEPARTMENT_MODULES.includes(module)&&user.permissions.includes(module)&&APPROVAL_STAGES.includes(stage));
+  return ORDINARY_ROLES.includes(user.role) && Object.entries(user.approvalAuthorities||{}).some(([module,stage])=>CROSS_DEPARTMENT_MODULES.includes(module)&&eligibleApprovalModule(user.role,module)&&user.permissions.includes(module)&&APPROVAL_STAGES.includes(stage));
 }
 export async function fetchApprovalCenter(request,{module='',status='',page=1}={}){
   const params=new URLSearchParams({page:String(page)});

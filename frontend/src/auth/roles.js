@@ -39,7 +39,7 @@ export const ROLE_LABELS = {
 };
 
 export const PAGE_PERMISSION_REGISTRY = {
-  dashboard: { label: "Dashboard", route: "/crm", sidebar: { label: "Dashboard", end: true }, apiModule: "analytics" },
+  dashboard: { label: "Dashboard", route: "/crm", sidebar: { label: "Business Dashboard", end: true }, apiModule: "analytics" },
   customers: { label: "Customers", route: "/crm/customers", sidebar: { label: "Customers" }, apiModule: "customers" },
   leads: { label: "Leads", route: "/crm/leads", sidebar: { label: "Leads" }, apiModule: "leads" },
   orders: { label: "Orders", route: "/crm/orders", sidebar: { label: "Orders" }, apiModule: "orders" },
@@ -56,7 +56,7 @@ export const PAGE_PERMISSION_REGISTRY = {
   products: { label: "Product management", route: "/crm/products", sidebar: { label: "Products" }, apiModule: "products" },
   productReviews: { label: "Product reviews", route: "/crm/product-reviews", sidebar: { label: "Product reviews" }, apiModule: "product-reviews" },
   categories: { label: "Category management", route: "/crm/categories", sidebar: { label: "Categories" }, apiModule: "categories" },
-  storefrontSettings: { label: "Global storefront settings", route: "/crm/storefront-settings", sidebar: { label: "Storefront settings" }, apiModule: "storefront-settings" },
+  storefrontSettings: { label: "Storefront settings publication", route: "/crm/storefront-settings", sidebar: { label: "Storefront settings" }, apiModule: "storefront-settings" },
   homepagePromotions: { label: "Homepage promotions", route: "/crm/homepage-promotions", sidebar: { label: "Homepage promotions" }, apiModule: "homepage-promotions" },
   userManagement: { label: "User and permissions management", route: "/crm/users", sidebar: { label: "User & permissions" }, apiModule: "accounts.staff" },
   analytics: { label: "Analytics and reports", route: "/crm/analytics", sidebar: { label: "Analytics" }, apiModule: "analytics" },

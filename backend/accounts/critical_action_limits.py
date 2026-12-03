@@ -7,9 +7,9 @@ are deliberately not refunded after DB rollback (attempt-based abuse prevention)
 import logging
 
 from django.conf import settings
-from rest_framework.exceptions import Throttled, ValidationError
+from rest_framework.exceptions import ValidationError
 
-from .action_quotas import _limits, is_quota_actor, quota_snapshot, request_action, QuotaUnavailable
+from .action_quotas import _limits, is_quota_actor, quota_snapshot, request_action, QuotaUnavailable, StaffQuotaExceeded
 
 logger = logging.getLogger(__name__)
 
@@ -22,6 +22,8 @@ CRITICAL_ACTIONS = {
     'returns': frozenset({'AUTHORIZE_REPLACEMENT', 'AUTHORIZE_RETURN_REFUND'}),
     'coupons': frozenset({'CREATE', 'UPDATE_DETAILS', 'SET_STATUS'}),
     'banners': frozenset({'DELETE_BANNER'}),
+    'communications': frozenset({'PUBLISH_COMMUNICATION'}),
+    'storefrontSettings': frozenset({'PUBLISH_STOREFRONT_SETTINGS'}),
 }
 
 
@@ -69,7 +71,7 @@ def reserve_bulk_units(request, count, *, actor=None):
                        actor.pk, actor.organization_id, action, count)
         # A new request will also need its first unit; inspect that full cost.
         retry = quota_snapshot(actor.pk, action, cost=count, user_limit=actor.action_quota_limit, reserve=False)
-        raise Throttled(wait=max(1, retry['retry_after']), detail='Hourly record quota reached. No bulk changes were applied.')
+        raise StaffQuotaExceeded(wait=max(1, retry['retry_after']), detail='Hourly record quota reached. No bulk changes were applied.')
 
 
 def reserve_critical_execution(actor, module, action, stage, decision):
@@ -80,4 +82,4 @@ def reserve_critical_execution(actor, module, action, stage, decision):
     if not result['allowed']:
         logger.warning('Critical approval quota exhausted user_id=%s organization_id=%s module=%s action=%s',
                        actor.pk, actor.organization_id, module, action)
-        raise Throttled(wait=max(1, result['retry_after']), detail='Hourly critical approval limit reached. No approval was applied.')
+        raise StaffQuotaExceeded(wait=max(1, result['retry_after']), detail='Hourly critical approval limit reached. No approval was applied.')

@@ -1,0 +1,51 @@
+/* Banner approval view only; retain the CRM's soft neutral palette. */
+.crm-banner-approval-page { container-type: inline-size; min-width: 0; }
+.crm-banner-approval-page .banner-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 15px; background: var(--crm-surface, #f1f3f5); border: 1px solid var(--crm-neutral-border, #cbd3dc); border-radius: 10px; }
+.crm-banner-approval-page .banner-toolbar > div { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; font-size: 13px; color: #41516a; }
+.crm-banner-approval-page .banner-columns { display: grid; grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr); gap: 16px; align-items: start; }
+.crm-banner-approval-page .banner-column { display: grid; min-width: 0; gap: 16px; }
+.crm-banner-approval-page .banner-panel { min-width: 0; margin: 0; }
+.crm-banner-approval-page .banner-panel .crm-card-header { padding: 14px 16px; flex-wrap: wrap; }
+.crm-banner-approval-page .banner-panel .crm-card-header p { font-size: 12px; line-height: 1.5; }
+.crm-banner-approval-page .banner-panel-body { display: grid; min-width: 0; padding: 14px 16px; gap: 12px; }
+.crm-banner-approval-page .banner-status, .crm-banner-approval-page .banner-count { display: inline-flex; flex: 0 0 auto; align-self: start; max-width: 100%; padding: 4px 8px; border: 1px solid var(--crm-neutral-border, #cbd3dc); border-radius: 6px; font-size: 11px; line-height: 1.4; font-weight: 650; background: var(--crm-inset-surface, #e7ecf0); color: #41516a; }
+.crm-banner-approval-page .banner-status-positive { background: #e5eee8; color: #265b47; border-color: #b8d0c2; }
+.crm-banner-approval-page .banner-status-pending { background: #f4eddd; color: #805514; border-color: #dac99e; }
+.crm-banner-approval-page .banner-status-negative { background: #f1e3e3; color: #923c3c; border-color: #d7b9b9; }
+.crm-banner-approval-page .banner-queue-item { display: grid; gap: 6px; width: 100%; min-width: 0; text-align: left; border: 1px solid var(--crm-neutral-border, #cbd3dc); border-radius: 8px; padding: 12px; background: var(--crm-field-surface, #f7f8f9); color: #26364d; font: inherit; cursor: pointer; overflow-wrap: anywhere; }
+.crm-banner-approval-page .banner-queue-item > div, .crm-banner-approval-page .banner-summary-heading { display: flex; align-items: flex-start; flex-wrap: wrap; justify-content: space-between; gap: 8px; min-width: 0; font-size: 13px; }
+.crm-banner-approval-page .banner-queue-item > span, .crm-banner-approval-page .banner-queue-item small, .crm-banner-approval-page .banner-muted { font-size: 12px; color: #526174; line-height: 1.55; margin: 0; }
+.crm-banner-approval-page .banner-queue-item[aria-pressed="true"] { background: #e2ebf8; color: #174f9a; border-color: #91b3df; }
+.crm-banner-approval-page .banner-queue-item:hover:not(:disabled) { border-color: #91b3df; }
+.crm-banner-approval-page .banner-queue-item:disabled { opacity: .65; cursor: not-allowed; }
+.crm-banner-approval-page .banner-empty { display: grid; justify-items: center; text-align: center; gap: 8px; padding: 26px 12px; color: #526174; }
+.crm-banner-approval-page .banner-empty strong { color: #26364d; font-size: 14px; }
+.crm-banner-approval-page .banner-empty p { max-width: 290px; margin: 0; font-size: 12px; line-height: 1.55; }
+.crm-banner-approval-page .banner-pager { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 8px; font-size: 12px; color: #41516a; }
+.crm-banner-approval-page .banner-pager .crm-button { min-height: 34px; }
+.crm-banner-approval-page .banner-summary { display: grid; gap: 12px; padding: 12px; min-width: 0; overflow-wrap: anywhere; border: 1px solid var(--crm-neutral-border, #cbd3dc); border-radius: 9px; background: var(--crm-inset-surface, #e7ecf0); color: #26364d; }
+.crm-banner-approval-page .banner-facts { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px 14px; margin: 0; }
+.crm-banner-approval-page .banner-facts dt { font-size: 11px; color: #526174; }
+.crm-banner-approval-page .banner-facts dd { margin: 3px 0 0; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; white-space: pre-wrap; }
+.crm-banner-approval-page .banner-copy-preview { display: grid; gap: 8px; align-content: center; justify-items: start; padding: 20px; min-height: 124px; border-radius: 8px; border: 1px solid var(--crm-neutral-border, #cbd3dc); overflow-wrap: anywhere; }
+.crm-banner-approval-page .banner-copy-preview strong { font-size: clamp(17px, 2.5cqi, 24px); line-height: 1.3; }
+.crm-banner-approval-page .banner-copy-preview small, .crm-banner-approval-page .banner-copy-preview p { font-size: 12px; margin: 0; line-height: 1.5; }
+.crm-banner-approval-page .banner-copy-button { border: 1px solid currentColor; padding: 6px 12px; border-radius: 6px; font-size: 12px; }
+.crm-banner-approval-page .banner-policy { display: flex; align-items: flex-start; gap: 8px; padding: 11px; background: var(--crm-inset-surface, #e7ecf0); color: #41516a; border-radius: 7px; font-size: 12px; line-height: 1.55; margin: 0; }
+.crm-banner-approval-page .banner-policy svg { flex: 0 0 auto; }
+.crm-banner-approval-page .banner-raw { min-width: 0; font-size: 12px; color: #41516a; }
+.crm-banner-approval-page .banner-raw summary { cursor: pointer; padding: 5px 0; font-weight: 600; }
+.crm-banner-approval-page .banner-raw pre { max-height: 300px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--crm-inset-surface, #e7ecf0); padding: 10px; border-radius: 7px; }
+.crm-banner-approval-page .banner-form-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }
+.crm-banner-approval-page .banner-wide { grid-column: 1/-1; }
+.crm-banner-approval-page .crm-form-field { font-size: 12px; line-height: 1.45; }
+.crm-banner-approval-page .crm-form-field :is(input,select,textarea) { min-height: 42px; box-sizing: border-box; font-size: 13px; }
+.crm-banner-approval-page .crm-form-field small { color: #526174; font-size: 11px; }
+.crm-banner-approval-page .crm-form-field textarea { min-height: 90px; }
+.crm-banner-approval-page .banner-otp { max-width: 240px; }
+.crm-banner-approval-page .banner-otp input { letter-spacing: .15em; }
+.crm-banner-approval-page .banner-submit { display: grid; justify-items: start; gap: 8px; }
+.crm-banner-approval-page .crm-button { min-height: 40px; gap: 6px; white-space: normal; }
+.crm-banner-approval-page :is(button,input,select,textarea,summary):focus-visible { outline: 2px solid #3273c7; outline-offset: 2px; }
+@container (max-width: 740px) { .crm-banner-approval-page .banner-columns { grid-template-columns: minmax(0,1fr); } }
+@container (max-width: 420px) { .crm-banner-approval-page .banner-form-grid, .crm-banner-approval-page .banner-facts { grid-template-columns: minmax(0,1fr); } .crm-banner-approval-page .banner-toolbar .crm-button, .crm-banner-approval-page .banner-submit .crm-button { width: 100%; } .crm-banner-approval-page .banner-panel-body { padding: 12px; } }

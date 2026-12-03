@@ -1,8 +1,11 @@
+import { isApprovalExpired } from "../../services/approvalExpiry";
+import { useCurrentTime } from "../../hooks/useCurrentTime";
 import { useCallback, useEffect, useState } from "react";
 import { useAuth } from "../../context/AuthContext";
 import { PageHeader, SectionCard } from "../../components/crm/CrmUI";
 
 export default function TemporaryAdmin() {
+  const now = useCurrentTime();
   const { authenticatedRequest } = useAuth();
   const [queue, setQueue] = useState(null);
   const [page, setPage] = useState(1);
@@ -25,9 +28,9 @@ export default function TemporaryAdmin() {
     const timer = window.setInterval(load, 15000);
     return () => window.clearInterval(timer);
   }, [load]);
-  const expired = !queue || Date.parse(queue.expires_at) <= Date.now();
+  const expired = !queue || isApprovalExpired(queue.expires_at, now);
   async function lock() {
-    if (busy || expired || !selected || !note.trim() || !/^\d{6}$/.test(otp)) return;
+    if (busy || !queue || isApprovalExpired(queue.expires_at, Date.now()) || !selected || !note.trim() || !/^\d{6}$/.test(otp)) return;
     setBusy(true); setError(""); setNotice("");
     try {
       await authenticatedRequest("/api/auth/temporary-admin/", {method:"POST",body:{target:selected.id,note:note.trim()},actionOtp:otp});

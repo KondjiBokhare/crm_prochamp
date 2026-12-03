@@ -1,0 +1,24 @@
+/* Inherit the workspace comfort theme; no storefront-wide styling changes. */
+.sf-settings-page .sf-approval-tabs { display:flex; flex-wrap:wrap; gap:8px; margin:0 0 16px; }
+.sf-settings-page .sf-approval-tabs button[aria-pressed="true"], .sf-settings-page .sf-approval-row[aria-pressed="true"] { border-color:#7da6d7; background:#e6edf6; color:#184e90; }
+.sf-settings-page .sf-editor-fieldset { min-width:0; border:0; margin:0; padding:0; display:grid; gap:16px; }
+.sf-settings-page .sf-editor-fieldset .crm-card + .crm-card { margin-top:0; }
+.sf-settings-page .sf-editor-fieldset:disabled .crm-store-logo-upload { display:none; }
+.sf-settings-page .sf-editor-fieldset:disabled input, .sf-settings-page .sf-editor-fieldset:disabled textarea, .sf-settings-page .sf-editor-fieldset:disabled select { opacity:1; color:#334155; }
+.sf-settings-page .sf-approval-workspace { display:grid; gap:12px; }
+.sf-settings-page .sf-approval-columns { display:grid; grid-template-columns:minmax(230px, 1fr) minmax(0, 2fr); gap:16px; align-items:start; }
+.sf-settings-page .sf-approval-columns .crm-card { margin:0; }
+.sf-settings-page .sf-approval-body { min-width:0; padding:16px; display:grid; gap:14px; }
+.sf-settings-page .sf-approval-row { min-width:0; width:100%; text-align:left; display:grid; justify-items:start; gap:6px; padding:12px; border:1px solid #cbd3dc; background:#e9edf1; border-radius:9px; color:#26364d; overflow-wrap:anywhere; }
+.sf-settings-page .sf-approval-row small { color:#526176; }
+.sf-settings-page .sf-approval-comparison { display:grid; gap:12px; }
+.sf-settings-page .sf-approval-change { min-width:0; border:1px solid #cbd3dc; border-radius:8px; padding:12px; overflow-wrap:anywhere; }
+.sf-settings-page .sf-approval-pair { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin-top:8px; }
+.sf-settings-page .sf-approval-pair > div { min-width:0; display:grid; align-content:start; gap:6px; padding:10px; border-radius:6px; background:#e9edf1; color:#26364d; }
+.sf-settings-page .sf-approval-pair small { font-weight:700; color:#526176; }
+.sf-settings-page .sf-approval-pair pre { white-space:pre-wrap; overflow-wrap:anywhere; font:inherit; margin:0; }
+.sf-settings-page .sf-approval-logo { width:100%; max-width:160px; max-height:80px; object-fit:contain; }
+.sf-settings-page .sf-approval-decision { display:grid; gap:12px; padding-top:12px; border-top:1px solid #cbd3dc; }
+.sf-settings-page .sf-approval-pager { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; }
+@media(max-width:860px){ .sf-settings-page .sf-approval-columns { grid-template-columns:minmax(0,1fr); } }
+@media(max-width:520px){ .sf-settings-page .sf-approval-pair { grid-template-columns:minmax(0,1fr); } }

@@ -1,3 +1,4 @@
+import { dispatchOptions } from "./communicationValidation.js";
 import { departmentChangePayload } from "../auth/approvalAuthorities.js";
 import { ROLE_LABELS } from "../auth/roles";
 import { mapBackendRole } from "./authApi";
@@ -90,19 +91,9 @@ export async function getApiCommunicationHistory(params = {}, authenticatedReque
   return unwrapList(await authenticatedRequest(`/api/crm/communications/history/${queryString(params)}`));
 }
 
-export async function dispatchApiCommunication(input = {}, actor = "CRM Staff", authenticatedRequest) {
+export async function dispatchApiCommunication(input = {}, authenticatedRequest, otp) {
   assertAuthenticatedRequest(authenticatedRequest);
-  let scheduledAt = String(input.scheduledAt || "").trim();
-  if (scheduledAt) {
-    const parsed = new Date(scheduledAt);
-    if (!Number.isFinite(parsed.getTime())) throw new Error("Choose a valid schedule date and time.");
-    scheduledAt = parsed.toISOString();
-  }
-  const result = await authenticatedRequest("/api/crm/communications/dispatch/", {
-    method: "POST",
-    body: { ...input, actor, scheduledAt },
-  });
-  return result;
+  return authenticatedRequest("/api/crm/communications/dispatch/", dispatchOptions(input, otp));
 }
 
 // ----------------------------- Notifications -----------------------------

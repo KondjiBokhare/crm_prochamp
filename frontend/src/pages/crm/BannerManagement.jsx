@@ -99,9 +99,9 @@ function BannerManagement() {
     } finally {
       setLoading(false);
     }
-  }, [search, placement, status, reloadKey, authenticatedRequest]);
+  }, [search, placement, status, authenticatedRequest]);
 
-  useEffect(() => { refresh(); }, [refresh]);
+  useEffect(() => { refresh(); }, [refresh, reloadKey]);
 
   const totals = useMemo(() => {
     const active = banners.filter((item) => effectiveStatus(item) === "Active").length;

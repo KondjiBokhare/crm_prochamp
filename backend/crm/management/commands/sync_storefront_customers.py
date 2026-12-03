@@ -1,4 +1,4 @@
-"""Backfill CRM customer rows for storefront accounts registered before Phase 31."""
+"""Backfill CRM customer rows for storefront accounts registered before automatic CRM customer synchronization was introduced."""
 from django.core.management.base import BaseCommand, CommandError
 from django.db.models import Q
 

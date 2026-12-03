@@ -1,4 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useApprovalResource } from "../../hooks/useApprovalResource";
+import { isApprovalExpired } from "../../services/approvalExpiry";
+import { useCurrentTime } from "../../hooks/useCurrentTime";
+import { useMemo, useEffect, useRef, useState } from "react";
 import { ClipboardCheck, FilePlus2, RefreshCw, ShieldCheck } from "lucide-react";
 import { EmptyState, SectionCard, StatusBadge } from "./CrmUI";
 import { createWriteRequestIdentity } from "../../services/writeRequestIdentity";
@@ -11,7 +14,7 @@ const blank = () => ({name:"", sku:"", brand:"", category_id:"", subcategory:"",
 const titles = {MAKER:"Maker · My proposals", REVIEWER:"Reviewer · Verification queue", APPROVER:"Approver · Final approval queue"};
 const labels = {verify:"Verify and forward", approve:"Approve and apply", reject:"Reject request"};
 const date = value => value ? new Date(value).toLocaleString() : "—";
-const expired = row => ["PENDING_REVIEW", "PENDING_APPROVAL"].includes(row.status) && Date.parse(row.expires_at) <= Date.now();
+const expired = (row, now) => ["PENDING_REVIEW", "PENDING_APPROVAL"].includes(row.status) && isApprovalExpired(row.expires_at, now);
 const display = value => Array.isArray(value) ? value.join("\n") || "—" : String(value ?? "—");
 function BulkPreview({products, categories = []}) {
   return <div className="crm-bulk-preview">
@@ -33,7 +36,8 @@ function Evidence({row}) {
   </div>;
 }
 export default function ProductApprovalWorkspace({stage, request, categories = [], products = [], onApplied, onPolicyRefresh}) {
-  const [form,setForm] = useState(blank), [queue,setQueue] = useState(null), [page,setPage] = useState(1), [reload,setReload] = useState(0);
+  const now = useCurrentTime();
+  const [form,setForm] = useState(blank), [page,setPage] = useState(1), [reload,setReload] = useState(0);
   const [selected,setSelected] = useState(null), [decision,setDecision] = useState(""), [note,setNote] = useState(""), [otp,setOtp] = useState("");
   const [operation,setOperation] = useState("CREATE"), [productId,setProductId] = useState(""), [existing,setExisting] = useState(null), [original,setOriginal] = useState(null), [edit,setEdit] = useState(null), [loadingProduct,setLoadingProduct] = useState(false);
   const [bulk,setBulk] = useState(null), [bulkReading,setBulkReading] = useState(false);
@@ -52,8 +56,9 @@ export default function ProductApprovalWorkspace({stage, request, categories = [
   useEffect(()=>()=>{loadGeneration.current+=1;bulkGeneration.current+=1;},[]);
   const [busy,setBusy] = useState(false), [error,setError] = useState(""), [notice,setNotice] = useState("");
   const inFlight = useRef(false), identity = useRef(null);
-  if (!identity.current) identity.current = createWriteRequestIdentity();
-  useEffect(() => { let current=true; setQueue(null); listProductApprovals(request,page).then(data=>{if(current)setQueue(data);}).catch(err=>{if(current)setError(err.message || "Queue unavailable.");}); return ()=>{current=false;}; },[request,page,reload,stage]);
+  if (identity.current === null) { identity.current = createWriteRequestIdentity(); }
+  const queueRequestKey = useMemo(() => ({ args: [request,page], scope: [request,page,reload,stage], enabled: true }), [request,page,reload,stage]);
+  const { data: queue } = useApprovalResource(listProductApprovals, queueRequestKey, setError, "Queue unavailable.");
   const target = categories.find(c => String(c.id) === form.category_id);
   const canSubmit = operation === "BULK_CREATE" ? Boolean(bulk?.products.length && !bulkReading) : operation === "CREATE" ? Boolean(target && (form.status !== "Active" || target.active)) : Boolean(existing && edit && !loadingProduct && (operation !== "SET_STATUS" || edit.status !== existing.status));
   function resetProduct(){loadGeneration.current+=1;setExisting(null);setOriginal(null);setEdit(null);setLoadingProduct(false);}
@@ -70,7 +75,7 @@ export default function ProductApprovalWorkspace({stage, request, categories = [
   function area(name,label,limit,placeholder="") {return <label className="crm-form-field"><span>{label}</span><textarea rows={3} maxLength={limit} placeholder={placeholder} disabled={busy} value={form[name]} onChange={e=>setForm(f=>({...f,[name]:e.target.value}))}/></label>;}
   async function save(event){
     event.preventDefault();
-    if(inFlight.current || !note.trim() || !/^\d{6}$/.test(otp) || (stage === "MAKER" ? !canSubmit : (!selected || expired(selected) || !allowedProductDecisions(stage,selected.status).includes(decision)))) return;
+    if(inFlight.current || !note.trim() || !/^\d{6}$/.test(otp) || (stage === "MAKER" ? !canSubmit : (!selected || expired(selected, Date.now()) || !allowedProductDecisions(stage,selected.status).includes(decision)))) return;
     inFlight.current=true;setBusy(true);setError("");setNotice("");
     try {
       const payload = stage === "MAKER" ? (operation === "BULK_CREATE" ? {products:bulk.products} : operation === "CREATE" ? productProposal(form) : productChangeProposal(operation,existing,original,edit)) : null;
@@ -114,9 +119,9 @@ export default function ProductApprovalWorkspace({stage, request, categories = [
         {proof}<div className="crm-approval-actions"><button className="crm-button crm-button-primary" disabled={busy || !canSubmit || !note.trim() || otp.length!==6} type="submit">{busy?"Submitting…":"Submit for review"}</button></div>
       </form>}
       <div className="crm-approval-queue-heading"><h3>{stage === "MAKER"?"My proposal history":"Awaiting your decision"}</h3>{queue && <span>{queue.count} requests</span>}</div>
-      {!queue ? <p role="status">Queue loading or unavailable. Refresh to retry.</p> : !queue.results.length ? <EmptyState title="No proposals" message="Refresh to check for new requests."/> : <div className="crm-table-wrap crm-approval-table-wrap" role="region" aria-label="Product approval queue" tabIndex={0}><table className="crm-table crm-approval-table"><thead><tr><th>Request</th><th>Product / SKU</th><th>Operation / details</th><th>Status / expiry</th><th>Details</th></tr></thead><tbody>{queue.results.map(row=><tr key={row.id} className={selected?.id===row.id?"is-selected":""}><td>#{row.id}<br/>{date(row.created_at)}</td><td><strong>{row.action === "BULK_CREATE" ? `${row.payload.products.length} products` : row.payload.name}</strong><br/>{row.action === "BULK_CREATE" ? "Batch" : row.payload.sku}</td><td>{productActions[row.action] || row.action}{row.action === "CREATE" && <><br/>₹{row.payload.price} · {row.payload.stock} units</>}{row.action === "SET_STATUS" && <><br/>{row.payload.before?.status} → {row.payload.changes?.status}</>}</td><td><StatusBadge status={expired(row)?"Expired":row.status.replaceAll("_"," ")}/><br/>{date(row.expires_at)}{row.result_id && <><br/>Product #{row.result_id}</>}</td><td><button type="button" className="crm-button crm-button-secondary" disabled={busy} onClick={()=>{clearDecision();setSelected(row);}}>{stage !== "MAKER" && !expired(row) && allowedProductDecisions(stage,row.status).length?"Inspect and decide":"Inspect"}</button></td></tr>)}</tbody></table></div>}
+      {!queue ? <p role="status">Queue loading or unavailable. Refresh to retry.</p> : !queue.results.length ? <EmptyState title="No proposals" message="Refresh to check for new requests."/> : <div className="crm-table-wrap crm-approval-table-wrap" role="region" aria-label="Product approval queue" tabIndex={0}><table className="crm-table crm-approval-table"><thead><tr><th>Request</th><th>Product / SKU</th><th>Operation / details</th><th>Status / expiry</th><th>Details</th></tr></thead><tbody>{queue.results.map(row=><tr key={row.id} className={selected?.id===row.id?"is-selected":""}><td>#{row.id}<br/>{date(row.created_at)}</td><td><strong>{row.action === "BULK_CREATE" ? `${row.payload.products.length} products` : row.payload.name}</strong><br/>{row.action === "BULK_CREATE" ? "Batch" : row.payload.sku}</td><td>{productActions[row.action] || row.action}{row.action === "CREATE" && <><br/>₹{row.payload.price} · {row.payload.stock} units</>}{row.action === "SET_STATUS" && <><br/>{row.payload.before?.status} → {row.payload.changes?.status}</>}</td><td><StatusBadge status={expired(row, now)?"Expired":row.status.replaceAll("_"," ")}/><br/>{date(row.expires_at)}{row.result_id && <><br/>Product #{row.result_id}</>}</td><td><button type="button" className="crm-button crm-button-secondary" disabled={busy} onClick={()=>{clearDecision();setSelected(row);}}>{stage !== "MAKER" && !expired(row, now) && allowedProductDecisions(stage,row.status).length?"Inspect and decide":"Inspect"}</button></td></tr>)}</tbody></table></div>}
       {queue && <div className="crm-approval-pagination"><button type="button" className="crm-button crm-button-secondary" disabled={busy || page<=1} onClick={()=>{clearDecision();setPage(p=>p-1);}}>Previous</button><span>Page {page} · {queue.count} requests</span><button type="button" className="crm-button crm-button-secondary" disabled={busy || !queue.next} onClick={()=>{clearDecision();setPage(p=>p+1);}}>Next</button></div>}
-      {selected && <form className="crm-approval-form crm-approval-decision" onSubmit={save}><div className="crm-approval-panel-heading"><ClipboardCheck size={20}/><div><h3>Proposal #{selected.id} — {selected.action === "BULK_CREATE" ? `${selected.payload.products.length} products` : selected.payload.name}</h3><p>Maker #{selected.maker_id}{selected.reviewer_id ? ` · Reviewer #${selected.reviewer_id}` : ""}{selected.approver_id ? ` · Approver #${selected.approver_id}` : ""}</p></div></div><Evidence row={selected}/>{stage !== "MAKER" && !expired(selected) && allowedProductDecisions(stage,selected.status).length>0 && <><label className="crm-form-field"><span>Decision *</span><select required value={decision} disabled={busy} onChange={e=>setDecision(e.target.value)}><option value="">Choose decision</option>{allowedProductDecisions(stage,selected.status).map(v=><option value={v} key={v}>{labels[v]}</option>)}</select></label>{proof}</>}<div className="crm-approval-actions"><button className="crm-button crm-button-secondary" type="button" disabled={busy} onClick={clearDecision}>Close details</button>{stage !== "MAKER" && !expired(selected) && allowedProductDecisions(stage,selected.status).length>0 && <button className={`crm-button crm-button-primary${decision==="reject"?" crm-approval-reject":""}`} type="submit" disabled={busy || !decision || !note.trim() || otp.length!==6}>{busy?"Processing…":labels[decision]||"Submit decision"}</button>}</div></form>}
+      {selected && <form className="crm-approval-form crm-approval-decision" onSubmit={save}><div className="crm-approval-panel-heading"><ClipboardCheck size={20}/><div><h3>Proposal #{selected.id} — {selected.action === "BULK_CREATE" ? `${selected.payload.products.length} products` : selected.payload.name}</h3><p>Maker #{selected.maker_id}{selected.reviewer_id ? ` · Reviewer #${selected.reviewer_id}` : ""}{selected.approver_id ? ` · Approver #${selected.approver_id}` : ""}</p></div></div><Evidence row={selected}/>{stage !== "MAKER" && !expired(selected, now) && allowedProductDecisions(stage,selected.status).length>0 && <><label className="crm-form-field"><span>Decision *</span><select required value={decision} disabled={busy} onChange={e=>setDecision(e.target.value)}><option value="">Choose decision</option>{allowedProductDecisions(stage,selected.status).map(v=><option value={v} key={v}>{labels[v]}</option>)}</select></label>{proof}</>}<div className="crm-approval-actions"><button className="crm-button crm-button-secondary" type="button" disabled={busy} onClick={clearDecision}>Close details</button>{stage !== "MAKER" && !expired(selected, now) && allowedProductDecisions(stage,selected.status).length>0 && <button className={`crm-button crm-button-primary${decision==="reject"?" crm-approval-reject":""}`} type="submit" disabled={busy || !decision || !note.trim() || otp.length!==6}>{busy?"Processing…":labels[decision]||"Submit decision"}</button>}</div></form>}
     </div>
   </SectionCard>;
 }

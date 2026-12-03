@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useMemo, useState } from "react";
+import { useApprovalResource } from "../../hooks/useApprovalResource.js";
 import { useAuth } from "../../context/AuthContext";
 import { CustomerLink, EmptyState, Modal, PageHeader, SectionCard, StatusBadge } from "../../components/crm/CrmUI";
 import { createInteraction, crmInteractionsMode, getCustomers, getInteractions, updateInteractionStatus } from "../../services/crmService";
@@ -11,15 +12,18 @@ function localDateTimeValue() {
 }
 const emptyForm = () => ({ customerId: "", type: "Note", subject: "", description: "", dateTime: localDateTimeValue() });
 
+function loadInteractionRows(filters, authenticatedRequest, canWrite) {
+  const requests = [getInteractions(filters, authenticatedRequest)];
+  if (canWrite) requests.push(getCustomers({}, authenticatedRequest));
+  return Promise.all(requests);
+}
+
 function Interactions() {
-  const { authenticatedRequest, hasRole } = useAuth();
-  const [items, setItems] = useState([]);
-  const [customers, setCustomers] = useState([]);
+  const { user, authenticatedRequest, hasRole } = useAuth();
   const [search, setSearch] = useState("");
   const [type, setType] = useState("All");
   const [status, setStatus] = useState("All");
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
+  const [writeError, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [reloadKey, setReloadKey] = useState(0);
   const [showCreate, setShowCreate] = useState(false);
@@ -28,23 +32,16 @@ function Interactions() {
   const isApiMode = crmInteractionsMode === "api";
   const canWrite = !isApiMode || hasRole(["ADMIN", "SALES", "SUPPORT"]);
 
-  useEffect(() => {
-    let active = true;
-    setLoading(true);
-    setError("");
-    const filters = { search, type, status: isApiMode ? "All" : status };
-    const requests = [getInteractions(filters, authenticatedRequest)];
-    if (canWrite) requests.push(getCustomers({}, authenticatedRequest));
-    Promise.all(requests)
-      .then(([interactionResult, customerResult]) => {
-        if (!active) return;
-        setItems(interactionResult);
-        if (customerResult) setCustomers(customerResult);
-      })
-      .catch((err) => { if (active) setError(err.message || "Could not load interactions."); })
-      .finally(() => { if (active) setLoading(false); });
-    return () => { active = false; };
-  }, [search, type, status, reloadKey, authenticatedRequest, isApiMode, canWrite]);
+  const requestKey = useMemo(() => ({
+    enabled: true,
+    args: [{ search, type, status: isApiMode ? "All" : status }, authenticatedRequest, canWrite],
+    scope: [user, reloadKey],
+  }), [search, type, status, isApiMode, authenticatedRequest, canWrite, user, reloadKey]);
+  const { data, error: loadError } = useApprovalResource(loadInteractionRows, requestKey, undefined, "Could not load interactions.");
+  const loading = data === null && !loadError;
+  const items = data?.[0] ?? [];
+  const customers = data?.[1] ?? [];
+  const error = writeError || loadError;
 
   async function toggleStatus(item) {
     try {
@@ -75,7 +72,7 @@ function Interactions() {
 
   return (
     <div className="crm-page">
-      <PageHeader title="Interactions" description="Review customer emails, calls, meetings and follow-ups in one place." action={canWrite ? <button type="button" className="crm-button crm-button-primary" onClick={() => { setError(""); setNotice(""); setForm(emptyForm()); setShowCreate(true); }}>+ Log interaction</button> : null} />
+      <PageHeader title="Customer Interactions" description="Record customer contact history: calls, emails, meetings, WhatsApp, notes and follow-ups. Logging does not send a message." action={canWrite ? <button type="button" className="crm-button crm-button-primary" onClick={() => { setError(""); setNotice(""); setForm(emptyForm()); setShowCreate(true); }}>+ Log interaction</button> : null} />
       <div className="crm-demo-notice">{isApiMode ? "Live Django mode · interaction records are stored in PostgreSQL. The backend model records type, subject, description and time; it does not have Pending/Completed status." : "Demo mode · interaction status and records are stored in local sample data."}</div>
       {notice && <div className="crm-success-banner" role="status">{notice}</div>}
       {error && !showCreate && <div className="crm-error-banner" role="alert">{error}</div>}
@@ -101,8 +98,8 @@ function Interactions() {
           </div>
           <label className="crm-form-field"><span>Subject *</span><input required maxLength={200} value={form.subject} onChange={(event) => setForm({ ...form, subject: event.target.value })} placeholder="e.g. Warranty follow-up" /></label>
           <label className="crm-form-field"><span>Description / notes</span><textarea rows="4" value={form.description} onChange={(event) => setForm({ ...form, description: event.target.value })} placeholder="Record the interaction summary" /></label>
-          {customers.length === 0 && <div className="crm-error-banner" role="alert">No customers are available in the current data source. Create a customer first.</div>}
-          {error && <div className="crm-error-banner" role="alert">{error}</div>}
+          {loading ? <p role="status">Loading customers…</p> : loadError ? <div className="crm-error-banner" role="alert">{loadError}</div> : customers.length === 0 && <div className="crm-error-banner" role="alert">No customers are available in the current data source. Create a customer first.</div>}
+          {writeError && <div className="crm-error-banner" role="alert">{writeError}</div>}
           <div className="crm-form-actions"><button type="button" className="crm-button crm-button-secondary" onClick={() => setShowCreate(false)}>Cancel</button><button type="submit" className="crm-button crm-button-primary" disabled={saving || customers.length === 0}>{saving ? "Saving…" : "Save interaction"}</button></div>
         </form>
       </Modal>}

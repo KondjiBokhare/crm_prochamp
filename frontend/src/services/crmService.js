@@ -501,13 +501,14 @@ export const getCommunicationHistory = (
 export const dispatchCommunication = (
   input = {},
   actor = "CRM Staff",
-  authenticatedRequest
+  authenticatedRequest,
+  otp
 ) =>
   crmCommunicationsMode === "api"
     ? operationsApi.dispatchApiCommunication(
         input,
-        actor,
-        authenticatedRequest
+        authenticatedRequest,
+        otp
       )
     : service.dispatchCommunication(input, actor);
 

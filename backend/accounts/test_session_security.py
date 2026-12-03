@@ -8,7 +8,7 @@ from .token_service import create_access_token, create_refresh_token, decode_tok
 from .views import persist_refresh_token
 
 
-@override_settings(ACTION_QUOTA_ENABLED=False)
+@override_settings(ACTION_QUOTA_ENABLED=False, STAFF_TOTP_REQUIRED=False)
 class SessionSecurityTests(APITestCase):
     def setUp(self):
         cache.clear()
@@ -71,3 +71,18 @@ class SessionSecurityTests(APITestCase):
         result = self.rotate(pair['refresh'])
         self.assertEqual(result.status_code, 200)
         self.assertEqual(decode_token(pair['refresh'], 'refresh')['exp'], decode_token(result.data['refresh'], 'refresh')['exp'])
+
+    def test_refresh_reuse_revokes_entire_family_but_not_other_session(self):
+        first, other = self.login(), self.login()
+        rotated = self.rotate(first['refresh'])
+        self.assertEqual(rotated.status_code, 200)
+        second = rotated.data
+        self.assertEqual(self.rotate(first['refresh']).status_code, 401)
+        self.assertEqual(self.me(first['access']), 401)
+        self.assertEqual(self.me(second['access']), 401)
+        self.assertEqual(self.rotate(second['refresh']).status_code, 401)
+        self.assertEqual(self.me(other['access']), 200)
+
+    def test_staff_access_lifetime_is_ten_minutes(self):
+        payload = decode_token(self.login()['access'])
+        self.assertEqual(payload['exp'] - payload['iat'], 600)

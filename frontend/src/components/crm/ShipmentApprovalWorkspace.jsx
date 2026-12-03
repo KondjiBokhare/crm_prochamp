@@ -1,4 +1,7 @@
-import {useEffect,useRef,useState} from 'react';
+import { useApprovalResource } from "../../hooks/useApprovalResource";
+import { isApprovalExpired } from "../../services/approvalExpiry";
+import { useCurrentTime } from "../../hooks/useCurrentTime";
+import {useMemo, useRef,useState} from 'react';
 import {ArrowRight, RefreshCw, ShieldCheck} from 'lucide-react';
 import {SectionCard,EmptyState,StatusBadge} from './CrmUI';
 import {createWriteRequestIdentity} from '../../services/writeRequestIdentity';
@@ -7,7 +10,7 @@ import '../../styles/category-approval.css';
 
 const labels={MAKER:'Shipment Maker · Shipment operations',REVIEWER:'Shipment Reviewer · Verification queue',APPROVER:'Shipment Approver · Final authorization'};
 const decisions={verify:'Verify and forward',approve:'Authorize operation',reject:'Reject'};
-const expired=row=>Date.parse(row.expires_at)<=Date.now();
+const expired=(row, now) =>isApprovalExpired(row.expires_at, now);
 function Evidence({data}) {
   return <div className="crm-approval-evidence crm-fulfillment-evidence">
     <div className="crm-fulfillment-evidence-heading"><h3>{data.order_number}</h3><StatusBadge status={shipmentActionLabels[data.action]||data.action}/></div>
@@ -26,17 +29,20 @@ function Evidence({data}) {
 }
 function Pager({page,data,busy,change}){return <div className="crm-approval-pagination"><button type="button" className="crm-button crm-button-secondary" disabled={busy||page<=1} onClick={()=>change(page-1)}>Previous</button><span>Page {page}</span><button type="button" className="crm-button crm-button-secondary" disabled={busy||!data?.next} onClick={()=>change(page+1)}>Next</button></div>;}
 export default function ShipmentApprovalWorkspace({stage,request,onApplied,onPolicyRefresh}){
-  const [search,setSearch]=useState(''),[query,setQuery]=useState(''),[targetPage,setTargetPage]=useState(1),[targets,setTargets]=useState(null),[target,setTarget]=useState(null);
-  const [queue,setQueue]=useState(null),[page,setPage]=useState(1),[reload,setReload]=useState(0),[selected,setSelected]=useState(null),[decision,setDecision]=useState('');
+  const now = useCurrentTime();
+  const [search,setSearch]=useState(''),[query,setQuery]=useState(''),[targetPage,setTargetPage]=useState(1),[target,setTarget]=useState(null);
+  const [page,setPage]=useState(1),[reload,setReload]=useState(0),[selected,setSelected]=useState(null),[decision,setDecision]=useState('');
   const [note,setNote]=useState(''),[otp,setOtp]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
   const [form,setForm]=useState({});
-  const inFlight=useRef(false),identity=useRef(null);if(!identity.current)identity.current=createWriteRequestIdentity();
-  useEffect(()=>{let live=true;setQueue(null);listShipmentApprovals(request,page).then(d=>{if(live)setQueue(d);}).catch(e=>{if(live)setError(e.message||'Queue unavailable.');});return()=>{live=false;};},[request,page,reload,stage]);
-  useEffect(()=>{if(stage!=='MAKER')return;let live=true;setTargets(null);listShipmentTargets(request,query,targetPage).then(d=>{if(live)setTargets(d);}).catch(e=>{if(live)setError(e.message||'Orders unavailable.');});return()=>{live=false;};},[request,query,targetPage,reload,stage]);
+  const inFlight=useRef(false),identity=useRef(null);if (identity.current === null) { identity.current=createWriteRequestIdentity(); }
+  const queueRequestKey = useMemo(() => ({ args: [request,page], scope: [request,page,reload,stage], enabled: true }), [request,page,reload,stage]);
+  const { data: queue } = useApprovalResource(listShipmentApprovals, queueRequestKey, setError, 'Queue unavailable.');
+  const targetsRequestKey = useMemo(() => ({ args: [request,query,targetPage], scope: [request,query,targetPage,reload,stage], enabled: stage === 'MAKER' }), [request,query,targetPage,reload,stage]);
+  const { data: targets } = useApprovalResource(listShipmentTargets, targetsRequestKey, setError, 'Orders unavailable.');
   function clear(){setForm({});setSelected(null);setTarget(null);setDecision('');setNote('');setOtp('');}
   function refresh(){clear();setReload(v=>v+1);setPage(1);setTargetPage(1);}
-  const allowed=selected&&!expired(selected)?shipmentDecisions(stage,selected.status):[];
-  async function submit(event){event.preventDefault();if(inFlight.current||!note.trim()||!/^\d{6}$/.test(otp)|| (stage==='MAKER'?!target:!allowed.includes(decision)))return;
+  const allowed=selected&&!expired(selected, now)?shipmentDecisions(stage,selected.status):[];
+  async function submit(event){event.preventDefault();if(stage !== 'MAKER' && isApprovalExpired(selected?.expires_at, Date.now()))return;if(inFlight.current||!note.trim()||!/^\d{6}$/.test(otp)|| (stage==='MAKER'?!target:!allowed.includes(decision)))return;
     inFlight.current=true;setBusy(true);setError('');setNotice('');
     try{const key=identity.current.keyFor(stage,stage==='MAKER'?[target.action,shipmentPayload(target,form),note.trim()]:[selected.id,decision,note.trim()]);
       const result=stage==='MAKER'?await submitShipment(request,target,form,note,otp,key):await decideShipment(request,selected,stage,decision,note,otp,key);

@@ -41,6 +41,10 @@ export async function getApiAnalytics({ from = "", to = "" } = {}, authenticated
     end_date: to,
   }), { method: "GET" });
 
+  for (const key of ["total_customers", "active_customers", "total_orders", "delivered_orders", "cancelled_orders"]) {
+    if (!Number.isSafeInteger(payload?.[key]) || payload[key] < 0) throw new Error("Invalid analytics count: " + key);
+  }
+
   // The current Django serializer returns aggregate metrics only (no time-series arrays).
   // Keep the backend field names/scopes explicit instead of inventing trend values.
   return {

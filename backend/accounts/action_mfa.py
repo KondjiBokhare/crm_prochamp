@@ -52,6 +52,8 @@ def require_action_mfa(request, action, *, force=False):
                 break
     if valid is None:
         failed_code(device, now)
+        from crm.security_alerts import record_staff_event
+        record_staff_event(actor, 'ACTION_MFA_INVALID')
         logger.warning('Action MFA rejected user_id=%s action=%s', actor.pk, action)
         # 403 rather than 401: do not trigger the client's JWT refresh logic.
         return reply({'detail': 'Invalid or already used code. Wait for a new authenticator code.', 'code': 'step_up_invalid'}, 403)

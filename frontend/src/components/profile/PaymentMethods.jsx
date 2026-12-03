@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useState } from "react";
+import { useMemo, useState } from "react";
 import { CreditCard, Smartphone, Pencil, Trash2, Plus, ShieldCheck } from "lucide-react";
 import { useAuth } from "../../context/AuthContext";
+import { customerAccountScope } from "../../services/customerAccountScope.js";
+import { useApprovalResource } from "../../hooks/useApprovalResource.js";
 import {
   createCustomerPaymentMethod,
   deleteCustomerPaymentMethod,
@@ -12,9 +14,11 @@ import {
 const EMPTY_FORM = { method_type: "UPI", label: "", provider: "", upi_id: "", last_four: "", is_default: false };
 
 function PaymentMethods() {
-  const { user, authenticatedRequest } = useAuth();
-  const [methods, setMethods] = useState([]);
-  const [loading, setLoading] = useState(Boolean(isStorefrontAccountApiEnabled));
+  const auth = useAuth();
+  return <PaymentMethodsContent key={customerAccountScope(auth.user)} user={auth.user} authenticatedRequest={auth.authenticatedRequest} />;
+}
+
+function PaymentMethodsContent({ user, authenticatedRequest }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -22,24 +26,13 @@ function PaymentMethods() {
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState(EMPTY_FORM);
 
-  const load = useCallback(async () => {
-    if (!isStorefrontAccountApiEnabled || user?.role !== "CUSTOMER") {
-      setMethods([]);
-      setLoading(false);
-      return;
-    }
-    setLoading(true);
-    try {
-      setMethods(await getCustomerPaymentMethods(authenticatedRequest));
-      setError("");
-    } catch (requestError) {
-      setError(requestError.message || "Could not load saved payment methods.");
-    } finally {
-      setLoading(false);
-    }
-  }, [authenticatedRequest, user?.id, user?.role]);
-
-  useEffect(() => { load(); }, [load]);
+  const [reload, setReload] = useState(0);
+  const enabled = isStorefrontAccountApiEnabled && user?.role === "CUSTOMER";
+  const key = useMemo(() => ({ enabled, args: [authenticatedRequest], reload }), [enabled, authenticatedRequest, reload]);
+  const resource = useApprovalResource(getCustomerPaymentMethods, key, undefined, "Could not load saved payment methods.");
+  const methods = resource.data ?? [];
+  const loading = enabled && resource.data === null && !resource.error;
+  const displayedError = error || resource.error;
 
   function startAdd() {
     setEditingId(null);
@@ -80,7 +73,7 @@ function PaymentMethods() {
       setShowForm(false);
       setEditingId(null);
       setNotice(editingId ? "Payment method updated." : "Payment method saved.");
-      await load();
+      setReload(value => value + 1);
     } catch (requestError) {
       setError(requestError.message || "Could not save this payment method.");
     } finally {
@@ -95,7 +88,7 @@ function PaymentMethods() {
     try {
       await deleteCustomerPaymentMethod(method.id, authenticatedRequest);
       setNotice("Payment method removed.");
-      await load();
+      setReload(value => value + 1);
     } catch (requestError) {
       setError(requestError.message || "Could not remove this payment method.");
     }
@@ -105,11 +98,11 @@ function PaymentMethods() {
     <section className="profile-card">
       <div className="profile-card-header">
         <div><h2>Payment Methods</h2><p>Save a masked payment reference for your account.</p></div>
-        {isStorefrontAccountApiEnabled && user?.role === "CUSTOMER" && !showForm && <button type="button" className="text-action-button" onClick={startAdd}>Manage Payment Methods</button>}
+        {enabled && !loading && !resource.error && !showForm && <button type="button" className="text-action-button" onClick={startAdd}>Manage Payment Methods</button>}
       </div>
-      {error && <div className="crm-error-banner" role="alert">{error}</div>}
+      {displayedError && <div className="crm-error-banner" role="alert">{displayedError}</div>}
       {notice && <p role="status" className="support-success-notice">{notice}</p>}
-      {loading ? <p>Loading saved payment methods…</p> : methods.length ? (
+      {loading ? <p>Loading saved payment methods…</p> : resource.error ? <button type="button" className="crm-button crm-button-secondary" onClick={() => setReload(value => value + 1)}>Retry</button> : methods.length ? (
         <div className="payment-list">
           {methods.map((payment) => (
             <div className="profile-payment-card" key={payment.id}>
@@ -128,7 +121,7 @@ function PaymentMethods() {
         </div>
       ) : <div className="support-customer-empty"><CreditCard size={24}/><strong>No saved payment methods yet</strong><p>Save a UPI ID or a card label with only its last four digits. Never enter a full card number or CVV.</p></div>}
 
-      {isStorefrontAccountApiEnabled && user?.role === "CUSTOMER" && !showForm && <button type="button" className="add-profile-item-button" onClick={startAdd}><Plus size={17}/> Add New Payment Method</button>}
+      {enabled && !loading && !resource.error && !showForm && <button type="button" className="add-profile-item-button" onClick={startAdd}><Plus size={17}/> Add New Payment Method</button>}
       {showForm && <form className="profile-edit-form payment-method-editor" onSubmit={save}>
         <h3>{editingId ? "Edit saved payment reference" : "Add a payment reference"}</h3>
         <div className="address-editor-grid">

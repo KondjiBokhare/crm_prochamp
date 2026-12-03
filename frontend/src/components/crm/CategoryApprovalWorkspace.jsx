@@ -1,4 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useApprovalResource } from "../../hooks/useApprovalResource";
+import { isApprovalExpired } from "../../services/approvalExpiry";
+import { useCurrentTime } from "../../hooks/useCurrentTime";
+import { useMemo, useRef, useState } from "react";
 import { ClipboardCheck, FilePlus2, RefreshCw, ShieldCheck } from "lucide-react";
 import "../../styles/category-approval.css";
 import { EmptyState, SectionCard, StatusBadge } from "./CrmUI";
@@ -11,7 +14,7 @@ const LABELS = {verify: "Verify and forward", approve: "Approve and apply", reje
 const date = value => value ? new Date(value).toLocaleString() : "—";
 
 export default function CategoryApprovalWorkspace({stage, request, iconOptions, categories = [], onPolicyRefresh}) {
-  const [queue, setQueue] = useState(null);
+  const now = useCurrentTime();
   const [page, setPage] = useState(1);
   const [reload, setReload] = useState(0);
   const [name, setName] = useState("");
@@ -28,16 +31,10 @@ export default function CategoryApprovalWorkspace({stage, request, iconOptions, 
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
   const writeIdentity = useRef(null);
-  if (!writeIdentity.current) writeIdentity.current = createWriteRequestIdentity();
+  if (writeIdentity.current === null) { writeIdentity.current = createWriteRequestIdentity(); }
 
-  useEffect(() => {
-    let active = true;
-    setQueue(null);
-    listCategoryApprovals(request, page).then(data => {
-      if (active) setQueue(data);
-    }).catch(err => { if (active) setError(err.message); });
-    return () => { active = false; };
-  }, [request, page, reload, stage]);
+  const queueRequestKey = useMemo(() => ({ args: [request, page], scope: [request, page, reload, stage], enabled: true }), [request, page, reload, stage]);
+  const { data: queue } = useApprovalResource(listCategoryApprovals, queueRequestKey, setError, "Request unavailable.");
 
   function refresh() {
     setSelected(null); setDecision(""); setNote(""); setOtp("");
@@ -46,7 +43,7 @@ export default function CategoryApprovalWorkspace({stage, request, iconOptions, 
 
   async function save(event) {
     event.preventDefault();
-    if (inFlight.current || (stage === "MAKER" && (operation === "CREATE" ? !name.trim() : !target)) || !note.trim() || !/^[0-9]{6}$/.test(otp) || (stage !== "MAKER" && (!selected || !decision))) return;
+    if (inFlight.current || (stage === "MAKER" && (operation === "CREATE" ? !name.trim() : !target)) || !note.trim() || !/^[0-9]{6}$/.test(otp) || (stage !== "MAKER" && (!selected || !decision || isApprovalExpired(selected.expires_at, Date.now())))) return;
     inFlight.current = true; setBusy(true); setError(""); setNotice("");
     try {
       // Do not rotate the key on an ambiguous network failure or a fresh OTP retry.
@@ -95,11 +92,11 @@ export default function CategoryApprovalWorkspace({stage, request, iconOptions, 
     </form>}
     <div className="crm-approval-queue-heading"><h3>{stage === "MAKER" ? "My proposal history" : "Awaiting your decision"}</h3>{queue && <span>{queue.count} requests</span>}</div>
     {!queue ? <p className="crm-loading" role="status">Queue unavailable or loading. Refresh to retry.</p> : queue.results.length === 0 ? <EmptyState title="No proposals on this page" message="Refresh the queue to check for new requests."/> : <div className="crm-table-wrap crm-approval-table-wrap" tabIndex={0} role="region" aria-label="Category approval requests"><table className="crm-table crm-approval-table"><thead><tr><th>Request</th><th>Proposal</th><th>Evidence and decisions</th><th>Status / expiry</th><th>Action</th></tr></thead><tbody>{queue.results.map(row => {
-      const expired = ["PENDING_REVIEW", "PENDING_APPROVAL"].includes(row.status) && Date.parse(row.expires_at) <= Date.now();
+      const expired = ["PENDING_REVIEW", "PENDING_APPROVAL"].includes(row.status) && isApprovalExpired(row.expires_at, now);
       return <tr key={row.id} className={selected?.id === row.id ? "is-selected" : ""}><td>#{row.id}<br/>{date(row.created_at)}</td><td><strong>{row.payload.name}</strong><br/>{row.action === "SET_STATUS" ? <>Category #{row.payload.category_id}<br/>{row.payload.expected_active ? "Active" : "Inactive"} → {row.payload.active ? "Active" : "Inactive"}</> : <>Create category<br/>Icon: {row.payload.iconKey || "—"}<br/>Active: {row.payload.active ? "Yes" : "No"}</>}</td><td>Maker #{row.maker_id}: {row.maker_reason}<br/>{row.reviewer_id && <>Reviewer #{row.reviewer_id}: {row.review_note}<br/></>}{row.approver_id && <>Approver #{row.approver_id}: {row.approval_note}<br/></>}</td><td><StatusBadge status={expired ? "Expired" : row.status.replaceAll("_", " ")}/><br/>{date(row.expires_at)}{row.result_id && <><br/>Category #{row.result_id}</>}</td><td>{!expired && allowedCategoryDecisions(stage, row.status).length > 0 && <button type="button" className="crm-button crm-button-secondary" disabled={busy} onClick={() => {setSelected(row); setDecision(""); setNote(""); setOtp("");}}>Inspect and decide</button>}{stage === "MAKER" && row.action !== "SET_STATUS" && (row.status === "REJECTED" || expired) && <button type="button" className="crm-button crm-button-secondary" disabled={busy} onClick={() => {setOperation("CREATE"); setName(row.payload.name); setIconKey(iconOptions.includes(row.payload.iconKey) ? row.payload.iconKey : "package"); setNote(""); setOtp("");}}>Copy to new proposal</button>}</td></tr>;
     })}</tbody></table></div>}
     {queue && <div className="crm-approval-pagination"><button type="button" className="crm-button crm-button-secondary" disabled={busy || page <= 1} onClick={() => {setSelected(null); setDecision(""); setNote(""); setOtp(""); setPage(p => p-1);}}>Previous</button><span>Page {page} · {queue.count} requests</span><button type="button" className="crm-button crm-button-secondary" disabled={busy || !queue.next} onClick={() => {setSelected(null); setDecision(""); setNote(""); setOtp(""); setPage(p => p+1);}}>Next</button></div>}
-    {selected && stage !== "MAKER" && <form className="crm-approval-form crm-approval-decision" onSubmit={save}>
+    {selected && stage !== "MAKER" && !isApprovalExpired(selected.expires_at, now) && <form className="crm-approval-form crm-approval-decision" onSubmit={save}>
       <div className="crm-approval-panel-heading"><ClipboardCheck size={19} aria-hidden="true"/><div><h3>Decision for #{selected.id} — {selected.payload.name}</h3><p>Inspect the proposal before recording your decision.</p></div></div>
       <div className="crm-approval-evidence">{selected.action === "SET_STATUS" && <p><strong>Category #{selected.payload.category_id} · requested status change</strong>{selected.payload.expected_active ? "Active" : "Inactive"} → {selected.payload.active ? "Active" : "Inactive"}</p>}<p><strong>Requested by #{selected.maker_id}</strong>{selected.maker_reason}</p>
       {selected.reviewer_id && <p><strong>Reviewed by #{selected.reviewer_id}</strong>{selected.review_note}</p>}</div>

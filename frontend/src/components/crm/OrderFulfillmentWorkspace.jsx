@@ -1,4 +1,7 @@
-import {useEffect,useRef,useState} from 'react';
+import { useApprovalResource } from "../../hooks/useApprovalResource";
+import { isApprovalExpired } from "../../services/approvalExpiry";
+import { useCurrentTime } from "../../hooks/useCurrentTime";
+import {useMemo, useRef,useState} from 'react';
 import {ArrowRight, RefreshCw, ShieldCheck} from 'lucide-react';
 import {SectionCard,EmptyState,StatusBadge} from './CrmUI';
 import {createWriteRequestIdentity} from '../../services/writeRequestIdentity';
@@ -8,7 +11,7 @@ import '../../styles/category-approval.css';
 const labels={MAKER:'Order Maker · Fulfillment & cancellation',REVIEWER:'Order Reviewer · Verification queue',APPROVER:'Order Approver · Final authorization'};
 const decisionLabel=(decision,data)=>decision==='approve'?(isRefundAction(data?.action)?'Authorize test refund':isCancellationAction(data?.action)?'Authorize cancellation':'Authorize fulfillment'):decision==='verify'?'Verify and forward':decision==='reject'?'Reject':'Submit decision';
 const stateLabel=value=>String(value||'').toLowerCase().replace(/^./,c=>c.toUpperCase());
-const expired=row=>Date.parse(row.expires_at)<=Date.now();
+const expired=(row, now) =>isApprovalExpired(row.expires_at, now);
 function Evidence({data,onInspect}) {
   return <div className="crm-approval-evidence crm-fulfillment-evidence">
     <div className="crm-fulfillment-evidence-heading"><h3>{data.order_number}</h3><button type="button" className="crm-button crm-button-secondary" onClick={()=>onInspect(data.order_number)}>Full order details</button></div>
@@ -25,20 +28,23 @@ function Evidence({data,onInspect}) {
 }
 function Pager({page,data,busy,change}){return <div className="crm-approval-pagination"><button type="button" className="crm-button crm-button-secondary" disabled={busy||page<=1} onClick={()=>change(page-1)}>Previous</button><span>Page {page}</span><button type="button" className="crm-button crm-button-secondary" disabled={busy||!data?.next} onClick={()=>change(page+1)}>Next</button></div>;}
 export default function OrderFulfillmentWorkspace({stage,request,onApplied,onPolicyRefresh,onInspect,refundEnabled=false}){
+  const now = useCurrentTime();
   const [operation,setOperation]=useState(FULFILLMENT_ACTION);
-  const [search,setSearch]=useState(''),[query,setQuery]=useState(''),[targetPage,setTargetPage]=useState(1),[targets,setTargets]=useState(null),[target,setTarget]=useState(null);
-  const [queue,setQueue]=useState(null),[page,setPage]=useState(1),[reload,setReload]=useState(0),[selected,setSelected]=useState(null),[decision,setDecision]=useState('');
+  const [search,setSearch]=useState(''),[query,setQuery]=useState(''),[targetPage,setTargetPage]=useState(1),[target,setTarget]=useState(null);
+  const [page,setPage]=useState(1),[reload,setReload]=useState(0),[selected,setSelected]=useState(null),[decision,setDecision]=useState('');
   const [note,setNote]=useState(''),[otp,setOtp]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
   const [warehouseReference,setWarehouseReference]=useState(''),[saleable,setSaleable]=useState(false);
   const warehouse={reference:warehouseReference,saleable};
   const warehouseReady=!isPackedAction(target?.action)||(saleable&&warehouseReference.trim().length>=3);
-  const inFlight=useRef(false),identity=useRef(null);if(!identity.current)identity.current=createWriteRequestIdentity();
-  useEffect(()=>{let live=true;setQueue(null);listFulfillmentApprovals(request,page).then(d=>{if(live)setQueue(d);}).catch(e=>{if(live)setError(e.message||'Queue unavailable.');});return()=>{live=false;};},[request,page,reload,stage]);
-  useEffect(()=>{if(stage!=='MAKER')return;let live=true;setTargets(null);listFulfillmentTargets(request,query,targetPage,operation).then(d=>{if(live)setTargets(d);}).catch(e=>{if(live)setError(e.message||'Orders unavailable.');});return()=>{live=false;};},[request,query,targetPage,reload,stage,operation]);
+  const inFlight=useRef(false),identity=useRef(null);if (identity.current === null) { identity.current=createWriteRequestIdentity(); }
+  const queueRequestKey = useMemo(() => ({ args: [request,page], scope: [request,page,reload,stage], enabled: true }), [request,page,reload,stage]);
+  const { data: queue } = useApprovalResource(listFulfillmentApprovals, queueRequestKey, setError, 'Queue unavailable.');
+  const targetsRequestKey = useMemo(() => ({ args: [request,query,targetPage,operation], scope: [request,query,targetPage,reload,stage,operation], enabled: stage === 'MAKER' }), [request,query,targetPage,reload,stage,operation]);
+  const { data: targets } = useApprovalResource(listFulfillmentTargets, targetsRequestKey, setError, 'Orders unavailable.');
   function clear(){setSelected(null);setTarget(null);setDecision('');setNote('');setOtp('');setWarehouseReference('');setSaleable(false);}
   function refresh(){clear();setReload(v=>v+1);setPage(1);setTargetPage(1);}
-  const allowed=selected&&!expired(selected)?fulfillmentDecisions(stage,selected.status):[];
-  async function submit(event){event.preventDefault();if(inFlight.current||!note.trim()||!/^\d{6}$/.test(otp)|| (stage==='MAKER'?(!target||!warehouseReady):!allowed.includes(decision)))return;
+  const allowed=selected&&!expired(selected, now)?fulfillmentDecisions(stage,selected.status):[];
+  async function submit(event){event.preventDefault();if(stage !== 'MAKER' && isApprovalExpired(selected?.expires_at, Date.now()))return;if(inFlight.current||!note.trim()||!/^\d{6}$/.test(otp)|| (stage==='MAKER'?(!target||!warehouseReady):!allowed.includes(decision)))return;
     inFlight.current=true;setBusy(true);setError('');setNotice('');
     try{const key=identity.current.keyFor(stage,stage==='MAKER'?[orderApprovalAction(target),fulfillmentPayload(target,warehouse),note.trim()]:[selected.id,decision,note.trim()]);
       const result=stage==='MAKER'?await submitFulfillment(request,target,note,otp,key,warehouse):await decideFulfillment(request,selected,stage,decision,note,otp,key);
@@ -56,7 +62,7 @@ export default function OrderFulfillmentWorkspace({stage,request,onApplied,onPol
         <section className="crm-fulfillment-panel">
           {stage==='MAKER'&&<div className="crm-fulfillment-picker">
             <h3>New order request</h3>
-            <label className="crm-form-field"><span>Operation</span><select value={operation} disabled={busy} onChange={e=>{clear();setTargets(null);setTargetPage(1);setOperation(e.target.value);}}><option value={FULFILLMENT_ACTION}>Authorize fulfillment</option><option value={CANCEL_ACTION}>Cancel unpacked COD order</option><option value={PACKED_CANCEL_ACTION}>Cancel packed COD order</option>{refundEnabled&&<><option value={REFUND_ACTION}>Cancel unpacked paid order / full test refund</option><option value={PACKED_REFUND_ACTION}>Cancel packed paid order / full test refund</option></>}</select></label>
+            <label className="crm-form-field"><span>Operation</span><select value={operation} disabled={busy} onChange={e=>{clear();setTargetPage(1);setOperation(e.target.value);}}><option value={FULFILLMENT_ACTION}>Authorize fulfillment</option><option value={CANCEL_ACTION}>Cancel unpacked COD order</option><option value={PACKED_CANCEL_ACTION}>Cancel packed COD order</option>{refundEnabled&&<><option value={REFUND_ACTION}>Cancel unpacked paid order / full test refund</option><option value={PACKED_REFUND_ACTION}>Cancel packed paid order / full test refund</option></>}</select></label>
             {operation===CANCEL_ACTION&&<p className="crm-fulfillment-hint">Only confirmed or processing COD orders without a packing record. Verify all goods are still saleable and physically available before requesting cancellation. Packed orders require separate reconciliation.</p>}
             {operation===REFUND_ACTION&&<p className="crm-fulfillment-hint">Unpacked prepaid test orders only. Final approval queues a full refund to the original payment. Cancellation and stock restoration happen only after verified gateway processing.</p>}
             {isPackedAction(operation)&&<p className="crm-fulfillment-hint">Approved packing only; no courier handover. Unpack and inspect every item, void the unused label as applicable, and record the warehouse reference. Do not request full restoration for missing or damaged goods.</p>}

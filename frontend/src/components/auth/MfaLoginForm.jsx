@@ -2,6 +2,10 @@ import { useRef, useState } from "react";
 import { ArrowLeft, CheckCircle2, ChevronDown, KeyRound, Mail, ShieldCheck } from "lucide-react";
 import "./security-auth.css";
 
+function BackToPasswordButton({ onCancel, busy }) {
+  return <button type="button" className="tg-mfa-back" onClick={onCancel} disabled={busy}><ArrowLeft size={16} aria-hidden="true" /> Back to password sign-in</button>;
+}
+
 export default function MfaLoginForm({ challenge, onVerify, onCancel }) {
   const [code, setCode] = useState("");
   const [newPassword, setNewPassword] = useState("");
@@ -33,12 +37,11 @@ export default function MfaLoginForm({ challenge, onVerify, onCancel }) {
     catch (err) { setError(err.message || "Could not start approved recovery."); }
     finally { inFlight.current = false; setBusy(false); }
   };
-  const Back = () => <button type="button" className="tg-mfa-back" onClick={onCancel} disabled={busy}><ArrowLeft size={16} aria-hidden="true" /> Back to password sign-in</button>;
   if (challenge.recovery_completed) return (
     <section className="tg-mfa-form" role="status">
       <div className="tg-mfa-heading"><span className="tg-mfa-icon"><CheckCircle2 aria-hidden="true" /></span><h3>Authenticator replaced</h3></div>
       <p>{challenge.account_remains_locked ? "Your required credential replacement is complete. Old sessions and backup codes were revoked. Your account remains locked until the administrator requests and an independent Security Officer approves unlock." : "Old sessions and backup codes have been revoked. Sign in with your password and a fresh code from your new authenticator to receive new backup codes."}</p>
-      <Back />
+      <BackToPasswordButton onCancel={onCancel} busy={busy} />
     </section>
   );
   if (challenge.recovery_request_submitted) return (
@@ -46,7 +49,7 @@ export default function MfaLoginForm({ challenge, onVerify, onCancel }) {
       <div className="tg-mfa-heading"><span className="tg-mfa-icon"><CheckCircle2 aria-hidden="true" /></span><h3>Recovery request submitted</h3></div>
       <p>Your registered email has been verified. Contact your authorized security administrator with this request ID. No CRM session has been created.</p>
       <code className="tg-mfa-key">{challenge.request_id}</code>
-      <Back />
+      <BackToPasswordButton onCancel={onCancel} busy={busy} />
     </section>
   );
   const title = customerEmail ? "Verify your email to sign in" : challenge.replacement_email_required ? "Verify approved recovery email" : challenge.replacement_totp_required ? "Register your new authenticator" : challenge.recovery_email_required ? "Verify recovery email" : assisted ? "Request account recovery" : challenge.email_verification_required ? "Verify your registered email" : challenge.enrollment_required ? "Set up your authenticator" : recovery ? "Use a recovery code" : "Verify your authenticator";
@@ -86,7 +89,7 @@ export default function MfaLoginForm({ challenge, onVerify, onCancel }) {
         {registered && !challenge.locked_recovery_only && challenge.assisted_recovery_available && <button type="button" className="tg-mfa-secondary" disabled={busy} onClick={() => { setAssisted(!assisted); setRecovery(false); setCode(""); setError(""); setRegenerate(false); }}>{assisted ? "Use authenticator instead" : "I lost my phone and recovery codes"}</button>}
         {allowRegenerate && <label className="tg-mfa-check"><input type="checkbox" checked={regenerate} onChange={event => setRegenerate(event.target.checked)} disabled={busy} /><span>Generate new recovery codes<small>All previous codes will be invalidated after verification.</small></span></label>}
       </details>}
-      <Back />
+      <BackToPasswordButton onCancel={onCancel} busy={busy} />
     </form>
   );
 }

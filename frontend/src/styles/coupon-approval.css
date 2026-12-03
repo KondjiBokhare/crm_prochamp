@@ -4,3 +4,9 @@
 .crm-coupon-comparison .is-changed {background:#edf4ff;color:#174b9c;font-weight:600;}
 @media(max-width:850px){.crm-coupon-fields{grid-template-columns:repeat(2,minmax(0,1fr));}}
 @media(max-width:540px){.crm-coupon-fields{grid-template-columns:minmax(0,1fr);}}
+
+.crm-coupon-approval .crm-coupon-field-error {color:#a52828;font-size:12px;line-height:1.45;overflow-wrap:anywhere;}
+.crm-coupon-approval input[aria-invalid="true"] {border-color:#a52828;}
+.crm-coupon-approval .crm-coupon-exposure {display:grid;gap:6px;padding:14px;border:1px solid #c4ccd5;border-radius:10px;background:#e8edf2;color:#26364b;}
+.crm-coupon-approval .crm-coupon-exposure strong {font-size:17px;}
+.crm-coupon-approval .crm-coupon-submit-hint {color:#526176;font-size:13px;line-height:1.5;}

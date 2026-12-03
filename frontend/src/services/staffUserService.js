@@ -51,6 +51,10 @@ export function canUserAccessPage(user, pageKey) {
     ? user.permissions
     : [];
 
+  if (pageKey === "auditLogs") {
+    return user.role === "ADMIN" && Boolean(user.organizationId) && !user.isSuperAdmin;
+  }
+
   if (pageKey === "userManagement") {
     if (user.isSuperAdmin === true) return true;
 
@@ -100,7 +104,9 @@ export function getPermittedCrmPath(user, requestedPath = "") {
   }
 
   const requested = String(requestedPath || "");
-  const requestedPathOnly = requested.split(/[?#]/)[0].replace(/\/+$/, "") || "/crm";
+  // An absent return URL is not a request for the CRM index. Returning
+  // the original empty string sends React Router back to the storefront.
+  const requestedPathOnly = requested.split(/[?#]/)[0].replace(/\/+$/, "");
 
   if (requestedPathOnly === CENTER_PATH && canAccessApprovalCenter(user)) return requested;
 
@@ -110,7 +116,7 @@ export function getPermittedCrmPath(user, requestedPath = "") {
     return requested;
   }
 
-  if (requestedPathOnly.startsWith("/crm")) {
+  if (requestedPathOnly === "/crm" || requestedPathOnly.startsWith("/crm/")) {
     const matchingPage = Object.entries(PAGE_PERMISSION_REGISTRY).find(
       ([, page]) => routeMatches(page.route, requestedPathOnly)
     );

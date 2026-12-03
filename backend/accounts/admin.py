@@ -29,7 +29,6 @@ CRM_PAGE_PERMISSION_CHOICES = (
     ("homepagePromotions", "Homepage Promotions"),
     ("userManagement", "User Management"),
     ("analytics", "Analytics"),
-    ("auditLogs", "Audit Logs"),
     ("inventory", "Inventory"),
     ("coupons", "Coupons & Discounts"),
     ("abandonedCarts", "Abandoned Carts"),

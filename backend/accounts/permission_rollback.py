@@ -45,7 +45,7 @@ def valid_snapshot(target, value):
     if not isinstance(value, dict) or set(value) != {'crm_permissions','approval_authorities','action_quota_limit'}:
         return False
     pages, grants, quota = value['crm_permissions'], value['approval_authorities'], value['action_quota_limit']
-    if (not isinstance(pages, list) or any(not isinstance(p, str) or p not in PAGE_PERMISSION_KEYS or p == 'userManagement' for p in pages)
+    if (not isinstance(pages, list) or any(not isinstance(p, str) or p not in PAGE_PERMISSION_KEYS or p in {'userManagement', 'auditLogs'} for p in pages)
             or (quota is not None and (type(quota) is not int or not 1 <= quota <= settings.ACTION_QUOTA_TOTAL_LIMIT))):
         return False
     try:

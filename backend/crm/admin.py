@@ -1,4 +1,5 @@
 from django.contrib import admin
+from django.conf import settings
 
 from .models import (
     Customer,
@@ -274,17 +275,17 @@ class AuditLogAdmin(admin.ModelAdmin):
     search_fields = (
         "entity_type",
         "entity_id",
-        "description",
         "user__email",
     )
 
+    exclude = ("description",)
     readonly_fields = (
         "organization",
         "user",
         "action",
         "entity_type",
         "entity_id",
-        "description",
+        "safe_description",
         "ip_address",
         "created_at",
     )
@@ -409,7 +410,7 @@ class HomepagePromotionSettingsAdmin(admin.ModelAdmin):
     readonly_fields = ("created_at", "updated_at")
 
 
-# Phase 23 administration views
+# Storefront settings and communications administration views
 from .models import CrmSettings, CommunicationTemplate, CommunicationLog, Notification
 
 
@@ -417,7 +418,16 @@ from .models import CrmSettings, CommunicationTemplate, CommunicationLog, Notifi
 class CrmSettingsAdmin(admin.ModelAdmin):
     list_display = ("organization", "updated_by", "updated_at")
     search_fields = ("organization__name",)
-    readonly_fields = ("created_at", "updated_at")
+    readonly_fields = ("organization", "data", "updated_by", "created_at", "updated_at")
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
 
 
 @admin.register(CommunicationTemplate)
@@ -427,6 +437,15 @@ class CommunicationTemplateAdmin(admin.ModelAdmin):
     search_fields = ("name", "subject", "body")
     readonly_fields = ("created_at", "updated_at")
 
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
 
 @admin.register(CommunicationLog)
 class CommunicationLogAdmin(admin.ModelAdmin):
@@ -434,6 +453,15 @@ class CommunicationLogAdmin(admin.ModelAdmin):
     list_filter = ("organization", "channel", "status")
     search_fields = ("subject", "body", "actor")
     readonly_fields = ("created_at", "sent_at")
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
 
 
 @admin.register(Notification)
@@ -443,8 +471,17 @@ class NotificationAdmin(admin.ModelAdmin):
     search_fields = ("title", "message", "source")
     readonly_fields = ("created_at",)
 
+    def has_add_permission(self, request):
+        return False
 
-# Phase 24 — anonymized storefront behaviour event audit
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
+# anonymized storefront behaviour event audit
 from .models import CustomerBehaviorEvent
 
 @admin.register(CustomerBehaviorEvent)
@@ -464,7 +501,7 @@ class CustomerBehaviorEventAdmin(admin.ModelAdmin):
         return False
 
 
-# Phase 25 storefront commerce data
+# storefront commerce data
 from .models import CrmCart, CrmCartItem, CrmWishlistItem, ProductReview
 
 @admin.register(CrmCart)
@@ -507,7 +544,7 @@ class ProductReviewAdmin(admin.ModelAdmin):
     readonly_fields = ("visitor_id", "verified_purchase", "created_at", "updated_at")
 
 
-# Phase 26 inventory and discounts
+# inventory and discounts
 from .models import StockMovement, DiscountCoupon
 
 @admin.register(StockMovement)
@@ -524,8 +561,18 @@ class DiscountCouponAdmin(admin.ModelAdmin):
     search_fields = ("code", "name")
     readonly_fields = ("used_count", "created_by", "created_at", "updated_at")
 
+    def has_add_permission(self, request):
+        return not settings.COUPON_APPROVAL_REQUIRED and super().has_add_permission(request)
 
-# Phase 27 order operations
+    def has_change_permission(self, request, obj=None):
+        return not settings.COUPON_APPROVAL_REQUIRED and super().has_change_permission(request, obj)
+
+    def has_delete_permission(self, request, obj=None):
+        return not settings.COUPON_APPROVAL_REQUIRED and super().has_delete_permission(request, obj)
+
+
+
+# order operations
 from .models import OrderShipment, OrderReturnRequest, OrderActivityEvent
 
 @admin.register(OrderShipment)

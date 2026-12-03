@@ -8,6 +8,10 @@ from django.urls import path
 
 from . import views
 from .promotion_approvals import BannerCapabilities, BannerTargets, BannerApproval, BannerDecision, PromotionCapabilities, PromotionTargets, PromotionApproval, PromotionDecision
+from .lead_approvals import LeadCapabilities, LeadTargets, LeadStaff, LeadApprovalView, LeadDecisionView
+from .communication_approvals import CommunicationApproval, CommunicationDecision, CommunicationCapabilities
+from .segment_approvals import SegmentCapabilities, SegmentApprovalView, SegmentDecisionView
+from .storefront_settings_approvals import StorefrontSettingsSnapshot, StorefrontSettingsApproval, StorefrontSettingsDecision, StorefrontSettingsHistory
 from .campaign_approvals import Capabilities as CampaignCapabilities, Targets as CampaignTargets, Segments as CampaignSegments, CampaignApprovalView, CampaignDecisionView
 from .review_approvals import Capabilities as ReviewCapabilities, Targets as ReviewTargets, ReviewApprovalView, ReviewDecisionView, CustomerEdit
 from .support_approvals import Capabilities as SupportCapabilities, Targets as SupportTargets, SupportApprovalView, SupportDecisionView
@@ -27,6 +31,10 @@ from .approval_center import ApprovalCenterView
 
 urlpatterns = [
     path("approvals/center/", ApprovalCenterView.as_view(), name="approval-center"),
+    path("approvals/storefront-settings/snapshot/", StorefrontSettingsSnapshot.as_view(), name="storefront-settings-approval-snapshot"),
+    path("approvals/storefront-settings/history/", StorefrontSettingsHistory.as_view(), name="storefront-settings-approval-history"),
+    path("approvals/storefront-settings/", StorefrontSettingsApproval.as_view(), name="storefront-settings-approval-list"),
+    path("approvals/storefront-settings/<int:pk>/decision/", StorefrontSettingsDecision.as_view(), name="storefront-settings-approval-decision"),
     path("approvals/banners/capabilities/", BannerCapabilities.as_view(), name="banners-approval-capabilities"),
     path("approvals/banners/targets/", BannerTargets.as_view(), name="banners-approval-targets"),
     path("approvals/banners/", BannerApproval.as_view(), name="banners-approval-list"),
@@ -35,6 +43,17 @@ urlpatterns = [
     path("approvals/homepage-promotions/targets/", PromotionTargets.as_view(), name="homepage-promotions-approval-targets"),
     path("approvals/homepage-promotions/", PromotionApproval.as_view(), name="homepage-promotions-approval-list"),
     path("approvals/homepage-promotions/<int:pk>/decision/", PromotionDecision.as_view(), name="homepage-promotions-approval-decision"),
+    path("approvals/leads/capabilities/", LeadCapabilities.as_view(), name="lead-approval-capabilities"),
+    path("approvals/leads/targets/", LeadTargets.as_view(), name="lead-approval-targets"),
+    path("approvals/leads/staff/", LeadStaff.as_view(), name="lead-approval-staff"),
+    path("approvals/leads/", LeadApprovalView.as_view(), name="lead-approval-list"),
+    path("approvals/leads/<int:pk>/decision/", LeadDecisionView.as_view(), name="lead-approval-decision"),
+    path("approvals/communications/capabilities/", CommunicationCapabilities.as_view(), name="communication-approval-capabilities"),
+    path("approvals/communications/", CommunicationApproval.as_view(), name="communication-approval-list"),
+    path("approvals/communications/<int:pk>/decision/", CommunicationDecision.as_view(), name="communication-approval-decision"),
+    path("approvals/segments/capabilities/", SegmentCapabilities.as_view(), name="segment-approval-capabilities"),
+    path("approvals/segments/", SegmentApprovalView.as_view(), name="segment-approval-list"),
+    path("approvals/segments/<int:pk>/decision/", SegmentDecisionView.as_view(), name="segment-approval-decision"),
     path("approvals/campaigns/capabilities/", CampaignCapabilities.as_view(), name="campaign-approval-capabilities"),
     path("approvals/campaigns/targets/", CampaignTargets.as_view(), name="campaign-approval-targets"),
     path("approvals/campaigns/segments/", CampaignSegments.as_view(), name="campaign-approval-segments"),
@@ -82,6 +101,9 @@ urlpatterns = [
     path("campaign-responses/<int:pk>/", views.CampaignResponseDetailView.as_view(), name="campaign-response-detail"),
     path("analytics/", views.AnalyticsView.as_view(), name="analytics"),
     path("audit-logs/", views.AuditLogListView.as_view(), name="audit-log-list"),
+    path("audit-logs/export/", views.AuditLogExportView.as_view(), name="audit-log-export"),
+    path("audit-logs/integrity/", views.AuditLogIntegrityView.as_view(), name="audit-log-integrity"),
+    path("audit-logs/security-alerts/", views.StaffSecurityAlertListView.as_view(), name="staff-security-alerts"),
 
     # Catalogue and inventory. GET product routes are public; writes are Management-only.
     path("approvals/categories/capabilities/", CategoryApprovalCapabilitiesView.as_view(), name="category-approval-capabilities"),
@@ -130,6 +152,7 @@ urlpatterns = [
     path("storefront-settings/", views.CrmSettingsView.as_view(), name="storefront-settings"),
     path("communication-templates/", views.CommunicationTemplateListCreateView.as_view(), name="communication-template-list-create"),
     path("communication-templates/<int:pk>/", views.CommunicationTemplateDetailView.as_view(), name="communication-template-detail"),
+    path("communications/audiences/", views.CommunicationAudienceListView.as_view(), name="communication-audiences"),
     path("communications/history/", views.CommunicationHistoryListView.as_view(), name="communication-history"),
     path("communications/dispatch/", views.CommunicationDispatchView.as_view(), name="communication-dispatch"),
     path("notifications/", views.NotificationListCreateView.as_view(), name="notification-list-create"),

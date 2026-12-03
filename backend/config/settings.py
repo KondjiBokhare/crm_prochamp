@@ -38,6 +38,10 @@ if not SECRET_KEY:
     raise RuntimeError("DJANGO_SECRET_KEY must be configured")
 
 JWT_SIGNING_KEY = os.getenv("JWT_SIGNING_KEY")
+# Enable only after same-site HTTPS frontend/API deployment is verified.
+BROWSER_REFRESH_COOKIE_ENABLED = os.getenv("BROWSER_REFRESH_COOKIE_ENABLED", "false").lower() in {"true", "1", "yes"}
+BROWSER_REFRESH_COOKIE_SECURE = True
+AUDIT_INTEGRITY_KEY = os.getenv("AUDIT_INTEGRITY_KEY", "")
 STAFF_TOTP_REQUIRED = os.getenv("STAFF_TOTP_REQUIRED", "false").lower() in {"true", "1", "yes"}
 CUSTOMER_EMAIL_OTP_REQUIRED = os.getenv("CUSTOMER_EMAIL_OTP_REQUIRED", "false").lower() in {"true", "1", "yes"}
 CATEGORY_CREATE_APPROVAL_REQUIRED = os.getenv("CATEGORY_CREATE_APPROVAL_REQUIRED", "false").lower() in {"true", "1", "yes"}
@@ -104,7 +108,7 @@ INSTALLED_APPS = [
     "rest_framework",
     "corsheaders",
     "accounts",
-    "crm",
+    "crm.apps.CrmConfig",
 ]
 
 
@@ -113,6 +117,7 @@ INSTALLED_APPS = [
 # --------------------------------------------------
 
 MIDDLEWARE = [
+    "config.response_security.ResponseSecurityMiddleware",
     "config.admin_gateway.PrivateAdminGatewayMiddleware",
     "django.middleware.security.SecurityMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",
@@ -339,6 +344,7 @@ AUTH_USER_MODEL = "accounts.User"
 from corsheaders.defaults import default_headers
 CORS_ALLOW_HEADERS = (*default_headers, "x-action-otp", "idempotency-key")
 CORS_EXPOSE_HEADERS = ("Retry-After",)
+CORS_ALLOW_CREDENTIALS = BROWSER_REFRESH_COOKIE_ENABLED
 
 CORS_ALLOWED_ORIGINS = [
     "http://localhost:5173",
@@ -411,6 +417,11 @@ if os.getenv("RENDER"):
     SESSION_COOKIE_SECURE = not DEBUG
     CSRF_COOKIE_SECURE = not DEBUG
 
+if BROWSER_REFRESH_COOKIE_ENABLED:
+    CSRF_COOKIE_SECURE = True
+    CORS_ALLOWED_ORIGINS = env_csv("CORS_ALLOWED_ORIGINS")
+    CSRF_TRUSTED_ORIGINS = env_csv("CSRF_TRUSTED_ORIGINS")
+
 # Fail closed until the order lifecycle is explicitly enabled. No live online gateway yet.
 SECURE_CHECKOUT_ENABLED = False
 ORDER_FULFILLMENT_APPROVAL_REQUIRED = False
@@ -433,5 +444,11 @@ RAZORPAY_REFUND_ENABLED = False
 RETURN_REFUND_APPROVAL_REQUIRED = False
 SUPPORT_APPROVAL_REQUIRED = False
 CAMPAIGN_APPROVAL_REQUIRED = False
+SEGMENT_APPROVAL_REQUIRED = False
+LEAD_APPROVAL_REQUIRED = False
+# Storefront settings never allow direct publication, even if approval is disabled.
+STOREFRONT_SETTINGS_APPROVAL_REQUIRED = True
+COMMUNICATION_APPROVAL_REQUIRED = True
+CUSTOMER_NOTIFICATION_EMAIL_ENABLED = os.getenv("CUSTOMER_NOTIFICATION_EMAIL_ENABLED", "false").lower() in {"true", "1", "yes"}
 PROMOTION_APPROVAL_REQUIRED = False
 REVIEW_APPROVAL_REQUIRED = False

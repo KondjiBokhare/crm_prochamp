@@ -264,7 +264,7 @@ class CategoryApprovalView(APIView):
         else:
             raise PermissionDenied()
         paginator = PageNumberPagination()
-        paginator.page_size = 25
+        paginator.page_size = getattr(self, "approval_page_size", 25)
         page = paginator.paginate_queryset(rows.order_by('-created_at', '-pk'), request, view=self)
         return paginator.get_paginated_response([_output(row) for row in page])
 
@@ -303,6 +303,7 @@ class CategoryApprovalView(APIView):
 
 
 class ApprovalDecisionMixin:
+    decision_serializer = Decision
     def get(self, request, pk):
         raise NotFound()
 
@@ -310,7 +311,7 @@ class ApprovalDecisionMixin:
         stage = self.stage(request)
         if stage not in ('REVIEWER', 'APPROVER'):
             raise PermissionDenied('Only a Reviewer or Approver may decide.')
-        serializer = Decision(data=request.data)
+        serializer = self.decision_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         decision, note = serializer.validated_data['decision'], serializer.validated_data['note']
         if decision not in ({'verify', 'reject'} if stage == 'REVIEWER' else {'approve', 'reject'}):

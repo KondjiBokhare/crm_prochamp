@@ -26,11 +26,16 @@ DATABASES = {'default': {
 # Separate dev-only signing/encryption domains, so SQLite tokens and pending
 # enrollment secrets cannot be reused with a fresh PostgreSQL identity.
 SECRET_KEY = 'local-postgres-only-not-a-production-secret-v1'
+AUDIT_INTEGRITY_KEY = os.getenv("LOCAL_POSTGRES_AUDIT_INTEGRITY_KEY", "")
 JWT_SIGNING_KEY = 'local-postgres-only-jwt-signing-key-not-production-v1'
 MFA_ENCRYPTION_KEY = base64.urlsafe_b64encode(
     hashlib.sha256(b'techgear-local-postgres-totp-only').digest()
 ).decode()
 EMAIL_FILE_PATH = BASE_DIR / 'local_mail_postgres'  # noqa: F405
+# Explicit local-only SMTP opt-in; never reuse production credentials implicitly.
+from .local_smtp import local_smtp_overrides  # noqa: E402
+
+globals().update(local_smtp_overrides(os.environ))
 MEDIA_ROOT = BASE_DIR / 'media' / 'local-postgres'  # noqa: F405
 ACTION_QUOTA_REDIS_URL = 'redis://127.0.0.1:6380/0'
 ACTION_QUOTA_KEY_PREFIX = 'techgear:local-postgres:action-quota:v1'
@@ -59,6 +64,8 @@ RAZORPAY_REFUND_ENABLED = os.getenv("LOCAL_RAZORPAY_REFUND_ENABLED", "false").lo
 RETURN_REFUND_APPROVAL_REQUIRED = os.getenv("LOCAL_RETURN_REFUND_APPROVAL_REQUIRED", "false").lower() in {"true", "1", "yes"}
 
 SUPPORT_APPROVAL_REQUIRED = os.getenv("LOCAL_SUPPORT_APPROVAL_REQUIRED", "false").lower() in {"true", "1", "yes"}
+LEAD_APPROVAL_REQUIRED = os.getenv("LOCAL_LEAD_APPROVAL_REQUIRED", "false").lower() in {"true", "1", "yes"}
+SEGMENT_APPROVAL_REQUIRED = os.getenv("LOCAL_SEGMENT_APPROVAL_REQUIRED", "false").lower() in {"true", "1", "yes"}
 CAMPAIGN_APPROVAL_REQUIRED = os.getenv("LOCAL_CAMPAIGN_APPROVAL_REQUIRED", "false").lower() in {"true", "1", "yes"}
 PROMOTION_APPROVAL_REQUIRED = os.getenv("LOCAL_PROMOTION_APPROVAL_REQUIRED", "false").lower() in {"true", "1", "yes"}
 REVIEW_APPROVAL_REQUIRED = os.getenv("LOCAL_REVIEW_APPROVAL_REQUIRED", "false").lower() in {"true", "1", "yes"}

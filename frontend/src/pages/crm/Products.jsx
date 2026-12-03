@@ -342,9 +342,9 @@ function ProductManagement({ readOnly = false, approvalPanel = null, approvalRef
     } finally {
       setLoading(false);
     }
-  }, [search, status, category, reloadKey, approvalRefresh, authenticatedRequest]);
+  }, [search, status, category, authenticatedRequest]);
 
-  useEffect(() => { refresh(); }, [refresh]);
+  useEffect(() => { refresh(); }, [refresh, reloadKey, approvalRefresh]);
 
   const categories = useMemo(() => {
     const names = new Set(categoryRecords.filter((item) => item.active).map((item) => item.name));

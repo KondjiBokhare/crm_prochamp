@@ -2,12 +2,14 @@ from rest_framework.decorators import api_view, authentication_classes, permissi
 from rest_framework.permissions import AllowAny
 from rest_framework.throttling import ScopedRateThrottle
 from .mfa_service import complete_login_challenge
+from .browser_refresh import cookie_auth_endpoint
 
 
 @api_view(['POST'])
 @authentication_classes([])
 @permission_classes([AllowAny])
 @throttle_classes([ScopedRateThrottle])
+@cookie_auth_endpoint("mfa")
 def verify_mfa_login(request):
     from .customer_email_login import customer_challenge_exists, verify_customer_email_login
     if customer_challenge_exists(request.data.get('challenge')):

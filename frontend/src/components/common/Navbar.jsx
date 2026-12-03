@@ -35,12 +35,13 @@ import {
   syncReviewReminderNotifications,
 } from "../../services/customerReviewUiService";
 import StoreLogo from "./StoreLogo";
+import { getPermittedCrmPath } from "../../services/staffUserService";
 
 function Navbar() {
   const navigate = useNavigate();
   const location = useLocation();
 
-  const { user, isAuthenticated, authenticatedRequest } = useAuth();
+  const { user, isAuthenticated, isCrmUser, authenticatedRequest } = useAuth();
 
   const { cartItems } = useCart();
 
@@ -79,7 +80,7 @@ const { wishlistCount } = useWishlist();
       ))
       .sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
     setNotifications(merged);
-  }, [canUseNotifications, user?.email, user?.role, user?.id, authenticatedRequest]);
+  }, [canUseNotifications, user, authenticatedRequest]);
 
   useEffect(() => {
     loadNotifications();
@@ -102,7 +103,7 @@ const { wishlistCount } = useWishlist();
       // Reminder generation is a UI enhancement; it must not break the storefront.
       console.warn("Could not check review reminders:", error?.message || error);
     }
-  }, [isAuthenticated, user?.email, user?.role, user?.id, authenticatedRequest]);
+  }, [isAuthenticated, user, authenticatedRequest]);
 
   useEffect(() => {
     syncReviewReminders();
@@ -230,14 +231,14 @@ const { wishlistCount } = useWishlist();
           {/* Account */}
           {isAuthenticated ? (
             <Link
-              to="/profile"
+              to={isCrmUser ? getPermittedCrmPath(user) : "/profile"}
               className="nav-action account-action"
             >
               <User size={23} />
 
               <div>
                 <small>
-                  Account
+                  {isCrmUser ? "CRM workspace" : "Account"}
                 </small>
 
                 <strong>

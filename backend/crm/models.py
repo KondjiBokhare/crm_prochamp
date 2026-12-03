@@ -3,6 +3,7 @@ from django.db import models
 from django.conf import settings
 from django.utils import timezone
 from accounts.models import Organization
+from .audit_safety import redact_audit_description
 
 
 class Customer(models.Model):
@@ -586,6 +587,8 @@ class AuditLog(models.Model):
         DELETE = "DELETE", "Delete"
         LOGIN = "LOGIN", "Login"
         LOGOUT = "LOGOUT", "Logout"
+        READ = "READ", "Read"
+        EXPORT = "EXPORT", "Export"
 
     organization = models.ForeignKey(
         Organization,
@@ -617,17 +620,59 @@ class AuditLog(models.Model):
     )
 
     created_at = models.DateTimeField(auto_now_add=True)
+    integrity_sequence = models.PositiveBigIntegerField(null=True, editable=False)
+    integrity_previous = models.CharField(max_length=64, blank=True, default="", editable=False)
+    integrity_digest = models.CharField(max_length=64, blank=True, default="", editable=False)
 
     class Meta:
         ordering = ["-created_at"]
+        constraints = [models.UniqueConstraint(fields=["organization", "integrity_sequence"], name="audit_chain_org_sequence_uniq")]
         indexes = [
             models.Index(fields=["organization", "created_at"]),
             models.Index(fields=["user", "created_at"]),
             models.Index(fields=["action"]),
         ]
 
+    def save(self, *args, **kwargs):
+        self.description = redact_audit_description(self.description)
+        if args:
+            raise TypeError("Audit save requires keyword arguments.")
+        from .audit_integrity import append_audit_log
+        return append_audit_log(self, super().save, kwargs)
+
+    def delete(self, *args, **kwargs):
+        from .audit_integrity import AuditIntegrityError
+        raise AuditIntegrityError("Audit records are append-only.")
+
+    @property
+    def safe_description(self):
+        return redact_audit_description(self.description)
+
     def __str__(self):
         return f"{self.action} {self.entity_type} by {self.user}"
+
+class AuditChainHead(models.Model):
+    organization = models.OneToOneField(Organization, on_delete=models.CASCADE, primary_key=True,
+                                        related_name="audit_chain_head")
+    sequence = models.PositiveBigIntegerField(default=0, editable=False)
+    digest = models.CharField(max_length=64, editable=False)
+    signature = models.CharField(max_length=64, editable=False)
+
+
+class StaffSecurityEvent(models.Model):
+    organization = models.ForeignKey(Organization, on_delete=models.CASCADE, related_name='staff_security_events')
+    # Snapshot the actor ID; 0 represents a platform/operator integrity check.
+    actor_id = models.PositiveBigIntegerField()
+    kind = models.CharField(max_length=32)
+    window_start = models.DateTimeField()
+    last_seen = models.DateTimeField()
+    event_count = models.PositiveBigIntegerField(default=1)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['organization', 'actor_id', 'kind', 'window_start'],
+                                               name='staff_security_window_uniq')]
+        indexes = [models.Index(fields=['organization', 'last_seen'], name='staff_security_org_seen_idx')]
+
 
 class Category(models.Model):
     organization = models.ForeignKey(
@@ -798,7 +843,7 @@ class SupportTicketMessage(models.Model):
     def __str__(self):
         return f"Message for {self.ticket.ticket_code} by {self.author_name}"
 
-# Phase 22 — Leads, banners and homepage promotion settings
+# Leads, banners and homepage promotion settings
 class Lead(models.Model):
     class LeadStatus(models.TextChoices):
         NEW = "New", "New"
@@ -940,7 +985,7 @@ class HomepagePromotionSettings(models.Model):
         return f"Homepage promotions — {self.organization.name}"
 
 
-# Phase 23 — persisted storefront settings, communications and notifications
+# persisted storefront settings, communications and notifications
 class CrmSettings(models.Model):
     """Organization-scoped JSON settings used by the public store and CRM editor."""
     organization = models.OneToOneField(
@@ -1059,7 +1104,7 @@ class Notification(models.Model):
         return self.title
 
 
-# Phase 24 — pseudonymous crm behaviour events
+# pseudonymous crm behaviour events
 
 class CustomerBehaviorEvent(models.Model):
     """Pseudonymous product/search journey event; deliberately stores no PII."""
@@ -1116,7 +1161,7 @@ class CustomerBehaviorEvent(models.Model):
         return f"{self.event_type} · {self.event_id}"
 
 
-# Phase 25 — crm cart, wishlist, and moderated product reviews
+# crm cart, wishlist, and moderated product reviews
 
 class CrmCart(models.Model):
     organization = models.ForeignKey(
@@ -1577,6 +1622,7 @@ class RazorpayWebhookReceipt(models.Model):
     event_type = models.CharField(max_length=32)
     gateway_order_id = models.CharField(max_length=80)
     gateway_payment_id = models.CharField(max_length=80)
+    gateway_refund_id = models.CharField(max_length=80, blank=True, default='')
     state = models.CharField(max_length=12, default='PENDING', choices=[
         ('PENDING', 'Pending'), ('DONE', 'Processed'), ('REVIEW', 'Needs review')])
     attempts = models.PositiveIntegerField(default=0)
@@ -1602,6 +1648,9 @@ class RazorpayRefund(models.Model):
     receipt = models.CharField(max_length=50, unique=True)
     amount = models.PositiveBigIntegerField()
     gateway_refund_id = models.CharField(max_length=80, unique=True, null=True, blank=True)
+    idempotency_key = models.CharField(max_length=64, blank=True, default='')
+    recovery_attempts = models.PositiveIntegerField(default=0)
+    last_diagnostic = models.CharField(max_length=120, blank=True, default='')
     state = models.CharField(max_length=12, choices=State.choices, default=State.QUEUED)
     next_attempt_at = models.DateTimeField(default=timezone.now)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -1674,3 +1723,23 @@ class SecureReplacement(models.Model):
     approval = models.OneToOneField(BusinessApprovalRequest, on_delete=models.PROTECT, related_name="+")
     stock_movement = models.OneToOneField(StockMovement, on_delete=models.PROTECT, related_name="+")
     created_at = models.DateTimeField(auto_now_add=True)
+
+
+class CustomerNotificationEmail(models.Model):
+    """One delivery attempt per new customer notification and recipient."""
+    class Status(models.TextChoices):
+        PENDING = 'PENDING', 'Pending'
+        SENDING = 'SENDING', 'Sending'
+        SENT = 'SENT', 'Sent'
+        SKIPPED = 'SKIPPED', 'Skipped'
+        FAILED = 'FAILED', 'Failed or uncertain'
+
+    notification = models.ForeignKey(Notification, on_delete=models.CASCADE, related_name='email_deliveries')
+    recipient = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='+')
+    recipient_email = models.EmailField()
+    status = models.CharField(max_length=12, choices=Status.choices, default=Status.PENDING, db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['notification', 'recipient'], name='crm_notif_email_once')]

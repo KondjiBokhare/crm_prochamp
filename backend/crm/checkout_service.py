@@ -1,4 +1,4 @@
-"""Checkout phase 1: allocate sellable stock, never pretend to verify payment.
+"""Secure checkout: allocate sellable stock, never pretend to verify payment.
 
 Lock order: organization -> allocation/order -> products by PK -> coupon.
 HELD is a local unpaid reservation only. No gateway request is made here.
@@ -137,7 +137,7 @@ def allocate_stock(order, user, products, lines, coupon, key, digest, online):
 
 @transaction.atomic
 def release_expired_reservation(org_id, allocation_id):
-    """Release only this phase's unpaid holds. Never reuse for a live gateway without reconciliation."""
+    """Release only unpaid checkout holds. Never reuse for a live gateway without reconciliation."""
     org = Organization.objects.select_for_update().get(pk=org_id)
     record = Allocation.objects.select_for_update().filter(pk=allocation_id, organization=org,
         state=Allocation.State.HELD, expires_at__lte=timezone.now()).first()

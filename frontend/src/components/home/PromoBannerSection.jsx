@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { safeInternalPath, safeBannerImage, safeHexColor } from "../../utils/safeDisplayUrl";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { getStorefrontBanners, recordBannerClick, recordBannerImpression } from "../../services/crmService";
 
@@ -13,7 +14,7 @@ function shadeHex(hex, factor = 0.62) {
 function PromoBannerSection() {
   const [banners, setBanners] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [tracked, setTracked] = useState([]);
+  const tracked = useRef(new Set());
 
   useEffect(() => {
     let active = true;
@@ -25,27 +26,27 @@ function PromoBannerSection() {
   }, []);
 
   useEffect(() => {
-    const untracked = banners.filter((banner) => !tracked.includes(banner.id));
-    if (!untracked.length) return;
-    untracked.forEach((banner) => recordBannerImpression(banner.id).catch(() => {}));
-    setTracked((current) => [...current, ...untracked.map((banner) => banner.id)]);
-  }, [banners, tracked]);
+    for (const banner of banners) {
+      if (banner.id == null || tracked.current.has(banner.id)) continue;
+      tracked.current.add(banner.id);
+      recordBannerImpression(banner.id).catch(() => {});
+    }
+  }, [banners]);
 
   if (loading || banners.length === 0) return null;
 
   return (
     <section className="promo-section promo-section-managed" aria-label="Current promotions">
       {banners.map((banner) => {
-        const baseColor = banner.backgroundColor || "#1266bb";
-        const style = banner.imageUrl
-          ? { background: `linear-gradient(90deg, rgba(0,0,0,.62), rgba(0,0,0,.12)), url("${banner.imageUrl}") center / cover no-repeat`, color: banner.textColor || "#ffffff" }
-          : { background: `linear-gradient(135deg, ${shadeHex(baseColor, 0.62)} 0%, ${baseColor} 100%)`, color: banner.textColor || "#ffffff" };
+        const baseColor = safeHexColor(banner.backgroundColor, "#1266bb");
+        const imageUrl = safeBannerImage(banner.imageUrl);
+        const textColor = safeHexColor(banner.textColor, "#ffffff");
+        const style = imageUrl
+          ? { background: `linear-gradient(90deg, rgba(0,0,0,.62), rgba(0,0,0,.12)), url("${imageUrl}") center / cover no-repeat`, color: textColor }
+          : { background: `linear-gradient(135deg, ${shadeHex(baseColor, 0.62)} 0%, ${baseColor} 100%)`, color: textColor };
         const handleClick = () => { recordBannerClick(banner.id).catch(() => {}); };
-        const targetUrl = String(banner.targetUrl || "/products");
-        const isExternal = /^https?:\/\//i.test(targetUrl);
-        const action = isExternal
-          ? <a className="promo-button" href={targetUrl} target="_blank" rel="noreferrer" onClick={handleClick}>{banner.buttonText || "Shop Now"} →</a>
-          : <Link className="promo-button" to={targetUrl} onClick={handleClick}>{banner.buttonText || "Shop Now"} →</Link>;
+        const targetUrl = safeInternalPath(banner.targetUrl) || "/products";
+        const action = <Link className="promo-button" to={targetUrl} onClick={handleClick}>{banner.buttonText || "Shop Now"} →</Link>;
 
         return (
           <article key={banner.id} className="promo-banner promo-banner-managed" style={style}>
@@ -55,7 +56,7 @@ function PromoBannerSection() {
               {banner.subtitle && <p>{banner.subtitle}</p>}
               {action}
             </div>
-            {!banner.imageUrl && <div className="promo-product" aria-hidden="true" />}
+            {!imageUrl && <div className="promo-product" aria-hidden="true" />}
           </article>
         );
       })}

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import {
   Heart,
   Share2,
@@ -17,9 +17,11 @@ function ProductGallery({
   const galleryImages = Array.isArray(images) ? images.filter(Boolean) : [];
   const [activeImage, setActiveImage] = useState(0);
 
-  useEffect(() => {
+  const [previousGallery, setPreviousGallery] = useState(() => ({ productId, count: galleryImages.length }));
+  if (previousGallery.productId !== productId || previousGallery.count !== galleryImages.length) {
+    setPreviousGallery({ productId, count: galleryImages.length });
     setActiveImage(0);
-  }, [productId, galleryImages.length]);
+  }
 
   const {
     toggleWishlist,

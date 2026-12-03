@@ -16,7 +16,7 @@ from .organization_invitation import digest_code
 from .serializers import PAGE_PERMISSION_KEYS, split_display_name
 
 STAFF_ROLES = {value for value, _ in User.Role.choices} - {User.Role.ADMIN, User.Role.PLATFORM_ADMIN, User.Role.PLATFORM_SECURITY_OFFICER, User.Role.CUSTOMER}
-STAFF_PERMISSIONS = set(PAGE_PERMISSION_KEYS) - {'userManagement', 'storefrontSettings'}
+STAFF_PERMISSIONS = set(PAGE_PERMISSION_KEYS) - {'userManagement', 'storefrontSettings', 'auditLogs'}
 
 
 def authorized_issuer(user, organization_id):

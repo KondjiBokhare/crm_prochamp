@@ -1,3 +1,6 @@
+import LeadApprovalWorkspace from "../../components/crm/LeadApprovalWorkspace";
+import { leadPolicy } from "../../services/leadApproval";
+import { useApprovalResource } from "../../hooks/useApprovalResource";
 import { useEffect, useMemo, useState } from "react";
 import { ArrowRight, CalendarClock, Download, Plus, Search, UserRoundCheck, TrendingUp } from "lucide-react";
 import { useAuth } from "../../context/AuthContext";
@@ -47,7 +50,7 @@ function LeadForm({ initial = EMPTY_FORM, onSubmit, onCancel, saving, error }) {
   );
 }
 
-function Leads() {
+function LeadRecords({canWrite, onAppliedKey}) {
   const { user, authenticatedRequest } = useAuth();
   const actor = user?.name || user?.email || "CRM Staff";
   const [leads, setLeads] = useState([]);
@@ -75,8 +78,9 @@ function Leads() {
       .catch((err) => { if (active) setError(err.message || "Could not load leads."); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [reloadKey, authenticatedRequest]);
+  }, [reloadKey, authenticatedRequest, onAppliedKey]);
 
+  const owners = [...new Set([...ASSIGNEES, ...leads.map(lead=>lead.assignedTo).filter(Boolean)])];
   const visibleLeads = useMemo(() => {
     const query = search.trim().toLowerCase();
     return leads.filter((lead) => {
@@ -94,18 +98,20 @@ function Leads() {
     const activeLeads = leads.filter((lead) => !["Converted", "Lost"].includes(lead.status));
     const qualified = leads.filter((lead) => ["Qualified", "Proposal"].includes(lead.status));
     const converted = leads.filter((lead) => lead.status === "Converted");
-    const pipelineValue = activeLeads.reduce((sum, lead) => sum + (Number(lead.estimatedValue) || 0), 0);
+    const pipelineValue = qualified.reduce((sum, lead) => sum + (Number(lead.estimatedValue) || 0), 0);
     const due = activeLeads.filter((lead) => lead.nextFollowUpAt && lead.nextFollowUpAt <= new Date().toISOString().slice(0, 10)).length;
-    return { total: leads.length, qualified: qualified.length, converted: converted.length, pipelineValue, due };
+    return { total: leads.length, qualified: qualified.length, converted: converted.length, pipelineValue, due, stages: STATUSES.map(label=>({label,value:leads.filter(lead=>lead.status===label).length})) };
   }, [leads]);
 
   async function runAction(action, successMessage) {
+    if (!canWrite) return;
     setError(""); setNotice("");
     try { await action(); setNotice(successMessage); setReloadKey((key) => key + 1); if (activeLead) { const refreshed = await getLeads({}, authenticatedRequest); setActiveLead(refreshed.find((item) => String(item.id) === String(activeLead.id)) || null); } }
     catch (err) { setError(err.message || "Could not update lead."); }
   }
 
   async function saveLead(form) {
+    if (!canWrite) return;
     setSaving(true); setFormError("");
     try {
       if (editingLead) await updateLead(editingLead.id, { ...form, score: Number(form.score), estimatedValue: Number(form.estimatedValue) }, actor, authenticatedRequest);
@@ -115,11 +121,11 @@ function Leads() {
     finally { setSaving(false); }
   }
 
-  function openEdit(lead) { setEditingLead(lead); setFormError(""); setShowCreate(true); }
+  function openEdit(lead) { if (!canWrite) return; setEditingLead(lead); setFormError(""); setShowCreate(true); }
 
   async function handleFollowUp(event) {
     event.preventDefault();
-    if (!activeLead) return;
+    if (!canWrite || !activeLead) return;
     setError("");
     try {
       await addLeadFollowUp(activeLead.id, followUp, actor, authenticatedRequest);
@@ -132,6 +138,7 @@ function Leads() {
   }
 
   async function handleConvert(lead) {
+    if (!canWrite) return;
     const ok = window.confirm(`Convert ${lead.name} into a customer? An existing customer with the same email will be linked instead of duplicated.`);
     if (!ok) return;
     try {
@@ -152,7 +159,7 @@ function Leads() {
 
   return (
     <div className="crm-page crm-leads-page">
-      <PageHeader title="Lead management" description="Capture prospects, qualify opportunities, plan follow-ups and convert qualified leads into customers." action={<div className="crm-leads-header-actions"><button type="button" className="crm-button crm-button-secondary" onClick={exportCsv}><Download size={15}/> Export CSV</button><button type="button" className="crm-button crm-button-primary" onClick={() => { setEditingLead(null); setFormError(""); setShowCreate(true); }}><Plus size={16}/> Add lead</button></div>} />
+      <PageHeader title="Lead management" description="Capture prospects, qualify opportunities, plan follow-ups and convert qualified leads into customers." action={<div className="crm-leads-header-actions"><button type="button" className="crm-button crm-button-secondary" onClick={exportCsv}><Download size={15}/> Export CSV</button>{canWrite&&<button type="button" className="crm-button crm-button-primary" onClick={() => { setEditingLead(null); setFormError(""); setShowCreate(true); }}><Plus size={16}/> Add lead</button>}</div>} />
       {crmLeadsMode === "mock" ? <div className="crm-demo-notice">Demo mode · lead records and follow-up history are stored in this browser only; conversions create/link a demo customer.</div> : <div className="crm-demo-notice">Django API mode · lead records and follow-ups are saved in the organization database. Conversions create or link a real CRM customer record.</div>}
       {notice && <div className="crm-success-banner" role="status">{notice}</div>}
       {error && <div className="crm-error-banner" role="alert">{error}</div>}
@@ -164,12 +171,13 @@ function Leads() {
         <MetricCard label="Follow-ups due" value={metrics.due} note="Due today or overdue" tone="orange" />
       </div>
 
+      {!loading && !error && <section className="crm-card"><div className="crm-card-header"><div><h2>Lead pipeline</h2><p>Current recorded stages · all loaded leads</p></div><strong>{metrics.total?`${(metrics.converted/metrics.total*100).toFixed(1)}% converted`:"No leads"}</strong></div><div className="crm-analytics-insight">{metrics.stages.map(row=><div className="crm-analytics-insight-row" key={row.label}><div><span>{row.label}</span><strong>{row.value}</strong></div><div className="crm-analytics-insight-track" aria-hidden="true"><span style={{width:`${metrics.total?row.value/metrics.total*100:0}%`}}/></div></div>)}</div></section>}
       <section className="crm-card crm-leads-list-card">
         <div className="crm-toolbar crm-leads-toolbar">
           <label className="crm-search-field"><span className="sr-only">Search leads</span><Search size={15}/><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search name, email, company or lead ID…" /></label>
           <label className="crm-filter-field"><span>Status</span><select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}><option>All</option>{STATUSES.map((status) => <option key={status}>{status}</option>)}</select></label>
           <label className="crm-filter-field"><span>Source</span><select value={sourceFilter} onChange={(event) => setSourceFilter(event.target.value)}><option>All</option>{SOURCES.map((source) => <option key={source}>{source}</option>)}</select></label>
-          <label className="crm-filter-field"><span>Assigned to</span><select value={ownerFilter} onChange={(event) => setOwnerFilter(event.target.value)}><option>All</option>{ASSIGNEES.map((owner) => <option key={owner}>{owner}</option>)}</select></label>
+          <label className="crm-filter-field"><span>Assigned to</span><select value={ownerFilter} onChange={(event) => setOwnerFilter(event.target.value)}><option>All</option>{owners.map((owner) => <option key={owner}>{owner}</option>)}</select></label>
           <label className="crm-filter-field"><span>Created from</span><input type="date" value={dateFrom} onChange={(event) => setDateFrom(event.target.value)} /></label>
           <label className="crm-filter-field"><span>Created to</span><input type="date" value={dateTo} onChange={(event) => setDateTo(event.target.value)} /></label>
           <span className="crm-result-count">{visibleLeads.length} of {leads.length} leads</span>
@@ -181,13 +189,13 @@ function Leads() {
               <td>{lead.source}</td><td><StatusBadge status={lead.status}/></td><td>{lead.assignedTo || "Unassigned"}</td>
               <td><div className="crm-lead-score"><span><i style={{ width: `${Math.max(0, Math.min(100, Number(lead.score) || 0))}%` }}/></span><strong>{lead.score ?? 0}</strong></div></td>
               <td className="crm-strong-cell">{money(lead.estimatedValue)}</td><td>{dateLabel(lead.nextFollowUpAt)}</td>
-              <td><div className="crm-lead-row-actions"><button type="button" className="crm-button crm-button-secondary crm-button-small" onClick={() => setActiveLead(lead)}>Manage</button><button type="button" className="crm-button crm-button-secondary crm-button-small" onClick={() => openEdit(lead)} disabled={lead.status === "Converted"}>Edit</button></div></td>
+              <td><div className="crm-lead-row-actions"><button type="button" className="crm-button crm-button-secondary crm-button-small" onClick={() => setActiveLead(lead)}>{canWrite?"Manage":"View"}</button><button type="button" className="crm-button crm-button-secondary crm-button-small" onClick={() => openEdit(lead)} disabled={!canWrite || lead.status === "Converted"}>Edit</button></div></td>
             </tr>)}
           </tbody></table></div>
         )}
       </section>
 
-      {showCreate && <Modal title={editingLead ? `Edit ${editingLead.id}` : "Add new lead"} description="Capture the prospect and the next action so the team can track qualification." onClose={() => { setShowCreate(false); setEditingLead(null); setFormError(""); }} width="760px">
+      {canWrite && showCreate && <Modal title={editingLead ? `Edit ${editingLead.id}` : "Add new lead"} description="Capture the prospect and the next action so the team can track qualification." onClose={() => { setShowCreate(false); setEditingLead(null); setFormError(""); }} width="760px">
         <LeadForm key={editingLead?.id || "new-lead"} initial={editingLead || EMPTY_FORM} onSubmit={saveLead} onCancel={() => { setShowCreate(false); setEditingLead(null); }} saving={saving} error={formError}/>
       </Modal>}
 
@@ -195,20 +203,20 @@ function Leads() {
         <div className="crm-lead-detail">
           <div className="crm-lead-detail-stats"><div><span>Status</span><StatusBadge status={activeLead.status}/></div><div><span>Estimated value</span><strong>{money(activeLead.estimatedValue)}</strong></div><div><span>Score</span><strong>{activeLead.score}/100</strong></div><div><span>Created</span><strong>{dateLabel(activeLead.createdAt)}</strong></div></div>
           <div className="crm-form-grid crm-lead-inline-controls">
-            <label className="crm-form-field"><span>Qualification status</span><select value={activeLead.status} disabled={activeLead.status === "Converted"} onChange={(event) => runAction(() => updateLeadStatus(activeLead.id, event.target.value, actor, authenticatedRequest), `Lead status changed to ${event.target.value}.`)}>{STATUSES.map((status) => <option key={status} disabled={status === "Converted"}>{status}</option>)}</select></label>
-            <label className="crm-form-field"><span>Assigned owner</span><select value={activeLead.assignedTo || "Unassigned"} disabled={activeLead.status === "Converted"} onChange={(event) => runAction(() => assignLead(activeLead.id, event.target.value, actor, authenticatedRequest), `Lead assigned to ${event.target.value}.`)}>{ASSIGNEES.map((owner) => <option key={owner}>{owner}</option>)}</select></label>
+            <label className="crm-form-field"><span>Qualification status</span><select value={activeLead.status} disabled={!canWrite || activeLead.status === "Converted"} onChange={(event) => runAction(() => updateLeadStatus(activeLead.id, event.target.value, actor, authenticatedRequest), `Lead status changed to ${event.target.value}.`)}>{STATUSES.map((status) => <option key={status} disabled={status === "Converted"}>{status}</option>)}</select></label>
+            <label className="crm-form-field"><span>Assigned owner</span><select value={activeLead.assignedTo || "Unassigned"} disabled={!canWrite || activeLead.status === "Converted"} onChange={(event) => runAction(() => assignLead(activeLead.id, event.target.value, actor, authenticatedRequest), `Lead assigned to ${event.target.value}.`)}>{[...new Set([...ASSIGNEES,activeLead.assignedTo||"Unassigned"])].map((owner) => <option key={owner}>{owner}</option>)}</select></label>
           </div>
           {activeLead.notes && <div className="crm-lead-notes"><strong>Requirements / notes</strong><p>{activeLead.notes}</p></div>}
-          {activeLead.status !== "Converted" && activeLead.status !== "Lost" && <button type="button" className="crm-button crm-button-primary crm-lead-convert" onClick={() => handleConvert(activeLead)}><UserRoundCheck size={15}/> Convert to customer <ArrowRight size={14}/></button>}
+          {canWrite && activeLead.status !== "Converted" && activeLead.status !== "Lost" && <button type="button" className="crm-button crm-button-primary crm-lead-convert" onClick={() => handleConvert(activeLead)}><UserRoundCheck size={15}/> Convert to customer <ArrowRight size={14}/></button>}
           {activeLead.status === "Converted" && <div className="crm-success-banner">Converted to customer #{activeLead.convertedCustomerId} on {dateTimeLabel(activeLead.convertedAt)}.</div>}
-          <div className="crm-lead-followup-section">
+          {canWrite&&<div className="crm-lead-followup-section">
             <h3><CalendarClock size={17}/> Log a follow-up</h3>
             <form className="crm-form crm-lead-followup-form" onSubmit={handleFollowUp}>
               <div className="crm-form-grid"><label className="crm-form-field"><span>Type</span><select value={followUp.type} onChange={(event) => setFollowUp((old) => ({ ...old, type: event.target.value }))}>{["Call", "Email", "Meeting", "Note"].map((type) => <option key={type}>{type}</option>)}</select></label><label className="crm-form-field"><span>Next follow-up</span><input type="date" value={followUp.nextFollowUpAt} onChange={(event) => setFollowUp((old) => ({ ...old, nextFollowUpAt: event.target.value }))}/></label></div>
               <label className="crm-form-field"><span>Summary *</span><textarea required rows="2" maxLength="1000" value={followUp.summary} onChange={(event) => setFollowUp((old) => ({ ...old, summary: event.target.value }))} placeholder="What was discussed and what happens next?" /></label>
-              <div className="crm-form-actions"><button className="crm-button crm-button-primary" type="submit" disabled={activeLead.status === "Converted"}>Save follow-up</button></div>
+              <div className="crm-form-actions"><button className="crm-button crm-button-primary" type="submit" disabled={!canWrite || activeLead.status === "Converted"}>Save follow-up</button></div>
             </form>
-          </div>
+          </div>}
           <div className="crm-lead-history-section"><h3><TrendingUp size={17}/> Activity history</h3>
             {[...(activeLead.followUps || []).map((item) => ({ ...item, kind: "followup" })), ...(activeLead.statusHistory || []).map((item, index) => ({ ...item, id: `history-${index}`, kind: "status" }))].sort((a, b) => String(b.at || "").localeCompare(String(a.at || ""))).map((item) => <div className="crm-lead-history-item" key={item.id}><span className="crm-lead-history-dot"/><div><strong>{item.kind === "followup" ? `${item.type}: ${item.summary}` : item.event === "Assignment" ? `Assignment: ${item.from} → ${item.to}` : `Status: ${item.status}`}</strong><small>{dateTimeLabel(item.at)} · {item.by || "System"}{item.nextFollowUpAt ? ` · Next: ${dateLabel(item.nextFollowUpAt)}` : ""}</small></div></div>)}
           </div>
@@ -218,4 +226,17 @@ function Leads() {
   );
 }
 
-export default Leads;
+export default function Leads() {
+  const { user, authenticatedRequest } = useAuth();
+  const isApiMode = crmLeadsMode === 'api';
+  const [tab,setTab]=useState('records'),[reload,setReload]=useState(0),[policyReload,setPolicyReload]=useState(0);
+  const key=useMemo(()=>({enabled:isApiMode,args:[authenticatedRequest],scope:[user,authenticatedRequest,policyReload]}),[isApiMode,user,authenticatedRequest,policyReload]);
+  const {data:policy,error}=useApprovalResource(leadPolicy,key,undefined,'Lead policy unavailable.');
+  const secure=isApiMode&&policy?.enabled===true;
+  const canWrite=!isApiMode||policy?.enabled===false;
+  return <>
+    {isApiMode&&!policy&&<div className="crm-demo-notice" role="status">{error||'Checking lead approval policy…'} <button type="button" className="crm-button crm-button-secondary" onClick={()=>setPolicyReload(v=>v+1)}>Retry policy</button></div>}
+    {secure&&<div className="return-tabs"><button type="button" aria-pressed={tab==='records'} onClick={()=>setTab('records')}>Lead records</button>{policy.stage?<button type="button" aria-pressed={tab==='approvals'} onClick={()=>setTab('approvals')}>Lead approvals · {policy.stage}</button>:<span>Read-only · No lead approval authority</span>}</div>}
+    {secure&&policy.stage&&tab==='approvals'?<LeadApprovalWorkspace key={`${user?.id}:${policy.stage}`} stage={policy.stage} request={authenticatedRequest} onApplied={()=>setReload(v=>v+1)}/>:<LeadRecords key={`${user?.id}:${canWrite}`} canWrite={canWrite} onAppliedKey={reload}/>}
+  </>;
+}

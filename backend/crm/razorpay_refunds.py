@@ -1,9 +1,10 @@
-"""Test-only cancellation and returned-item refunds; never retry an ambiguous POST.
+"""Test-only refunds; automatic worker never retries an ambiguous POST.
 
 The worker polls the authenticated API, not untrusted client or webhook fields.
 Finalization requires independently fetched, matching processed refund evidence.
 """
 import re
+import uuid
 from datetime import timedelta
 from django.conf import settings
 from django.db import transaction
@@ -12,7 +13,7 @@ from rest_framework.exceptions import APIException
 from accounts.models import Organization
 from . import razorpay_service as gateway
 from .checkout_service import CheckoutConflict
-from .models import RazorpayRefund as Refund, RazorpayAttempt, BusinessApprovalRequest as Approval
+from .models import RazorpayRefund as Refund, RazorpayAttempt, BusinessApprovalRequest as Approval, AuditLog
 from .business_approvals import ApprovalConflict
 from .order_fulfillment_approvals import REFUND_ACTIONS, PACKED_ACTIONS, refund_enabled, _cancellation_snapshot, _cancel_locked
 from .storefront_utils import invalidate_storefront_cache
@@ -83,8 +84,17 @@ def finish(pk, remote):
     rid = validate_refund(row, remote)
     if remote['status'] == 'failed':
         raise CheckoutConflict('Gateway refund failed; no stock released.')
+    # Serialize identity binding with other reconciliation paths.
+    with transaction.atomic():
+        _, current = lock_row(pk)
+        if current.state not in (Refund.State.CREATING, Refund.State.PENDING):
+            return False
+        require_recovery(current)
+        validate_refund(current, remote)
+        current.gateway_refund_id = rid
+        current.state = Refund.State.PENDING
+        current.save(update_fields=['gateway_refund_id','state','updated_at'])
     if remote['status'] == 'pending':
-        Refund.objects.filter(pk=pk, state__in=['CREATING','PENDING']).update(gateway_refund_id=rid, state='PENDING', updated_at=timezone.now())
         return False
     payment = gateway.gateway('GET', f'payments/{row.attempt.gateway_payment_id}')
     if (payment.get('id') != row.attempt.gateway_payment_id or payment.get('order_id') != row.attempt.gateway_order_id
@@ -92,6 +102,7 @@ def finish(pk, remote):
             or payment.get('amount_refunded') != row.amount or payment.get('refund_status') != ('full' if row.amount == row.attempt.amount else 'partial')
             or payment.get('status') not in (('captured','refunded') if row.amount == row.attempt.amount else ('captured',))):
         # Gateway's payment summary may lag. Keep held; retry reads later.
+        Refund.objects.filter(pk=pk,state='PENDING').update(last_diagnostic='PAYMENT_SUMMARY_UNCONFIRMED')
         return False
     with transaction.atomic():
         org, row = lock_row(pk)
@@ -99,6 +110,7 @@ def finish(pk, remote):
             return False
         if row.state not in (Refund.State.CREATING, Refund.State.PENDING):
             return False
+        require_recovery(row)
         validate_refund(row, remote)
         order = local_evidence(row)
         if row.return_item_id:
@@ -107,7 +119,8 @@ def finish(pk, remote):
         else:
             _cancel_locked(row.approval, org, row.approval.approver, order, refund=row)
         row.gateway_refund_id, row.state = rid, Refund.State.PROCESSED
-        row.save(update_fields=['gateway_refund_id','state','updated_at'])
+        row.last_diagnostic = ''
+        row.save(update_fields=['gateway_refund_id','state','last_diagnostic','updated_at'])
         transaction.on_commit(lambda: invalidate_storefront_cache(org.pk), robust=True)
     return True
 
@@ -124,6 +137,7 @@ def process_refund(pk):
         return False
     row = Refund.objects.select_related('attempt').get(pk=pk)
     try:
+        require_recovery(row)
         if row.state == Refund.State.QUEUED:
             preflight(row)  # read failure is safe to retry later
             with transaction.atomic():
@@ -132,23 +146,22 @@ def process_refund(pk):
                     return False
                 local_evidence(row)
                 row.state = Refund.State.CREATING
-                row.save(update_fields=['state','updated_at'])
-            # Durable claim BEFORE network mutation. Never repeat this POST, even after timeout.
-            remote = gateway.gateway('POST', f'payments/{row.attempt.gateway_payment_id}/refund',
-                {'amount': row.amount, 'speed': 'normal', 'receipt': row.receipt})
-            rid = validate_refund(row, remote)
-            Refund.objects.filter(pk=pk, state='CREATING').update(gateway_refund_id=rid, state='PENDING', updated_at=timezone.now())
-            remote = gateway.gateway('GET', f'refunds/{rid}')
+                row.idempotency_key = uuid.uuid4().hex
+                row.save(update_fields=['state','idempotency_key','updated_at'])
+            # Durable claim BEFORE network mutation. Automatic reconciliation only reads after timeout.
+            remote = submit_claimed(row)
         else:
             remote = find_remote(row)
             if remote is None:
+                # Preserve any original POST diagnostic; a missing record is not proof of failure.
+                Refund.objects.filter(pk=pk, state='CREATING', last_diagnostic='').update(last_diagnostic='REMOTE_NOT_FOUND')
                 return False
         return finish(pk, remote)
     except (CheckoutConflict, ApprovalConflict):
-        Refund.objects.filter(pk=pk, state__in=['QUEUED','CREATING','PENDING']).update(state='REVIEW', updated_at=timezone.now())
+        Refund.objects.filter(pk=pk, state__in=['QUEUED','CREATING','PENDING']).update(state='REVIEW', last_diagnostic='EVIDENCE_REVIEW', updated_at=timezone.now())
         return False
-    except APIException:
-        # Provider timeout: leave the claim and allocation intact; poll, never retry POST.
+    except APIException as exc:
+        record_failure(pk, exc)
         return False
 
 
@@ -163,3 +176,84 @@ def reconcile_refunds(limit=10):
     for pk in list(due.order_by('next_attempt_at','pk').values_list('pk',flat=True)[:limit]):
         counts['refunds_completed' if process_refund(pk) else 'refunds_deferred'] += 1
     return counts
+
+
+def record_failure(pk, exc):
+    diagnostic = exc.diagnostic if isinstance(exc, gateway.GatewayUnavailable) else 'GATEWAY_UNAVAILABLE'
+    Refund.objects.filter(pk=pk, state__in=['QUEUED','CREATING','PENDING']).update(last_diagnostic=diagnostic)
+
+
+def submit_claimed(row):
+    # Immutable body and a durable, provider-supported key. Never invent a new key on retry.
+    remote = gateway.gateway('POST', f'payments/{row.attempt.gateway_payment_id}/refund',
+        {'amount': row.amount, 'speed': 'normal', 'receipt': row.receipt}, refund_idempotency=row.idempotency_key)
+    rid = validate_refund(row, remote)
+    with transaction.atomic():
+        _, current = lock_row(row.pk)
+        validate_refund(current, remote)
+        if current.state == Refund.State.CREATING:
+            current.gateway_refund_id, current.state = rid, Refund.State.PENDING
+            current.save(update_fields=['gateway_refund_id','state','updated_at'])
+    return gateway.gateway('GET', f'refunds/{rid}')
+
+
+def require_recovery(row):
+    from .returned_refunds import enabled as return_enabled
+    if (not refund_enabled() or row.attempt.key_id != settings.RAZORPAY_KEY_ID
+            or (row.return_item_id and not return_enabled())):
+        raise CheckoutConflict('Refund policy or gateway account mismatch.')
+
+
+def recover_existing(pk, *, retry=False, allow_legacy=False):
+    """Privileged local operator only. No POST by default; never reset the state.
+
+    Retry requires a captured unrefunded payment, empty authenticated refund list,
+    unchanged approved evidence, a due lease and the original receipt/body.
+    Legacy claims require separate explicit confirmation of receipt-based protection.
+    """
+    row = Refund.objects.select_related('attempt').get(pk=pk)
+    require_recovery(row)
+    if row.state == Refund.State.PROCESSED:
+        return 'ALREADY_PROCESSED'
+    if row.state not in (Refund.State.CREATING, Refund.State.PENDING):
+        raise CheckoutConflict('Only unresolved creation or pending refunds can be recovered.')
+    remote = find_remote(row)
+    if remote is not None:
+        try:
+            finish(pk, remote)
+        except (CheckoutConflict, ApprovalConflict):
+            Refund.objects.filter(pk=pk, state__in=['CREATING','PENDING']).update(state='REVIEW', last_diagnostic='EVIDENCE_REVIEW')
+            raise
+        return Refund.objects.values_list('state', flat=True).get(pk=pk)
+    if not retry:
+        return 'REMOTE_NOT_FOUND_NO_RETRY'
+    if not row.idempotency_key and not allow_legacy:
+        raise CheckoutConflict('Legacy claim: explicit legacy retry confirmation is required.')
+    preflight(row)
+    with transaction.atomic():
+        org, current = lock_row(pk)
+        require_recovery(current)
+        now = timezone.now()
+        if (current.state != Refund.State.CREATING or current.gateway_refund_id
+                or current.next_attempt_at > now or current.recovery_attempts >= 3
+                or current.idempotency_key != row.idempotency_key
+                or current.amount != row.amount or current.receipt != row.receipt):
+            raise CheckoutConflict('Refund changed, is leased, or retry limit reached.')
+        local_evidence(current)
+        if not current.idempotency_key:
+            # Only this explicit legacy recovery may attach a new key; original receipt remains unchanged.
+            current.idempotency_key = uuid.uuid4().hex
+        current.recovery_attempts += 1
+        current.next_attempt_at = now + timedelta(minutes=2)
+        current.save(update_fields=['idempotency_key','recovery_attempts','next_attempt_at','updated_at'])
+        AuditLog.objects.create(organization=org, user=None, action='UPDATE', entity_type='RazorpayRefund',
+            entity_id=str(pk), description='Local operator authorized a bounded same-receipt test refund recovery attempt.')
+    try:
+        remote = submit_claimed(current)
+        finish(pk, remote)
+    except (CheckoutConflict, ApprovalConflict):
+        Refund.objects.filter(pk=pk,state__in=['CREATING','PENDING']).update(state='REVIEW',last_diagnostic='EVIDENCE_REVIEW')
+        raise
+    except APIException as exc:
+        record_failure(pk, exc)
+    return Refund.objects.values_list('state', flat=True).get(pk=pk)

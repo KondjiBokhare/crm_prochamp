@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Package, Heart, Star, Crown, Camera } from "lucide-react";
 import { useAuth } from "../../context/AuthContext";
+import { customerAccountScope } from "../../services/customerAccountScope.js";
 
 import { useWishlist } from "../../context/WishlistContext";
 import {
@@ -11,10 +12,14 @@ import { getStorefrontVisitorId } from "../../services/storefrontCommerceApiServ
 
 
 function ProfileHeader() {
-  const { user, authenticatedRequest, authenticatedBlobRequest } = useAuth();
+  const auth = useAuth();
+  return <ProfileHeaderContent key={customerAccountScope(auth.user)} user={auth.user} authenticatedRequest={auth.authenticatedRequest} authenticatedBlobRequest={auth.authenticatedBlobRequest} />;
+}
+
+function ProfileHeaderContent({ user, authenticatedRequest, authenticatedBlobRequest }) {
   const displayName = user?.name || "Customer";
   const initials = displayName.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0]).join("").toUpperCase() || "C";
-  const [photoUrl, setPhotoUrl] = useState("");
+  const [photo, setPhoto] = useState(null);
   const [photoMessage, setPhotoMessage] = useState("");
   const [uploading, setUploading] = useState(false);
   const [photoVersion, setPhotoVersion] = useState(0);
@@ -26,6 +31,7 @@ function ProfileHeader() {
 
   const inputRef = useRef(null);
   const canManagePhoto = user?.role === "CUSTOMER" && isStorefrontAccountApiEnabled;
+  const photoUrl = canManagePhoto && photo && photo.request === authenticatedBlobRequest && photo.version === photoVersion ? photo.url : "";
 
   useEffect(() => {
   if (
@@ -78,7 +84,6 @@ function ProfileHeader() {
 }, [
   authenticatedRequest,
   canManagePhoto,
-  user?.id,
 ]);
 
   useEffect(() => {
@@ -89,20 +94,18 @@ function ProfileHeader() {
         .then((blob) => {
           if (!active) return;
           objectUrl = URL.createObjectURL(blob);
-          setPhotoUrl(objectUrl);
+          setPhoto({ request: authenticatedBlobRequest, version: photoVersion, url: objectUrl });
         })
         .catch((error) => {
           if (active && error?.status !== 404) setPhotoMessage(error.message || "Could not load profile photo.");
-          if (active) setPhotoUrl("");
+          if (active) setPhoto(null);
         });
-    } else {
-      setPhotoUrl("");
     }
     return () => {
       active = false;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [authenticatedBlobRequest, canManagePhoto, user?.id, photoVersion]);
+  }, [authenticatedBlobRequest, canManagePhoto, photoVersion]);
 
   const choosePhoto = useCallback(() => {
     setPhotoMessage("");

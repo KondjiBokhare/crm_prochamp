@@ -56,6 +56,10 @@ return {1, counts[1]+cost, counts[2]+cost, 0}
 '''
 
 
+class StaffQuotaExceeded(Throttled):
+    """Distinguish authoritative action-budget denials from generic HTTP throttles."""
+
+
 class QuotaUnavailable(APIException):
     status_code = 503
     default_detail = 'Action quota verification is temporarily unavailable. Please try again later.'
@@ -125,7 +129,7 @@ def quota_snapshot(user_id, action='overview', *, cost=0, user_limit=None, emerg
 
 # Notification read-state is UI housekeeping, not a staff business write.
 EXCLUDED_ROUTES = {'notification-read', 'notification-read-all'}
-AUTH_WRITE_ROUTES = {'staff-invitations', 'staff-detail', 'organization-list-create', 'recovery-decision', 'security-lock-decision', 'temporary-admin'}
+AUTH_WRITE_ROUTES = {'staff-sessions', 'staff-invitations', 'staff-detail', 'organization-list-create', 'recovery-decision', 'security-lock-decision', 'temporary-admin'}
 
 
 def request_action(request):
@@ -170,5 +174,5 @@ class StaffActionQuotaThrottle(BaseThrottle):
         if not result['allowed']:
             logger.info('Staff quota exhausted user_id=%s action=%s emergency=%s', request.user.pk, action, emergency)
             detail = 'Hourly emergency security action quota reached.' if emergency else 'Hourly staff action quota reached.'
-            raise Throttled(wait=max(1, result['retry_after']), detail=detail)
+            raise StaffQuotaExceeded(wait=max(1, result['retry_after']), detail=detail)
         return True

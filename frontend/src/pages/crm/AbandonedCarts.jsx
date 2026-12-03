@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
+import { useMemo, useState } from "react";
+import { useApprovalResource } from "../../hooks/useApprovalResource.js";
 import { Clock3, RefreshCw  } from "lucide-react";
 import { useAuth } from "../../context/AuthContext";
 import { getAbandonedCarts } from "../../services/crmCommerceOpsApiService";
@@ -9,37 +10,32 @@ const money = (value) => new Intl.NumberFormat("en-IN", { style: "currency", cur
 const dateLabel = (value) => value ? new Date(value).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" }) : "—";
 
 function AbandonedCarts() {
-  const { authenticatedRequest } = useAuth();
-  const [carts, setCarts] = useState([]);
+  const { user, authenticatedRequest } = useAuth();
   const [minAgeHours, setMinAgeHours] = useState("24");
   const [search, setSearch] = useState("");
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
   const [reloadToken, setReloadToken] = useState(0);
-  const [summary, setSummary] = useState({ count: 0, minAgeHours: 24 });
 
-  const refresh = useCallback(async () => {
-    if (crmAbandonedCartsMode !== "api") { setLoading(false); return; }
-    setLoading(true); setError("");
-    try {
-      const result = await getAbandonedCarts({ minAgeHours, search }, authenticatedRequest);
-      setCarts(result.items); setSummary({ count: result.count, minAgeHours: result.minAgeHours });
-    } catch (err) { setError(err?.message || "Could not load abandoned carts."); }
-    finally { setLoading(false); }
-  }, [authenticatedRequest, minAgeHours, search, reloadToken]);
-  useEffect(() => { refresh(); }, [refresh]);
+  const requestKey = useMemo(() => ({
+    enabled: crmAbandonedCartsMode === "api",
+    args: [{ minAgeHours, search }, authenticatedRequest],
+    scope: [user, reloadToken],
+  }), [minAgeHours, search, authenticatedRequest, user, reloadToken]);
+  const { data, error } = useApprovalResource(getAbandonedCarts, requestKey, undefined, "Could not load abandoned carts.");
+  const loading = requestKey.enabled && data === null && !error;
+  const carts = data?.items ?? [];
+  const summary = { minAgeHours: data?.minAgeHours ?? Number(minAgeHours) };
   const estimatedValue = carts.reduce((sum, cart) => sum + cart.subtotal, 0);
   const totalItems = carts.reduce((sum, cart) => sum + cart.quantityCount, 0);
 
   return <div className="crm-page">
     <PageHeader title="Abandoned Carts" description="Review old non-empty carts and their current catalogue value. Visitor identifiers are partially masked; no customer email or phone is available in this model." action={<button type="button" className="crm-button crm-button-secondary crm-button-small" onClick={() => setReloadToken((value) => value + 1)}><RefreshCw size={13}/> Refresh</button>}/>
     {crmAbandonedCartsMode !== "api" && <div className="crm-demo-notice">API mode is not enabled. Add VITE_CRM_ABANDONED_CARTS_MODE=api and restart Vite.</div>}
-    <div className="crm-demo-notice">Recovery messaging is not configured in this phase. This screen only reports persisted carts; it does not email, SMS or notify visitors.</div>
+    <div className="crm-demo-notice">Recovery messaging is not configured. This screen only reports persisted carts; it does not email, SMS or notify visitors.</div>
     {error && <div className="crm-error-banner" role="alert">{error}</div>}
     <div className="crm-metrics-grid">
-      <MetricCard label="Abandoned carts" value={carts.length} note={`Not updated for ${summary.minAgeHours}h or more`} tone="blue"/>
-      <MetricCard label="Estimated cart value" value={money(estimatedValue)} note="Current product prices; not order revenue" tone="green"/>
-      <MetricCard label="Items in carts" value={totalItems} note="Total unit quantity" tone="purple"/>
+      <MetricCard label="Abandoned carts" value={data ? carts.length : "—"} note={`Not updated for ${summary.minAgeHours}h or more`} tone="blue"/>
+      <MetricCard label="Estimated cart value" value={data ? money(estimatedValue) : "—"} note="Current product prices; not order revenue" tone="green"/>
+      <MetricCard label="Items in carts" value={data ? totalItems : "—"} note="Total unit quantity" tone="purple"/>
       <MetricCard label="Recovery status" value="Report only" note="No recovery delivery provider configured" tone="orange"/>
     </div>
     <SectionCard title="Old carts" subtitle="Age is measured from the last saved cart update, not from a checkout-start event.">

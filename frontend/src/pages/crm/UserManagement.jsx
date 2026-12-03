@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 
 import { useAuth } from "../../context/AuthContext";
+import StaffSessionsDialog from "./StaffSessionsDialog";
 
 import {
   listApiStaffUsers,
@@ -34,7 +35,7 @@ import {
 
 const RESTRICTED_PERMISSION_KEYS = new Set([
   "userManagement",
-  "storefrontSettings",
+  "auditLogs",
 ]);
 
 const PERMISSION_OPTIONS = Object.entries(
@@ -64,6 +65,7 @@ function UserManagement() {
   const [roleFilter, setRoleFilter] = useState("All");
   const [statusFilter, setStatusFilter] = useState("All");
 
+  const [sessionStaff, setSessionStaff] = useState(null);
   const [showEditor, setShowEditor] = useState(false);
   const [editing, setEditing] = useState(null);
 
@@ -79,7 +81,7 @@ function UserManagement() {
   const [presetModule, setPresetModule] = useState("");
   const [presetStage, setPresetStage] = useState("");
   const recommended = recommendedPages(form.role);
-  const liveModules = eligibleLiveApprovalModules(form.role);
+  const liveModules = eligibleLiveApprovalModules(form.role).filter(key => editing || key !== "storefrontSettings");
 
   const [loading, setLoading] = useState(true);
 
@@ -532,6 +534,7 @@ function UserManagement() {
 
                       <td>
                         {isOrganizationAdmin && !isSelf && record.role !== "ADMIN" ? (
+                          <div className="crm-staff-account-actions">
                           <button
                             type="button"
                             className="crm-button crm-button-secondary crm-button-small"
@@ -542,6 +545,8 @@ function UserManagement() {
                             <ShieldCheck size={13} />
                             Assign access
                           </button>
+                          {ORDINARY_ROLES.includes(record.role) && <button type="button" className="crm-button crm-button-secondary crm-button-small" onClick={()=>setSessionStaff(record)}>Sessions</button>}
+                          </div>
                         ) : isSelf ? (
                           <span>Own account</span>
                         ) : (
@@ -557,6 +562,7 @@ function UserManagement() {
         )}
       </SectionCard>
 
+      {sessionStaff && isOrganizationAdmin && <StaffSessionsDialog key={sessionStaff.id} staff={sessionStaff} request={authenticatedRequest} onClose={()=>setSessionStaff(null)}/>}
       {showEditor && (
         <Modal
           title={editorTitle}
@@ -654,7 +660,7 @@ function UserManagement() {
               <div className="crm-permission-body">
                 {recommended.length > 0 && <div className="crm-permission-legend"><span aria-hidden="true" /> Recommended for {ROLE_LABELS[form.role] || form.role}</div>}
                 <div className="crm-permission-grid">
-                  {PERMISSION_OPTIONS.map(([key, label]) => (
+                  {PERMISSION_OPTIONS.filter(([key]) => editing || key !== "storefrontSettings").map(([key, label]) => (
                     <label key={key} className={`crm-user-active-toggle crm-permission-option${recommended.includes(key) ? " crm-permission-recommended" : ""}${form.permissions.includes(key) ? " is-selected" : ""}`}>
                       <input type="checkbox" checked={form.permissions.includes(key)} disabled={busy} onChange={event => togglePermission(key, event.target.checked)} />
                       <strong>{label}</strong>
@@ -680,7 +686,7 @@ function UserManagement() {
             {editing && (
               <SectionCard title="Approval authorities" className="crm-permission-section">
                 <div className="crm-permission-body crm-authority-grid">
-                  {Object.entries(APPROVAL_MODULE_ROLES).filter(([module, roles]) => eligibleApprovalModule(form.role,module) && form.permissions.includes(module)).map(([module]) => (
+                  {Object.entries(APPROVAL_MODULE_ROLES).filter(([module]) => eligibleApprovalModule(form.role,module) && form.permissions.includes(module)).map(([module]) => (
                     <label key={module} className="crm-form-field crm-authority-field">
                       <span>{PAGE_PERMISSION_LABELS[module] || module}</span>
                       <select disabled={busy || (!approvalCoverage(module) && !form.approvalAuthorities[module])} value={form.approvalAuthorities[module] || ""} onChange={(event) => setAuthority(module, event.target.value)}>
@@ -690,7 +696,7 @@ function UserManagement() {
                       <small>{isCrossDepartment(form.role,module) ? "Cross-department · " : ""}{module === "products" ? "Creation, bulk, details, status and pricing" : approvalCoverage(module) || "Workflow pending"}</small>
                     </label>
                   ))}
-                  {!Object.entries(APPROVAL_MODULE_ROLES).some(([module, roles]) => eligibleApprovalModule(form.role,module) && form.permissions.includes(module)) && <small className="crm-permission-note">No eligible modules selected.</small>}
+                  {!Object.entries(APPROVAL_MODULE_ROLES).some(([module]) => eligibleApprovalModule(form.role,module) && form.permissions.includes(module)) && <small className="crm-permission-note">No eligible modules selected.</small>}
                 </div>
               </SectionCard>
             )}

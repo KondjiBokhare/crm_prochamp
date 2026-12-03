@@ -156,3 +156,54 @@ class CouponApprovalTests(APITestCase):
         exhausted=self.existing(code='EXHAUSTED',is_active=False,used_count=100)
         other=self.actor('exhausted-maker','MAKER')
         self.assertEqual(self.submit(self.target(exhausted,is_active=True),action='SET_STATUS',actor=other).status_code,409)
+
+    def test_strict_coupon_fields_reject_malformed_input(self):
+        from .coupon_approvals import CreateTerms
+        for change in ({'code':"x' OR 1=1"}, {'code':'ß'}, {'name':'<script>'}, {'name':'bad\u200bname'},
+                       {'value':'1e2'}, {'value':'1.001'}, {'usage_limit':'1.0'}, {'usage_limit':True},
+                       {'ends_at':'test@test.com'}, {'ends_at':'2026-12-10T10:00'}, {'ends_at':'2027-02-30T00:00:00Z'},
+                       {'ends_at':'2026-12-10T00:00:00+05:99'}):
+            with self.subTest(change=change):
+                serializer = CreateTerms(data=self.payload(**change))
+                self.assertFalse(serializer.is_valid(), serializer.validated_data)
+        self.assertFalse(DiscountCoupon.objects.exists())
+
+    def test_invalid_proposal_api_cannot_create_approval(self):
+        for change in ({'code':"x' OR 1=1"}, {'name':'<script>'}, {'usage_limit':100,'max_discount':'1500.00'},
+                       {'ends_at':'test@test.com'}):
+            result = self.submit(self.payload(**change))
+            self.assertEqual(result.status_code,400,result.data)
+        self.assertFalse(Approval.objects.exists())
+        self.assertFalse(DiscountCoupon.objects.exists())
+
+    def test_ordinary_apostrophe_name_and_exact_budget_are_valid(self):
+        from .coupon_approvals import CreateTerms
+        serializer = CreateTerms(data=self.payload(name="O'Reilly's Festival", max_discount='1000.00',usage_limit=100))
+        self.assertTrue(serializer.is_valid(),serializer.errors)
+        self.assertEqual(serializer.validated_data['name'],"O'Reilly's Festival")
+
+    def test_coupon_search_treats_input_as_literal_and_is_tenant_scoped(self):
+        local = self.existing(code='LOCAL',name="O'Reilly's Festival")
+        self.existing(organization=self.other,code='FOREIGN',name="O'Reilly's Festival")
+        client = self.maker[1]
+        result = client.get(self.direct,{'search':"' OR 1=1 --"})
+        self.assertEqual(result.status_code,200,result.data)
+        self.assertEqual(result.data,[])
+        result = client.get(self.direct,{'search':"O'Reilly"})
+        self.assertEqual(result.status_code,200,result.data)
+        self.assertEqual([r['id'] for r in result.data],[local.pk])
+        self.assertEqual(client.get(self.direct,{'search':'x'*121}).status_code,400)
+        self.assertEqual(DiscountCoupon.objects.count(),2)
+
+    def test_django_admin_cannot_bypass_enabled_coupon_approval(self):
+        from django.contrib.admin import AdminSite
+        from .admin import DiscountCouponAdmin
+        model_admin = DiscountCouponAdmin(DiscountCoupon,AdminSite())
+        self.assertFalse(model_admin.has_add_permission(None))
+        self.assertFalse(model_admin.has_change_permission(None))
+        self.assertFalse(model_admin.has_delete_permission(None))
+
+    def test_coupon_decision_note_rejects_hidden_control_characters(self):
+        from .coupon_approvals import CouponDecision
+        self.assertFalse(CouponDecision(data={'decision':'verify','note':'bad\u200bnote'}).is_valid())
+        self.assertTrue(CouponDecision(data={'decision':'verify','note':'Checked evidence'}).is_valid())
