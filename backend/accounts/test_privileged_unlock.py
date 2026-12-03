@@ -12,6 +12,8 @@ from .models import AuthSession, PrivilegedCredentialRecovery as Recovery, Privi
 
 
 @override_settings(PLATFORM_ADMIN_ENABLED=True, ACTION_QUOTA_ENABLED=False, EMAIL_PROVIDER='smtp',
+                   ORGANIZATION_INVITATION_URL='https://api.example.com/organization-admin/activate/',
+                   BROWSER_REFRESH_COOKIE_ENABLED=False,
                    EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend',
                    CACHES={'default':{'BACKEND':'django.core.cache.backends.locmem.LocMemCache'}})
 class PrivilegedUnlockTests(TestCase):
