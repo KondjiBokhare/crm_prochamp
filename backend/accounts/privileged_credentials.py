@@ -3,6 +3,7 @@ import logging
 import secrets
 from datetime import timedelta
 from types import SimpleNamespace
+from urllib.parse import urlsplit, urlunsplit
 
 import pyotp
 from cryptography.fernet import InvalidToken
@@ -46,13 +47,38 @@ def clear(item, status):
     item.save(update_fields=['status', 'token_digest', 'encrypted_secret', 'expires_at'])
 
 
+def recovery_email_url():
+    """Use the configured public invitation origin, never the private request Host."""
+    value = settings.ORGANIZATION_INVITATION_URL
+    if not value or any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in value) or '\\' in value:
+        raise ValueError('Invalid organization invitation URL.')
+    parsed = urlsplit(value)
+    # Accessing port also rejects malformed/out-of-range ports.
+    port = parsed.port
+    local_http = (settings.DEBUG and settings.ADMIN_GATEWAY_MODE == 'loopback'
+                  and parsed.scheme == 'http' and parsed.hostname in ('localhost', '127.0.0.1', '::1'))
+    if ((parsed.scheme != 'https' and not local_http) or not parsed.hostname
+            or parsed.username is not None or parsed.password is not None
+            or parsed.query or parsed.fragment or '?' in value or '#' in value
+            or parsed.path != '/organization-admin/activate/'
+            or port == 0):
+        raise ValueError('A trusted absolute organization invitation URL is required.')
+    return urlunsplit((parsed.scheme, parsed.netloc, '/organization-admin/recover/', '', ''))
+
+
 def deliver(user, raw):
     subject = 'TechGear authorized administrator recovery'
-    body = ('An independently authorized administrator recovery is available. Open the trusted TechGear '
-            'administrator recovery page (/organization-admin/recover/) and enter this single-use code:\n\n'
-            f'{raw}\n\nThe code expires in 15 minutes. Never share it with platform operators. '
-            'Your account will remain locked after credential replacement.')
     try:
+        url = recovery_email_url()
+        body = ('Your organization administrator credential recovery has been independently authorized.\n'
+                '1. Open the following TechGear recovery page in your browser:\n'
+                f'{url}\n'
+                '2. Enter this single-use recovery code on that page:\n\n'
+                f'{raw}\n\n'
+                '3. Set a new password and complete the new authenticator setup.\n'
+                'The code expires in 15 minutes. Never share it with platform operators or anyone else.\n'
+                'Your account will remain locked after credential replacement until a separate unlock approval is completed.\n'
+                'If you did not request this recovery, contact your trusted security administrator.')
         if settings.EMAIL_PROVIDER == 'apps_script':
             send_with_google_apps_script(user, subject, body)
             return True

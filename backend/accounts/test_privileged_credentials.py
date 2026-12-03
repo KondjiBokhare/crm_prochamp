@@ -16,6 +16,7 @@ from .views import issue_session_tokens
 
 
 @override_settings(PLATFORM_ADMIN_ENABLED=True, ACTION_QUOTA_ENABLED=False, EMAIL_PROVIDER='smtp',
+                   ORGANIZATION_INVITATION_URL='https://api.example.com/organization-admin/activate/',
                    EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend',
                    CACHES={'default':{'BACKEND':'django.core.cache.backends.locmem.LocMemCache'}})
 class PrivilegedCredentialTests(TestCase):
@@ -52,6 +53,9 @@ class PrivilegedCredentialTests(TestCase):
         self.assertEqual(self.request_reset().status_code,302)
         self.assertEqual(self.decide_reset().status_code,302)
         body = mail.outbox[-1].body
+        self.assertIn('https://api.example.com' + self.recover_url, body.splitlines())
+        self.assertIn('15 minutes', body)
+        self.assertIn('separate unlock approval', body)
         raw = body.split('\n\n')[1].strip()
         self.assertEqual(Recovery.objects.get().token_digest,digest(raw))
         self.assertNotEqual(Recovery.objects.get().token_digest,raw)
