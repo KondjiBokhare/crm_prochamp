@@ -1,0 +1,5 @@
+.audit-security-alerts td { vertical-align: middle; overflow-wrap: anywhere; }
+.audit-alert-severity { display: inline-flex; align-items: center; padding: .25rem .55rem; border: 1px solid currentColor; border-radius: .375rem; font-size: .72rem; font-weight: 650; white-space: nowrap; }
+.audit-alert-critical { color: #922f38; background: #f7e2e4; }
+.audit-alert-high { color: #8b471e; background: #fae9db; }
+.audit-alert-medium { color: #735816; background: #f5edcd; }

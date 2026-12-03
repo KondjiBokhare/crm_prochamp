@@ -1,0 +1,97 @@
+/* Shared security UI; no global input or button overrides. */
+.tg-mfa-form, .tg-login-container, .tg-recovery-dialog {
+  --sec-ink: #20221d;
+  --sec-muted: #62665a;
+  --sec-border: #dfe3d6;
+  --sec-panel: #f5f7ef;
+  --sec-surface: #fff;
+  --sec-primary: #20271b;
+  --sec-primary-text: #fff;
+  --sec-accent: #d9ec78;
+  --sec-focus: #82994a;
+}
+.crm-auth-card .tg-mfa-form {
+  --sec-ink: #172033;
+  --sec-muted: #53647a;
+  --sec-border: #dfe5ee;
+  --sec-panel: #f4f7fc;
+  --sec-primary: #1769e0;
+  --sec-accent: #dbeafe;
+  --sec-focus: #1769e0;
+}
+html[data-theme="dark"] .auth-page .tg-login-container,
+html[data-theme="dark"] .auth-page .tg-mfa-form {
+  --sec-ink: #eceee4;
+  --sec-muted: #b3bba7;
+  --sec-border: #404937;
+  --sec-panel: #242b20;
+  --sec-surface: #191e17;
+  --sec-primary: #d9ec78;
+  --sec-primary-text: #20221d;
+  --sec-focus: #b5cd65;
+}
+.auth-page .auth-modal .auth-form-panel:has(.tg-login-container--verification) {
+  align-items: flex-start;
+  background: var(--auth-bg);
+}
+.auth-page .auth-modal .tg-login-container--verification { margin-block: auto; }
+.auth-page .tg-login-container--verification .auth-form-header { margin-bottom: 20px; }
+.tg-login-container .tg-login-recovery-link {
+  display: flex; align-items: center; justify-content: center; gap: 8px;
+  width: 100%; min-height: 42px; margin-top: 10px; padding: 8px;
+  border: 0; border-radius: 8px; background: transparent;
+  color: var(--sec-muted); font: inherit; font-size: 12px; font-weight: 600;
+  cursor: pointer;
+}
+.tg-login-recovery-link:hover:not(:disabled) { background: var(--sec-panel); color: var(--sec-ink); }
+.tg-login-container .auth-primary-button { border-radius: 9px; }
+.tg-login-container .auth-input-wrapper { border-radius: 8px; }
+.tg-login-container .auth-input-wrapper input:autofill { box-shadow: 0 0 0 1000px var(--sec-surface) inset; color: var(--sec-ink); }
+.tg-login-container .auth-input-wrapper input:-webkit-autofill { -webkit-box-shadow: 0 0 0 1000px var(--sec-surface) inset; -webkit-text-fill-color: var(--sec-ink); }
+.tg-mfa-form { display: grid; gap: 13px; min-width: 0; color: var(--sec-ink); text-align: left; }
+.tg-mfa-form p, .tg-recovery-dialog p { margin: 0; font-size: 13px; line-height: 1.6; color: var(--sec-muted); }
+.tg-mfa-heading { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.tg-mfa-icon { display: grid; place-items: center; flex: 0 0 44px; width: 44px; height: 44px; border-radius: 12px; background: var(--sec-accent); color: #28351b; }
+.tg-mfa-icon svg { width: 22px; height: 22px; }
+.tg-mfa-kicker { display: block; font-size: 10px; font-weight: 800; letter-spacing: 1.2px; color: var(--sec-muted); margin-bottom: 4px; }
+.tg-mfa-heading h3 { margin: 0; font-size: 19px; line-height: 1.25; font-weight: 700; color: var(--sec-ink); }
+.tg-mfa-field, .tg-mfa-passwords { display: grid; gap: 8px; min-width: 0; }
+.tg-mfa-form label { font-size: 12px; line-height: 1.5; font-weight: 650; color: var(--sec-ink); }
+.tg-mfa-form .tg-mfa-input { box-sizing: border-box; width: 100%; min-width: 0; min-height: 48px; padding: 12px; border: 1px solid var(--sec-border); border-radius: 9px; background: var(--sec-surface); color: var(--sec-ink); font: inherit; font-size: 16px; }
+.tg-mfa-form .tg-mfa-input--otp { text-align: center; font-family: ui-monospace, Consolas, monospace; font-size: 24px; letter-spacing: .28em; font-variant-numeric: tabular-nums; }
+.tg-mfa-form .tg-mfa-input--recovery { font-family: ui-monospace, Consolas, monospace; font-size: 14px; }
+.tg-mfa-hint { color: var(--sec-muted); font-size: 11px; }
+.tg-mfa-form button, .tg-recovery-dialog button { font: inherit; }
+.tg-mfa-primary, .tg-mfa-secondary, .tg-mfa-back { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 44px; padding: 10px 14px; border-radius: 9px; cursor: pointer; font-size: 13px !important; font-weight: 650 !important; line-height: 1.4; text-align: center; }
+.tg-mfa-primary { border: 1px solid var(--sec-primary); background: var(--sec-primary); color: var(--sec-primary-text); }
+.tg-mfa-primary:hover:not(:disabled) { filter: brightness(1.12); }
+.tg-mfa-secondary { border: 1px solid var(--sec-border); background: var(--sec-surface); color: var(--sec-ink); }
+.tg-mfa-secondary:hover:not(:disabled), .tg-mfa-back:hover:not(:disabled) { background: var(--sec-panel); }
+.tg-mfa-back { border: 0; background: transparent; color: var(--sec-muted); }
+.tg-mfa-form button:disabled, .tg-login-recovery-link:disabled, .tg-recovery-dialog button:disabled { opacity: .55; cursor: not-allowed; }
+.tg-mfa-form :is(button, input, summary):focus-visible, .tg-login-recovery-link:focus-visible, .tg-recovery-dialog :is(button,input):focus-visible { outline: 2px solid var(--sec-focus); outline-offset: 3px; }
+.tg-security-note { display: flex; align-items: flex-start; gap: 9px; padding: 12px; border: 1px solid var(--sec-border); border-radius: 9px; background: var(--sec-panel); color: var(--sec-muted); font-size: 12px; line-height: 1.55; }
+.tg-security-note svg { flex-shrink: 0; color: var(--sec-focus); margin-top: 1px; }
+.tg-login-container form > .tg-security-note { margin-bottom: 16px; }
+.tg-mfa-error { padding: 11px 12px; border: 1px solid #efb4ad; border-radius: 9px; color: #9b2925 !important; background: #fff0ee; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.tg-mfa-setup { display: grid; gap: 12px; min-width: 0; padding: 14px; border: 1px solid var(--sec-border); border-radius: 12px; background: var(--sec-panel); }
+.tg-mfa-setup ol { display: grid; gap: 6px; margin: 0; padding-left: 20px; color: var(--sec-muted); font-size: 12px; line-height: 1.5; list-style: decimal; }
+.tg-mfa-qr { width: min(100%, 226px); box-sizing: border-box; margin: 0 auto; padding: 12px; background: #fff; border: 1px solid #dfe3d6; border-radius: 12px; }
+.tg-mfa-qr img { display: block; width: 100%; height: auto; aspect-ratio: 1; object-fit: contain; }
+.tg-mfa-details { min-width: 0; border: 1px solid var(--sec-border); border-radius: 9px; padding: 0 12px; background: var(--sec-surface); }
+.tg-mfa-details summary { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 42px; color: var(--sec-ink); font-size: 12px; font-weight: 650; cursor: pointer; list-style: none; }
+.tg-mfa-details summary::-webkit-details-marker { display: none; }
+.tg-mfa-details[open] summary svg { transform: rotate(180deg); }
+.tg-mfa-details[open] { padding-bottom: 12px; }
+.tg-mfa-details[open] > :not(summary) + :not(summary) { margin-top: 8px; }
+.tg-mfa-key { display: block; padding: 10px; border-radius: 7px; background: var(--sec-panel); color: var(--sec-ink); font: 12px/1.6 ui-monospace, Consolas, monospace; overflow-wrap: anywhere; user-select: all; }
+.tg-mfa-check { display: flex; align-items: flex-start; gap: 9px; padding: 8px 0; cursor: pointer; }
+.tg-mfa-check input { flex: 0 0 16px; width: 16px; height: 16px; margin: 2px 0 0; accent-color: var(--sec-focus); }
+.tg-mfa-check small { display: block; margin-top: 3px; color: var(--sec-muted); font-weight: 400; }
+.tg-recovery-dialog { box-sizing: border-box; width: min(92vw, 520px); max-height: 85dvh; margin: auto; padding: clamp(18px, 4vw, 28px); border: 1px solid var(--sec-border); border-radius: 16px; background: var(--sec-surface); color: var(--sec-ink); overflow: auto; }
+.tg-recovery-dialog::backdrop { background: #141711b8; }
+.tg-recovery-dialog h2 { margin: 0 0 12px; font-size: 22px; }
+.tg-recovery-dialog ul { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; padding: 0; margin: 16px 0; list-style: none; }
+.tg-recovery-dialog li { padding: 8px; border: 1px solid var(--sec-border); border-radius: 6px; background: var(--sec-panel); color: var(--sec-ink); font: 12px/1.5 ui-monospace,Consolas,monospace; overflow-wrap: anywhere; user-select: all; }
+.tg-recovery-dialog .tg-mfa-primary { margin-top: 16px; }
+@media (max-width: 420px) { .tg-mfa-heading h3 { font-size: 17px; } .tg-mfa-setup { padding: 10px; } .tg-recovery-dialog ul { grid-template-columns: 1fr; } }

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { BadgeCheck, BadgeX } from "lucide-react";
 
@@ -10,6 +10,7 @@ function VerifyEmail() {
   const token = searchParams.get("token") || "";
   const [state, setState] = useState("verifying");
   const [message, setMessage] = useState("Verifying your email…");
+  const verification = useRef(null);
 
   useEffect(() => {
     if (!token) {
@@ -18,8 +19,15 @@ function VerifyEmail() {
       return;
     }
 
+    // React StrictMode re-runs effects in development. Share the in-flight
+    // result instead of submitting the same verification twice.
+    if (verification.current?.token !== token) {
+      verification.current = { token, promise: verifyEmail(token) };
+    }
+    setState("verifying");
+    setMessage("Verifying your email…");
     let cancelled = false;
-    verifyEmail(token)
+    verification.current.promise
       .then((payload) => {
         if (cancelled) return;
         setState("success");

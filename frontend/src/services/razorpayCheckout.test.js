@@ -1,0 +1,11 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {checkoutOptions,verificationPayload,completeTestPayment} from './razorpayCheckout.js';
+const config={key:'rzp_test_abc',order_id:'order_abc',amount:200000,currency:'INR'};
+const response={razorpay_order_id:'order_abc',razorpay_payment_id:'pay_abc',razorpay_signature:'a'.repeat(64)};
+const paid={status:'CONFIRMED',crm_data:{paymentStatus:'Paid — Razorpay Test Mode'}};
+test('only test keys, integer paise, valid INR and order identity accepted',()=>{assert.equal(checkoutOptions(config).amount,200000);for(const bad of [{key:'rzp_live_abc'},{amount:0.1},{currency:'USD'},{order_id:'x'}])assert.throws(()=>checkoutOptions({...config,...bad}));});
+test('only bound signature fields forwarded',()=>{assert.deepEqual(verificationPayload({...response,amount:1},config.order_id),response);assert.throws(()=>verificationPayload({...response,razorpay_order_id:'order_other'},config.order_id));});
+test('gateway callback alone cannot confirm without server capture verification',async()=>{const calls=[];const request=async(path)=>{calls.push(path);return path.endsWith('start/')?{checkout:config}:path.endsWith('reconcile/')?{paid:false}:paid;};class Gateway{constructor(opts){this.opts=opts;}open(){this.opts.handler(response);}}assert.deepEqual(await completeTestPayment('TG-1',request,async()=>Gateway),paid);assert.equal(calls.length,3);});
+test('unverified callback or incomplete capture rejects',async()=>{const request=async(path)=>path.endsWith('start/')?{checkout:config}:path.endsWith('reconcile/')?{paid:false}:{status:'PENDING'};class Gateway{constructor(opts){this.opts=opts;}open(){this.opts.handler(response);}}await assert.rejects(completeTestPayment('TG-1',request,async()=>Gateway));});
+test('reconciled capture never opens checkout again',async()=>{const request=async path=>path.endsWith('start/')?{checkout:config}:{paid:true,order:paid};assert.equal(await completeTestPayment('TG-1',request,async()=>{throw new Error('should not load');}),paid);});

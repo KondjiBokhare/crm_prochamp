@@ -11,7 +11,6 @@ function RecommendedProductsSection() {
   useEffect(() => {
     if (!recommendationsApiEnabled) return undefined;
     let active = true;
-    setLoading(true);
     getStorefrontRecommendations(8)
       .then((data) => { if (active) setResult(data); })
       .catch((loadError) => { if (active) setError(loadError?.message || "Recommendations are temporarily unavailable."); })

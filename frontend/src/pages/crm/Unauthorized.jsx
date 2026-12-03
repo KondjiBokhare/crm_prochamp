@@ -1,11 +1,13 @@
 import { Link } from "react-router-dom";
 import { ShieldAlert } from "lucide-react";
 import { useAuth } from "../../context/AuthContext";
+import { getPermittedCrmPath } from "../../services/staffUserService";
 import "../../styles/crm.css";
 
 function Unauthorized() {
   const { user, logout } = useAuth();
   const isCrmUser = user && user.role !== "CUSTOMER";
+  const returnPath = isCrmUser ? getPermittedCrmPath(user) : "/";
 
   return (
     <main className="crm-auth-page">
@@ -16,9 +18,9 @@ function Unauthorized() {
         <p className="crm-auth-subtitle">
           Your current {user?.role || "account"} role does not have permission to open this page.
         </p>
-        <Link className="crm-button crm-button-primary crm-auth-submit" to={isCrmUser ? "/crm" : "/"}>
+        {returnPath !== "/unauthorized" && <Link className="crm-button crm-button-primary crm-auth-submit" to={returnPath}>
           {isCrmUser ? "Return to CRM" : "Return to store"}
-        </Link>
+        </Link>}
         <button
           className="crm-auth-plain-button"
           type="button"

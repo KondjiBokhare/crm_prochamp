@@ -1,3 +1,5 @@
+import { rateLimitError } from "./rateLimitError.js";
+
 // Shared HTTP client for Django CRM APIs and the FastAPI analytics service.
 // The access token is deliberately kept in memory. Wire setCrmAccessToken from
 // AuthContext after the real login/refresh flow is agreed with the backend team.
@@ -54,7 +56,7 @@ async function request(baseUrl, path, options = {}) {
     try {
       payload = JSON.parse(raw);
     } catch {
-      throw new Error(`The API returned a non-JSON response (HTTP ${response.status}).`);
+      if (response.status !== 429) throw new Error(`The API returned a non-JSON response (HTTP ${response.status}).`);
     }
   }
 
@@ -64,7 +66,7 @@ async function request(baseUrl, path, options = {}) {
     error.status = response.status;
     error.code = payload?.error?.code || payload?.code || (response.status === 401 ? "UNAUTHENTICATED" : "API_ERROR");
     error.details = payload?.error?.details || payload?.errors || null;
-    throw error;
+    throw rateLimitError(error, response);
   }
 
   // Contract standardizes success as { data: ... }; allow bare responses during

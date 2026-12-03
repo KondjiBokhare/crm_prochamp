@@ -1,0 +1,38 @@
+{% extends "admin/base_site.html" %}
+{% block content %}
+<h1>Temporary emergency administration</h1>
+<p>Only a dedicated Management employee with confirmed authenticator, no business permissions and no independent security authority may be delegated. The grant lasts four hours and ends immediately on incident resolution, expiry or revocation. It permits a staff directory and emergency ordinary-staff lock only.</p>
+{% if error %}<p class="errornote" role="alert">{{ error }}</p>{% endif %}
+{% if not reviewer %}
+<h2>Request a grant</h2>
+{% for incident, people in choices %}
+<div class="module"><h3>Incident #{{ incident.pk }} — {{ incident.organization.name }} — {{ incident.user.email }}</h3>
+{% for person in people %}
+<form method="post" style="padding:12px">{% csrf_token %}
+<input type="hidden" name="action" value="REQUEST"><input type="hidden" name="target" value="{{ person.pk }}"><input type="hidden" name="incident" value="{{ incident.pk }}">
+<p><strong>{{ person.email }}</strong> — verify identity and authorization through independent trusted records.</p>
+<label>Justification <textarea name="note" required maxlength="500" rows="2"></textarea></label>
+<label>Fresh OTP <input type="password" name="otp" inputmode="numeric" autocomplete="one-time-code" required minlength="6" maxlength="6"></label>
+<button type="submit">Request four-hour delegation</button></form>
+{% empty %}<p>No eligible enrolled Management employee.</p>{% endfor %}</div>
+{% empty %}<p>No confirmed open incident.</p>{% endfor %}
+<p>{% if incidents.has_previous %}<a href="?page={{ incidents.previous_page_number }}&grants={{ items.number }}">Previous incidents</a>{% endif %} {{ incidents.number }}/{{ incidents.paginator.num_pages }} {% if incidents.has_next %}<a href="?page={{ incidents.next_page_number }}&grants={{ items.number }}">Next incidents</a>{% endif %}</p>
+{% endif %}
+<h2>Grant history and decisions</h2>
+{% for item, usable in rows %}
+<div class="module" style="padding:12px"><h3>#{{ item.pk }} — {{ item.organization.name }} — {{ item.delegate.email }}</h3>
+<p>Incident #{{ item.incident_id }} · Recorded status: {{ item.status }} · {% if usable %}Authority active{% else %}Authority inactive{% endif %}</p>
+<p>Requested by {{ item.requested_by.email }} at {{ item.requested_at }}: {{ item.request_note }}</p>
+{% if item.decided_at %}<p>Decision by {{ item.decided_by.email }} at {{ item.decided_at }}: {{ item.decision_note }}</p>{% endif %}
+{% if item.expires_at %}<p>Expiry: {{ item.expires_at }}</p>{% endif %}
+{% if item.revoked_at %}<p>Revoked at {{ item.revoked_at }}: {{ item.revoke_note }}</p>{% endif %}
+{% if item.status == 'PENDING_APPROVAL' or item.status == 'ACTIVE' %}
+<form method="post">{% csrf_token %}<input type="hidden" name="target" value="{{ item.pk }}">
+<label>Independent decision or revocation reason <textarea name="note" required maxlength="500" rows="2"></textarea></label>
+<label>Fresh OTP <input type="password" name="otp" inputmode="numeric" autocomplete="one-time-code" required minlength="6" maxlength="6"></label>
+{% if reviewer and item.status == 'PENDING_APPROVAL' %}<button name="action" value="APPROVE">Approve four-hour grant</button> <button name="action" value="REJECT">Reject</button>{% endif %}
+<button name="action" value="REVOKE">Revoke authority</button>
+</form>{% endif %}</div>
+{% empty %}<p>No grant records.</p>{% endfor %}
+<p>{% if items.has_previous %}<a href="?grants={{ items.previous_page_number }}&page={{ incidents.number }}">Previous grants</a>{% endif %} {{ items.number }}/{{ items.paginator.num_pages }} {% if items.has_next %}<a href="?grants={{ items.next_page_number }}&page={{ incidents.number }}">Next grants</a>{% endif %}</p>
+{% endblock %}

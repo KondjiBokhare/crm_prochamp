@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useState } from "react";
+import { useMemo, useState } from "react";
 import { Building2, Home, Pencil, Trash2, Plus, MapPin } from "lucide-react";
 import { useAuth } from "../../context/AuthContext";
+import { customerAccountScope } from "../../services/customerAccountScope.js";
+import { useApprovalResource } from "../../hooks/useApprovalResource.js";
 import {
   createCustomerAddress,
   deleteCustomerAddress,
@@ -15,9 +17,11 @@ const EMPTY_ADDRESS = {
 };
 
 function SavedAddresses() {
-  const { user, authenticatedRequest } = useAuth();
-  const [addresses, setAddresses] = useState([]);
-  const [loading, setLoading] = useState(Boolean(isStorefrontAccountApiEnabled));
+  const auth = useAuth();
+  return <SavedAddressesContent key={customerAccountScope(auth.user)} user={auth.user} authenticatedRequest={auth.authenticatedRequest} />;
+}
+
+function SavedAddressesContent({ user, authenticatedRequest }) {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [editingId, setEditingId] = useState(null);
@@ -25,24 +29,13 @@ function SavedAddresses() {
   const [saving, setSaving] = useState(false);
   const [form, setForm] = useState(EMPTY_ADDRESS);
 
-  const load = useCallback(async () => {
-    if (!isStorefrontAccountApiEnabled || user?.role !== "CUSTOMER") {
-      setAddresses([]);
-      setLoading(false);
-      return;
-    }
-    setLoading(true);
-    try {
-      setAddresses(await getCustomerAddresses(authenticatedRequest));
-      setError("");
-    } catch (requestError) {
-      setError(requestError.message || "Could not load saved addresses.");
-    } finally {
-      setLoading(false);
-    }
-  }, [authenticatedRequest, user?.id, user?.role]);
-
-  useEffect(() => { load(); }, [load]);
+  const [reload, setReload] = useState(0);
+  const enabled = isStorefrontAccountApiEnabled && user?.role === "CUSTOMER";
+  const key = useMemo(() => ({ enabled, args: [authenticatedRequest], reload }), [enabled, authenticatedRequest, reload]);
+  const resource = useApprovalResource(getCustomerAddresses, key, undefined, "Could not load saved addresses.");
+  const addresses = resource.data ?? [];
+  const loading = enabled && resource.data === null && !resource.error;
+  const displayedError = error || resource.error;
 
   function startAdd() {
     setEditingId(null);
@@ -74,7 +67,7 @@ function SavedAddresses() {
       setShowForm(false);
       setEditingId(null);
       setNotice(editingId ? "Address updated." : "Address saved.");
-      await load();
+      setReload(value => value + 1);
     } catch (requestError) {
       setError(requestError.message || "Could not save this address.");
     } finally {
@@ -89,7 +82,7 @@ function SavedAddresses() {
     try {
       await deleteCustomerAddress(address.id, authenticatedRequest);
       setNotice("Address deleted.");
-      await load();
+      setReload(value => value + 1);
     } catch (requestError) {
       setError(requestError.message || "Could not delete this address.");
     }
@@ -101,11 +94,11 @@ function SavedAddresses() {
     <section className="profile-card">
       <div className="profile-card-header">
         <div><h2>Saved Addresses</h2><p>Manage your saved delivery and work addresses.</p></div>
-        {isStorefrontAccountApiEnabled && user?.role === "CUSTOMER" && <button type="button" className="text-action-button" onClick={startAdd}>Manage / Add</button>}
+        {enabled && !loading && !resource.error && <button type="button" className="text-action-button" onClick={startAdd}>Manage / Add</button>}
       </div>
-      {error && <div className="crm-error-banner" role="alert">{error}</div>}
+      {displayedError && <div className="crm-error-banner" role="alert">{displayedError}</div>}
       {notice && <p role="status" className="support-success-notice">{notice}</p>}
-      {loading ? <p>Loading saved addresses…</p> : addresses.length ? (
+      {loading ? <p>Loading saved addresses…</p> : resource.error ? <button type="button" className="crm-button crm-button-secondary" onClick={() => setReload(value => value + 1)}>Retry</button> : addresses.length ? (
         <div className="address-list">
           {addresses.map((address) => {
             const Icon = labelIcon(address.label);
@@ -121,7 +114,7 @@ function SavedAddresses() {
           })}
         </div>
       ) : <div className="support-customer-empty"><MapPin size={24}/><strong>No saved addresses yet</strong><p>Add an address to make future checkout easier.</p></div>}
-      {isStorefrontAccountApiEnabled && user?.role === "CUSTOMER" && !showForm && <button type="button" className="add-profile-item-button" onClick={startAdd}><Plus size={17}/> Add New Address</button>}
+      {enabled && !loading && !resource.error && !showForm && <button type="button" className="add-profile-item-button" onClick={startAdd}><Plus size={17}/> Add New Address</button>}
       {showForm && <form className="profile-edit-form address-editor-form" onSubmit={save}>
         <h3>{editingId ? "Edit address" : "Add new address"}</h3>
         <label>Address type<select value={form.label} onChange={(event) => setField("label", event.target.value)}><option value="HOME">Home</option><option value="WORK">Work / College</option><option value="OTHER">Other</option></select></label>

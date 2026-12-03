@@ -1,0 +1,13 @@
+{% extends "admin/index.html" %}
+{% block content %}
+<div class="module"><h2>Account security</h2><p><a href="{% url 'platform_admin:privileged_incidents' %}">Privileged account incidents — emergency containment</a></p></div>
+{{ block.super }}
+<p><a href="{% url 'platform_admin:privileged_credentials' %}">Privileged credential recovery</a></p>
+<p><a href="{% url 'platform_admin:privileged_unlock' %}">Privileged account unlock</a></p>
+<p><a href="{% url 'platform_admin:incident_investigation' %}">Security incident investigation</a></p>
+<p><a href="{% url 'platform_admin:permission_rollback' %}">Independent staff access rollback</a></p>
+<p><a href="{% url 'platform_admin:staff_remediation' %}">Suspicious staff account remediation</a></p>
+<p><a href="{% url 'platform_admin:staff_restoration' %}">Independent suspended staff restoration</a></p>
+<p><a href="{% url 'platform_admin:temporary_admin' %}">Temporary emergency administration</a></p>
+<p><a href="{% url 'platform_admin:action_quota' %}">Platform action quota (usage and remaining attempts)</a></p>
+{% endblock %}

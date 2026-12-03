@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError as DjangoValidationError
@@ -5,13 +6,14 @@ from django.db import transaction
 from rest_framework import serializers
 from .email_utils import send_verification_email
 from .models import Organization
+from .approval_authorities import effective_authorities, STAGES, ORDINARY_ROLES
 from .turnstile import verify_turnstile
 User = get_user_model()
 
 STAFF_ROLE_CHOICES = [
     (value, label)
     for value, label in User.Role.choices
-    if value != User.Role.CUSTOMER
+    if value not in {User.Role.CUSTOMER, User.Role.PLATFORM_ADMIN, User.Role.PLATFORM_SECURITY_OFFICER}
 ]
 
 def split_display_name(value):
@@ -111,8 +113,7 @@ class RegisterSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError({
                 "detail": (
                     "The CRM organization is not configured. "
-                    "Set STOREFRONT_ORGANIZATION_ID or create "
-                    "a product category first."
+                    "Set a valid STOREFRONT_ORGANIZATION_ID."
                 )
             })
 
@@ -143,6 +144,25 @@ class UserSerializer(serializers.ModelSerializer):
         read_only=True,
     )
 
+    temporary_admin_expires_at = serializers.SerializerMethodField()
+
+    def get_temporary_admin_expires_at(self, obj):
+        from .temporary_admin import current_grant, session_eligible
+        request = self.context.get('request')
+        grant = current_grant(obj)
+        return grant.expires_at.isoformat() if request and session_eligible(request, obj, grant) else None
+
+    recovery_authority = serializers.SerializerMethodField()
+
+    def get_recovery_authority(self, obj):
+        from .recovery_authorization import recovery_authority
+        return recovery_authority(obj)
+
+    approval_authorities = serializers.SerializerMethodField()
+
+    def get_approval_authorities(self, obj):
+        return effective_authorities(obj)
+
     organization_id = serializers.IntegerField(
         read_only=True,
         allow_null=True,
@@ -161,6 +181,9 @@ class UserSerializer(serializers.ModelSerializer):
             "first_name",
             "last_name",
             "permissions",
+            "approval_authorities",
+            "recovery_authority",
+            "temporary_admin_expires_at",
             "organization_id",
         ]
 
@@ -464,6 +487,30 @@ class StaffUserSerializer(serializers.ModelSerializer):
         required=False,
     )
 
+    approval_authorities = serializers.DictField(
+        child=serializers.ChoiceField(choices=STAGES), required=False,
+    )
+
+    expected_role = serializers.ChoiceField(choices=sorted(ORDINARY_ROLES), required=False, write_only=True)
+    role_change_reason = serializers.CharField(max_length=500, required=False, write_only=True)
+    cross_department_confirmed = serializers.BooleanField(required=False, write_only=True)
+    department_change_allowed = serializers.SerializerMethodField()
+
+    def get_department_change_allowed(self, obj):
+        from .staff_department import eligible_target
+        return eligible_target(obj)
+
+    action_quota_limit = serializers.IntegerField(required=False, allow_null=True, min_value=1, max_value=1000)
+    action_quota_ceiling = serializers.SerializerMethodField()
+
+    def get_action_quota_ceiling(self, obj):
+        return settings.ACTION_QUOTA_TOTAL_LIMIT
+
+    def validate_action_quota_limit(self, value):
+        if value is not None and value > settings.ACTION_QUOTA_TOTAL_LIMIT:
+            raise serializers.ValidationError("Limit cannot exceed the platform ceiling.")
+        return value
+
     active = serializers.BooleanField(
         source="is_active",
         write_only=True,
@@ -479,6 +526,13 @@ class StaffUserSerializer(serializers.ModelSerializer):
             "role",
             "organization",
             "permissions",
+            "approval_authorities",
+            "action_quota_limit",
+            "action_quota_ceiling",
+            "expected_role",
+            "role_change_reason",
+            "cross_department_confirmed",
+            "department_change_allowed",
             "is_active",
             "active",
             "date_joined",
@@ -494,6 +548,11 @@ class StaffUserSerializer(serializers.ModelSerializer):
             "first_name",
             "last_name",
         ]
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        data["approval_authorities"] = effective_authorities(instance)
+        return data
 
     def validate_email(self, value):
         value = User.objects.normalize_email(
@@ -514,6 +573,11 @@ class StaffUserSerializer(serializers.ModelSerializer):
                 "A user with this email already exists."
             )
 
+        return value
+
+    def validate_permissions(self, value):
+        if "auditLogs" in value:
+            raise serializers.ValidationError("Audit log access is reserved for organization administrators and is not a grantable page.")
         return value
 
     def validate_password(self, value):
@@ -591,4 +655,8 @@ class StaffUserSerializer(serializers.ModelSerializer):
             instance.set_password(password)
 
         instance.save()
+        if password:
+            from django.utils import timezone
+            from .temporary_admin import revoke_sessions
+            revoke_sessions(instance, timezone.now())
         return instance

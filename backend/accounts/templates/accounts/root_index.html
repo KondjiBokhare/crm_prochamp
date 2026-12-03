@@ -1,0 +1,10 @@
+{% extends "admin/base_site.html" %}
+{% block userlinks %}
+<form id="logout-form" method="post" action="{% url 'admin:logout' %}">{% csrf_token %}<button type="submit">Log out</button></form>
+{% endblock %}
+{% block content %}
+<h1>Restricted root maintenance</h1>
+<p>Your root identity and authenticator have been verified. This status-only session expires ten minutes after sign-in.</p>
+<p>Generic model management, password changes, business APIs and user administration are unavailable through this panel. Use the approved private infrastructure maintenance procedure for any changes.</p>
+<p>Do not leave this panel enabled on an internet-facing service.</p>
+{% endblock %}

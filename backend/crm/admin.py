@@ -1,4 +1,5 @@
 from django.contrib import admin
+from django.conf import settings
 
 from .models import (
     Customer,
@@ -123,8 +124,22 @@ class OrderAdmin(admin.ModelAdmin):
         "updated_at",
     )
 
+class CampaignPlanningReadOnlyMixin:
+    def has_add_permission(self, request):
+        from .campaign_approvals import enabled
+        return not enabled() and super().has_add_permission(request)
+
+    def has_change_permission(self, request, obj=None):
+        from .campaign_approvals import enabled
+        return not enabled() and super().has_change_permission(request, obj)
+
+    def has_delete_permission(self, request, obj=None):
+        from .campaign_approvals import enabled
+        return not enabled() and super().has_delete_permission(request, obj)
+
+
 @admin.register(Segment)
-class SegmentAdmin(admin.ModelAdmin):
+class SegmentAdmin(CampaignPlanningReadOnlyMixin, admin.ModelAdmin):
 
     list_display = (
         "id",
@@ -162,7 +177,7 @@ class SegmentAdmin(admin.ModelAdmin):
     )
 
 @admin.register(Campaign)
-class CampaignAdmin(admin.ModelAdmin):
+class CampaignAdmin(CampaignPlanningReadOnlyMixin, admin.ModelAdmin):
 
     list_display = (
         "id",
@@ -203,7 +218,7 @@ class CampaignAdmin(admin.ModelAdmin):
     )
 
 @admin.register(CampaignResponse)
-class CampaignResponseAdmin(admin.ModelAdmin):
+class CampaignResponseAdmin(CampaignPlanningReadOnlyMixin, admin.ModelAdmin):
 
     list_display = (
         "id",
@@ -260,17 +275,17 @@ class AuditLogAdmin(admin.ModelAdmin):
     search_fields = (
         "entity_type",
         "entity_id",
-        "description",
         "user__email",
     )
 
+    exclude = ("description",)
     readonly_fields = (
         "organization",
         "user",
         "action",
         "entity_type",
         "entity_id",
-        "description",
+        "safe_description",
         "ip_address",
         "created_at",
     )
@@ -299,6 +314,10 @@ class CategoryAdmin(admin.ModelAdmin):
 
 @admin.register(Product)
 class ProductAdmin(admin.ModelAdmin):
+    def get_readonly_fields(self, request, obj=None):
+        from .review_approvals import enabled
+        return (*super().get_readonly_fields(request, obj), "rating", "reviews") if enabled() else super().get_readonly_fields(request, obj)
+
     list_display = ("id", "name", "sku", "category", "price", "stock", "status", "organization")
     list_filter = ("organization", "status", "category")
     search_fields = ("name", "sku", "brand")
@@ -306,6 +325,18 @@ class ProductAdmin(admin.ModelAdmin):
 
 @admin.register(SupportTicket)
 class SupportTicketAdmin(admin.ModelAdmin):
+    def has_add_permission(self, request):
+        from .support_approvals import enabled
+        return not enabled() and super().has_add_permission(request)
+
+    def has_change_permission(self, request, obj=None):
+        from .support_approvals import enabled
+        return not enabled() and super().has_change_permission(request, obj)
+
+    def has_delete_permission(self, request, obj=None):
+        from .support_approvals import enabled
+        return not enabled() and super().has_delete_permission(request, obj)
+
     list_display = ("ticket_code", "subject", "customer_email", "status", "priority", "assigned_to", "organization", "updated_at")
     list_filter = ("organization", "status", "priority", "category")
     search_fields = ("ticket_code", "subject", "customer_name", "customer_email", "order_id")
@@ -314,6 +345,18 @@ class SupportTicketAdmin(admin.ModelAdmin):
 
 @admin.register(SupportTicketMessage)
 class SupportTicketMessageAdmin(admin.ModelAdmin):
+    def has_add_permission(self, request):
+        from .support_approvals import enabled
+        return not enabled() and super().has_add_permission(request)
+
+    def has_change_permission(self, request, obj=None):
+        from .support_approvals import enabled
+        return not enabled() and super().has_change_permission(request, obj)
+
+    def has_delete_permission(self, request, obj=None):
+        from .support_approvals import enabled
+        return not enabled() and super().has_delete_permission(request, obj)
+
     list_display = ("id", "ticket", "author_name", "is_internal", "created_at")
     list_filter = ("is_internal", "created_at")
     search_fields = ("ticket__ticket_code", "author_name", "text")
@@ -330,6 +373,18 @@ class LeadAdmin(admin.ModelAdmin):
 
 @admin.register(Banner)
 class BannerAdmin(admin.ModelAdmin):
+    def has_add_permission(self, request):
+        from .promotion_approvals import enabled
+        return not enabled() and super().has_add_permission(request)
+
+    def has_change_permission(self, request, obj=None):
+        from .promotion_approvals import enabled
+        return not enabled() and super().has_change_permission(request, obj)
+
+    def has_delete_permission(self, request, obj=None):
+        from .promotion_approvals import enabled
+        return not enabled() and super().has_delete_permission(request, obj)
+
     list_display = ("id", "name", "placement", "status", "start_date", "end_date", "impressions", "clicks", "organization")
     list_filter = ("organization", "placement", "status")
     search_fields = ("name", "title", "eyebrow")
@@ -338,12 +393,24 @@ class BannerAdmin(admin.ModelAdmin):
 
 @admin.register(HomepagePromotionSettings)
 class HomepagePromotionSettingsAdmin(admin.ModelAdmin):
+    def has_add_permission(self, request):
+        from .promotion_approvals import enabled
+        return not enabled() and super().has_add_permission(request)
+
+    def has_change_permission(self, request, obj=None):
+        from .promotion_approvals import enabled
+        return not enabled() and super().has_change_permission(request, obj)
+
+    def has_delete_permission(self, request, obj=None):
+        from .promotion_approvals import enabled
+        return not enabled() and super().has_delete_permission(request, obj)
+
     list_display = ("organization", "enabled", "selection_mode", "updated_by", "updated_at")
     list_filter = ("enabled", "selection_mode")
     readonly_fields = ("created_at", "updated_at")
 
 
-# Phase 23 administration views
+# Storefront settings and communications administration views
 from .models import CrmSettings, CommunicationTemplate, CommunicationLog, Notification
 
 
@@ -351,7 +418,16 @@ from .models import CrmSettings, CommunicationTemplate, CommunicationLog, Notifi
 class CrmSettingsAdmin(admin.ModelAdmin):
     list_display = ("organization", "updated_by", "updated_at")
     search_fields = ("organization__name",)
-    readonly_fields = ("created_at", "updated_at")
+    readonly_fields = ("organization", "data", "updated_by", "created_at", "updated_at")
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
 
 
 @admin.register(CommunicationTemplate)
@@ -361,6 +437,15 @@ class CommunicationTemplateAdmin(admin.ModelAdmin):
     search_fields = ("name", "subject", "body")
     readonly_fields = ("created_at", "updated_at")
 
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
 
 @admin.register(CommunicationLog)
 class CommunicationLogAdmin(admin.ModelAdmin):
@@ -368,6 +453,15 @@ class CommunicationLogAdmin(admin.ModelAdmin):
     list_filter = ("organization", "channel", "status")
     search_fields = ("subject", "body", "actor")
     readonly_fields = ("created_at", "sent_at")
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
 
 
 @admin.register(Notification)
@@ -377,8 +471,17 @@ class NotificationAdmin(admin.ModelAdmin):
     search_fields = ("title", "message", "source")
     readonly_fields = ("created_at",)
 
+    def has_add_permission(self, request):
+        return False
 
-# Phase 24 — anonymized storefront behaviour event audit
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
+# anonymized storefront behaviour event audit
 from .models import CustomerBehaviorEvent
 
 @admin.register(CustomerBehaviorEvent)
@@ -398,7 +501,7 @@ class CustomerBehaviorEventAdmin(admin.ModelAdmin):
         return False
 
 
-# Phase 25 storefront commerce data
+# storefront commerce data
 from .models import CrmCart, CrmCartItem, CrmWishlistItem, ProductReview
 
 @admin.register(CrmCart)
@@ -423,13 +526,25 @@ class CrmWishlistItemAdmin(admin.ModelAdmin):
 
 @admin.register(ProductReview)
 class ProductReviewAdmin(admin.ModelAdmin):
+    def has_add_permission(self, request):
+        from .review_approvals import enabled
+        return not enabled() and super().has_add_permission(request)
+
+    def has_change_permission(self, request, obj=None):
+        from .review_approvals import enabled
+        return not enabled() and super().has_change_permission(request, obj)
+
+    def has_delete_permission(self, request, obj=None):
+        from .review_approvals import enabled
+        return not enabled() and super().has_delete_permission(request, obj)
+
     list_display = ("product", "reviewer_name", "rating", "status", "verified_purchase", "created_at", "organization")
     list_filter = ("organization", "status", "rating", "created_at")
     search_fields = ("product__name", "reviewer_name", "title", "comment")
     readonly_fields = ("visitor_id", "verified_purchase", "created_at", "updated_at")
 
 
-# Phase 26 inventory and discounts
+# inventory and discounts
 from .models import StockMovement, DiscountCoupon
 
 @admin.register(StockMovement)
@@ -446,8 +561,18 @@ class DiscountCouponAdmin(admin.ModelAdmin):
     search_fields = ("code", "name")
     readonly_fields = ("used_count", "created_by", "created_at", "updated_at")
 
+    def has_add_permission(self, request):
+        return not settings.COUPON_APPROVAL_REQUIRED and super().has_add_permission(request)
 
-# Phase 27 order operations
+    def has_change_permission(self, request, obj=None):
+        return not settings.COUPON_APPROVAL_REQUIRED and super().has_change_permission(request, obj)
+
+    def has_delete_permission(self, request, obj=None):
+        return not settings.COUPON_APPROVAL_REQUIRED and super().has_delete_permission(request, obj)
+
+
+
+# order operations
 from .models import OrderShipment, OrderReturnRequest, OrderActivityEvent
 
 @admin.register(OrderShipment)
@@ -463,6 +588,25 @@ class OrderReturnRequestAdmin(admin.ModelAdmin):
     list_filter = ("organization", "status", "reason")
     search_fields = ("order__order_number", "description", "resolution_note")
     readonly_fields = ("requested_by", "reviewed_by", "created_at", "updated_at")
+
+    # Secure return records are business evidence, not editable admin forms.
+    def has_add_permission(self, request):
+        from django.conf import settings
+        return not getattr(settings, 'RETURN_APPROVAL_REQUIRED', False) and super().has_add_permission(request)
+
+    def has_change_permission(self, request, obj=None):
+        from django.conf import settings
+        if getattr(settings, 'RETURN_APPROVAL_REQUIRED', False) or (obj and hasattr(obj, 'secure_item')):
+            return False
+        return super().has_change_permission(request, obj)
+
+    def has_delete_permission(self, request, obj=None):
+        # No bulk delete, and no deletion of secure return evidence.
+        from django.conf import settings
+        if obj is None or getattr(settings, 'RETURN_APPROVAL_REQUIRED', False) or hasattr(obj, 'secure_item'):
+            return False
+        return super().has_delete_permission(request, obj)
+
 
 @admin.register(OrderActivityEvent)
 class OrderActivityEventAdmin(admin.ModelAdmin):

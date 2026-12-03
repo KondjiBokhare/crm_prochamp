@@ -405,6 +405,8 @@ class OrderDetailView(
 
 
     def perform_update(self, serializer):
+        from .checkout_service import protect_storefront_order
+        protect_storefront_order(serializer.instance)
         previous_status = serializer.instance.status
 
         order = serializer.save()
@@ -433,6 +435,8 @@ class OrderDetailView(
     def perform_destroy(self, instance):
         # Crm orders are a customer-visible audit trail; cancel/update them
         # rather than hard-deleting them from CRM.
+        from .checkout_service import protect_storefront_order
+        protect_storefront_order(instance)
         if instance.source_user_id:
             raise ValidationError({"detail": "Crm-created orders cannot be deleted. Update the order status to Cancelled instead."})
         customer = instance.customer
@@ -457,6 +461,11 @@ class SegmentListCreateView(generics.ListCreateAPIView):
     serializer_class = SegmentSerializer
     crm_page_permission = "segments"
     permission_classes = [HasCRMPagePermission]
+
+    def create(self, request, *args, **kwargs):
+        from .segment_approvals import require_workflow
+        require_workflow()
+        return super().create(request, *args, **kwargs)
 
     def get_queryset(self):
         return Segment.objects.filter(
@@ -493,6 +502,31 @@ class SegmentDetailView(
     serializer_class = SegmentSerializer
     crm_page_permission = "segments"
     permission_classes = [HasCRMPagePermission]
+
+    @transaction.atomic
+    def update(self, request, *args, **kwargs):
+        from .segment_approvals import require_workflow
+        require_workflow()
+        from .campaign_approvals import enabled, ApprovalConflict
+        from accounts.models import Organization
+        if enabled():
+            Organization.objects.select_for_update().get(pk=request.user.organization_id)
+            segment = self.get_object()
+            if segment.campaigns.filter(status='SCHEDULED').exists():
+                raise ApprovalConflict('Unschedule linked campaigns through approval before editing their audience.')
+        return super().update(request, *args, **kwargs)
+
+    @transaction.atomic
+    def destroy(self, request, *args, **kwargs):
+        from .segment_approvals import require_workflow
+        require_workflow()
+        from .campaign_approvals import enabled, ApprovalConflict
+        from accounts.models import Organization
+        if enabled():
+            Organization.objects.select_for_update().get(pk=request.user.organization_id)
+            if self.get_object().campaigns.exists():
+                raise ApprovalConflict('A linked campaign prevents segment deletion.')
+        return super().destroy(request, *args, **kwargs)
 
     def get_queryset(self):
         return Segment.objects.filter(
@@ -565,9 +599,15 @@ class CampaignListCreateView(generics.ListCreateAPIView):
     crm_page_permission = "campaigns"
     permission_classes = [HasCRMPagePermission]
 
+    def create(self, request, *args, **kwargs):
+        from .campaign_approvals import require_workflow
+        require_workflow()
+        return super().create(request, *args, **kwargs)
+
     def get_queryset(self):
         return Campaign.objects.filter(
-            organization=self.request.user.organization
+            organization=self.request.user.organization,
+            segment__organization=self.request.user.organization,
         ).select_related(
             "segment",
             "created_by",
@@ -611,9 +651,20 @@ class CampaignDetailView(
     crm_page_permission = "campaigns"
     permission_classes = [HasCRMPagePermission]
 
+    def update(self, request, *args, **kwargs):
+        from .campaign_approvals import require_workflow
+        require_workflow()
+        return super().update(request, *args, **kwargs)
+
+    def destroy(self, request, *args, **kwargs):
+        from .campaign_approvals import require_workflow
+        require_workflow()
+        return super().destroy(request, *args, **kwargs)
+
     def get_queryset(self):
         return Campaign.objects.filter(
-            organization=self.request.user.organization
+            organization=self.request.user.organization,
+            segment__organization=self.request.user.organization,
         ).select_related(
             "segment",
             "created_by",
@@ -642,9 +693,16 @@ class CampaignResponseListCreateView(
     crm_page_permission = "campaigns"
     permission_classes = [HasCRMPagePermission]
 
+    def create(self, request, *args, **kwargs):
+        from .campaign_approvals import require_workflow
+        require_workflow()
+        return super().create(request, *args, **kwargs)
+
     def get_queryset(self):
         return CampaignResponse.objects.filter(
-            organization=self.request.user.organization
+            organization=self.request.user.organization,
+            campaign__organization=self.request.user.organization,
+            customer__organization=self.request.user.organization,
         ).select_related(
             "campaign",
             "customer",
@@ -704,9 +762,21 @@ class CampaignResponseDetailView(
     crm_page_permission = "campaigns"
     permission_classes = [HasCRMPagePermission]
 
+    def update(self, request, *args, **kwargs):
+        from .campaign_approvals import require_workflow
+        require_workflow()
+        return super().update(request, *args, **kwargs)
+
+    def destroy(self, request, *args, **kwargs):
+        from .campaign_approvals import require_workflow
+        require_workflow()
+        return super().destroy(request, *args, **kwargs)
+
     def get_queryset(self):
         return CampaignResponse.objects.filter(
-            organization=self.request.user.organization
+            organization=self.request.user.organization,
+            campaign__organization=self.request.user.organization,
+            customer__organization=self.request.user.organization,
         ).select_related(
             "campaign",
             "customer",
@@ -807,11 +877,32 @@ class AnalyticsView(generics.GenericAPIView):
         serializer.is_valid(raise_exception=True)
         return Response(serializer.validated_data)
 
-class AuditLogListView(generics.ListAPIView):
+class AuditLogAccessMixin:
+    """Record disclosures without storing arbitrary filters or credentials."""
+    permission_classes = [IsAuditLogReader]
+
+    def finalize_response(self, request, response, *args, **kwargs):
+        response = super().finalize_response(request, response, *args, **kwargs)
+        response['Cache-Control'] = 'no-store, private'
+        return response
+
+    def record_access(self, action, description):
+        AuditLog.objects.create(organization_id=self.request.user.organization_id,
+            user=self.request.user, action=action, entity_type='AuditLog',
+            description=description)
+
+
+class AuditLogListView(AuditLogAccessMixin, generics.ListAPIView):
     serializer_class = AuditLogSerializer
 
     crm_page_permission = "auditLogs"
-    permission_classes = [IsAuditLogReader]
+
+    def list(self, request, *args, **kwargs):
+        response = super().list(request, *args, **kwargs)
+        if request.method == 'GET' and response.status_code == 200:
+            rows = response.data.get('results', []) if isinstance(response.data, dict) else response.data
+            self.record_access('READ', f'Viewed tenant audit logs: {len(rows)} record(s) returned.')
+        return response
 
     def get_queryset(self):
         user = self.request.user
@@ -821,27 +912,8 @@ class AuditLogListView(generics.ListAPIView):
             "organization",
         )
 
-        organization_id = self.request.query_params.get(
-            "organization_id"
-        )
-
-        # Super Admin can access logs across all organizations.
-        if user.is_superuser:
-            if organization_id:
-                queryset = queryset.filter(
-                    organization_id=organization_id
-                )
-
-        else:
-            # Other staff can only access their own organization.
-            if not user.organization_id:
-                raise PermissionDenied(
-                    "Your staff account is not assigned to an organization."
-                )
-
-            queryset = queryset.filter(
-                organization_id=user.organization_id
-            )
+        # Never use a caller-supplied tenant identifier for this read model.
+        queryset = queryset.filter(organization_id=user.organization_id)
 
         action = self.request.query_params.get("action")
         entity_type = self.request.query_params.get("entity_type")
@@ -859,19 +931,23 @@ class AuditLogListView(generics.ListAPIView):
             queryset = queryset.filter(action=action)
 
         if entity_type:
+            if len(entity_type) > 100:
+                raise ValidationError({"entity_type": "Maximum 100 characters."})
             queryset = queryset.filter(
                 entity_type__iexact=entity_type
             )
 
         try:
             if start_date:
-                date.fromisoformat(start_date)
+                if date.fromisoformat(start_date).isoformat() != start_date:
+                    raise ValueError
                 queryset = queryset.filter(
                     created_at__date__gte=start_date
                 )
 
             if end_date:
-                date.fromisoformat(end_date)
+                if date.fromisoformat(end_date).isoformat() != end_date:
+                    raise ValueError
                 queryset = queryset.filter(
                     created_at__date__lte=end_date
                 )
@@ -889,16 +965,74 @@ class AuditLogListView(generics.ListAPIView):
         return queryset
 
 
+class StaffSecurityAlertListView(AuditLogAccessMixin, APIView):
+    """Tenant admin-only recent detection signals, independent of a damaged chain."""
+    def get(self, request):
+        import logging
+        from .security_alerts import recent_alerts
+        if request.query_params:
+            raise ValidationError('Security alerts do not accept query parameters.')
+        result = recent_alerts(request.user.organization_id)
+        logging.getLogger(__name__).info('Security alerts viewed tenant=%s actor=%s',
+                                        request.user.organization_id, request.user.pk)
+        return Response(result)
+
+
+class AuditLogIntegrityView(AuditLogAccessMixin, APIView):
+    """Explicit, bounded verification of the caller's own audit chain."""
+    def post(self, request):
+        import logging
+        from .audit_integrity import verify_audit_chain, WEB_VERIFY_LIMIT
+        if request.query_params or request.data != {}:
+            raise ValidationError('Integrity verification does not accept filters or parameters.')
+        result = verify_audit_chain(request.user.organization_id, limit=WEB_VERIFY_LIMIT)
+        result.pop('head_digest', None)
+        if result['status'] in {'VERIFIED', 'EMPTY', 'LIMIT'}:
+            self.record_access('READ', f"Audit integrity check: {result['status']}; {result['verified_count']} record(s) verified.")
+        else:
+            # Do not mutate damaged evidence or require a valid chain to report failure.
+            from .security_alerts import record_event
+            record_event(request.user.organization_id, 0, 'AUDIT_INTEGRITY_FAILED')
+            logging.getLogger(__name__).warning('Audit integrity verification failed tenant=%s actor=%s reason=%s',
+                request.user.organization_id, request.user.pk, result['reason'])
+        return Response(result)
+
+
+class AuditLogExportView(AuditLogAccessMixin, APIView):
+    """Explicit, bounded export of the displayed rows; never a cross-tenant query."""
+    def post(self, request):
+        from accounts.action_mfa import require_action_mfa
+        data = request.data
+        ids = data.get('ids') if isinstance(data, dict) else None
+        if (not isinstance(data, dict) or set(data) != {'ids'} or
+                not isinstance(ids, list) or not 1 <= len(ids) <= 500 or
+                any(type(pk) is not int or not 1 <= pk <= 2**53 - 1 for pk in ids) or
+                len(set(ids)) != len(ids)):
+            raise ValidationError({'ids': 'Select 1–500 distinct audit record IDs.'})
+        failure = require_action_mfa(request, 'audit_log_export', force=True)
+        if failure is not None:
+            self.record_access('EXPORT', 'Audit export denied: fresh authenticator verification unsuccessful.')
+            return failure
+        rows = {row.pk: row for row in AuditLog.objects.filter(
+            organization_id=request.user.organization_id, pk__in=ids
+        ).select_related('user', 'organization')}
+        if len(rows) != len(ids):
+            self.record_access('EXPORT', 'Audit export denied: one or more records unavailable.')
+            raise PermissionDenied('One or more requested audit records are unavailable.')
+        result = AuditLogSerializer([rows[pk] for pk in ids], many=True).data
+        self.record_access('EXPORT', f'Authorized audit export: {len(result)} record(s) returned.')
+        return Response({'results': result})
+
+
 # ---------------------------------------------------------------------------
-# Phase 21 — Product catalogue, categories and support ticket endpoints
+# Product catalogue, categories and support ticket endpoints
 # ---------------------------------------------------------------------------
 from django.db import transaction as db_transaction
-from django.conf import settings as django_settings
 from django.db.models import Q as DjangoQ
 from django.shortcuts import get_object_or_404
 from rest_framework.permissions import AllowAny
 from django.core.cache import cache
-from .storefront_utils import storefront_cache_key, invalidate_storefront_cache
+from .storefront_utils import storefront_cache_key, invalidate_storefront_cache, get_storefront_organization
 from .models import Category, Product, SupportTicket, SupportTicketMessage
 from .serializers import CategorySerializer, ProductSerializer, SupportTicketSerializer, SupportTicketMessageSerializer
 from crm.services import create_audit_log
@@ -1018,10 +1152,15 @@ class CategoryListCreateView(generics.ListCreateAPIView):
         return queryset.order_by("name")
 
     def create(self, request, *args, **kwargs):
+        from .business_approvals import require_category_workflow
+        require_category_workflow()
         organization = _require_organization(request)
 
         # Accept either one category object or a list of categories.
         is_bulk = isinstance(request.data, list)
+        if is_bulk:
+            from accounts.critical_action_limits import validate_bulk_size
+            validate_bulk_size(request, len(request.data))
 
         serializer = self.get_serializer(
             data=request.data,
@@ -1031,6 +1170,8 @@ class CategoryListCreateView(generics.ListCreateAPIView):
         serializer.is_valid(raise_exception=True)
 
         if is_bulk:
+            from accounts.critical_action_limits import reserve_bulk_units
+            reserve_bulk_units(request, len(serializer.validated_data))
             # Save all categories in one database transaction.
             from django.db import transaction
 
@@ -1076,6 +1217,8 @@ class CategoryStatusView(APIView):
     permission_classes = [HasCRMPagePermission]
 
     def patch(self, request, pk):
+        from .business_approvals import require_category_workflow
+        require_category_workflow()
         organization = _require_organization(request)
         category = get_object_or_404(Category, pk=pk, organization=organization)
         active = request.data.get("active")
@@ -1176,8 +1319,16 @@ class ProductListCreateView(generics.ListCreateAPIView):
         invalidate_storefront_cache(organization.pk)
 
     def create(self, request, *args, **kwargs):
+        from .product_approvals import require_product_creation_workflow
+        require_product_creation_workflow()
+        if isinstance(request.data, list):
+            from accounts.critical_action_limits import validate_bulk_size
+            validate_bulk_size(request, len(request.data))
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
+        if isinstance(request.data, list):
+            from accounts.critical_action_limits import reserve_bulk_units
+            reserve_bulk_units(request, len(serializer.validated_data))
 
         self.perform_create(serializer)
 
@@ -1216,6 +1367,15 @@ class ProductDetailView(generics.RetrieveUpdateAPIView):
 
         return _public_product_queryset(self.request)
 
+    def update(self, request, *args, **kwargs):
+        from .product_approvals import require_product_creation_workflow
+        require_product_creation_workflow()
+        # A configuration change must not reopen stock editing during a test hold.
+        from .checkout_service import CheckoutConflict
+        if self.get_object().checkout_lines.filter(allocation__state='HELD').exists():
+            raise CheckoutConflict('Reconcile the checkout reservation before editing this product.')
+        return super().update(request, *args, **kwargs)
+
     def perform_update(self, serializer):
         previous_stock = serializer.instance.stock
         product = serializer.save()
@@ -1235,6 +1395,8 @@ class ProductStatusView(APIView):
     permission_classes = [HasCRMPagePermission]
 
     def patch(self, request, pk):
+        from .product_approvals import require_product_creation_workflow
+        require_product_creation_workflow()
         organization = _require_organization(request)
         product = get_object_or_404(Product.objects.select_related("category"), pk=pk, organization=organization)
         next_status = request.data.get("status")
@@ -1251,12 +1413,9 @@ class ProductStatusView(APIView):
 
 
 def _public_store_organization_id(request):
-    """Scope public storefront reads to one configured organization."""
-    configured = getattr(django_settings, "STOREFRONT_ORGANIZATION_ID", None)
-    if configured and str(configured).isdigit():
-        return int(configured)
-    # Safe single-store development fallback: never blend or client-select tenant catalogues.
-    return Category.objects.order_by("organization_id").values_list("organization_id", flat=True).first()
+    """Use the same server-selected tenant for every public endpoint."""
+    organization = get_storefront_organization()
+    return organization.pk if organization else None
 
 
 def _public_product_queryset(request):
@@ -1266,7 +1425,7 @@ def _public_product_queryset(request):
         category__is_active=True,
     ).select_related("category")
     organization_id = _public_store_organization_id(request)
-    queryset = queryset.filter(organization_id=organization_id) if organization_id else queryset.none()
+    queryset = queryset.filter(organization_id=organization_id, category__organization_id=organization_id) if organization_id else queryset.none()
 
     search = request.query_params.get("search", "").strip()
     if search:
@@ -1336,6 +1495,8 @@ class SupportTicketListCreateView(generics.ListCreateAPIView):
 
     @db_transaction.atomic
     def perform_create(self, serializer):
+        from .support_approvals import block_legacy_write
+        block_legacy_write()
         organization = _require_organization(self.request)
         ticket = serializer.save(organization=organization, created_by=self.request.user)
         customer = Customer.objects.filter(organization=organization, email__iexact=ticket.customer_email).first()
@@ -1364,6 +1525,8 @@ class SupportTicketDetailView(generics.RetrieveUpdateAPIView):
         return SupportTicket.objects.filter(organization=_require_organization(self.request)).prefetch_related("messages")
 
     def perform_update(self, serializer):
+        from .support_approvals import block_legacy_write
+        block_legacy_write()
         ticket = serializer.instance
         old_values = {"status": ticket.status, "priority": ticket.priority, "assigned_to": ticket.assigned_to}
         new_status = serializer.validated_data.get("status", ticket.status)
@@ -1402,9 +1565,20 @@ class SupportTicketMessagesView(APIView):
     crm_page_permission = "support"
     permission_classes = [HasCRMPagePermission]
 
+    @db_transaction.atomic
     def post(self, request, ticket_id):
         organization = _require_organization(request)
-        ticket = get_object_or_404(SupportTicket, organization=organization, ticket_code=ticket_id)
+        from .support_approvals import enabled, message_limit, _live_actor, _users, assignment_matches
+        if enabled():
+            from accounts.models import Organization
+            Organization.objects.select_for_update().get(pk=organization.pk)
+            _live_actor(request, _users(request.user.pk), organization.pk, 'MAKER', 'support')
+            message_limit(organization.pk, request.user.pk)
+            ticket = get_object_or_404(SupportTicket.objects.select_for_update(), organization=organization, ticket_code=ticket_id)
+            if not assignment_matches(ticket, request.user):
+                raise PermissionDenied('Only the assigned Support Maker may reply or add notes.')
+        else:
+            ticket = get_object_or_404(SupportTicket, organization=organization, ticket_code=ticket_id)
         text = str(request.data.get("text", "")).strip()
         is_internal = request.data.get("is_internal", request.data.get("isInternal", False))
         if not isinstance(is_internal, bool):
@@ -1427,13 +1601,16 @@ class SupportTicketMessagesView(APIView):
         })
         ticket.status_history = history
         ticket.save(update_fields=["updated_at", "status_history"])
-        _record_api_audit(request, "UPDATE", "SupportTicket", ticket.ticket_code, "Added internal note." if is_internal else "Added customer-visible reply.")
+        if enabled():
+            create_audit_log(organization, request.user, 'UPDATE', 'SupportTicket', ticket.pk, 'Added internal note.' if is_internal else 'Added customer-visible reply.')
+        else:
+            _record_api_audit(request, "UPDATE", "SupportTicket", ticket.ticket_code, "Added internal note." if is_internal else "Added customer-visible reply.")
         if not is_internal:
             _create_staff_notification(organization, f"Support reply: {ticket.ticket_code}", f"{request.user.email} replied to ‘{ticket.subject}’.", notification_type="support", source="support-reply", metadata={"ticketId": ticket.ticket_code}, created_by=request.user)
         return Response(SupportTicketSerializer(ticket).data, status=status.HTTP_201_CREATED)
 
 # ---------------------------------------------------------------------------
-# Phase 22 — Leads, banners and homepage promotion APIs
+# Leads, banners and homepage promotion APIs
 # ---------------------------------------------------------------------------
 
 from datetime import date as _date
@@ -1492,6 +1669,11 @@ class LeadListCreateView(generics.ListCreateAPIView):
             )
         return queryset.order_by("-created_at")
 
+    def create(self, request, *args, **kwargs):
+        from .lead_approvals import require_workflow
+        require_workflow()
+        return super().create(request, *args, **kwargs)
+
     @transaction.atomic
     def perform_create(self, serializer):
         organization = _require_organization(self.request)
@@ -1510,6 +1692,11 @@ class LeadDetailView(generics.RetrieveUpdateAPIView):
 
     def get_queryset(self):
         return _Lead.objects.filter(organization=_require_organization(self.request))
+
+    def update(self, request, *args, **kwargs):
+        from .lead_approvals import require_workflow
+        require_workflow()
+        return super().update(request, *args, **kwargs)
 
     @transaction.atomic
     def perform_update(self, serializer):
@@ -1534,6 +1721,8 @@ class LeadFollowUpView(APIView):
 
     @transaction.atomic
     def post(self, request, lead_id):
+        from .lead_approvals import require_workflow
+        require_workflow()
         organization = _require_organization(request)
         lead = get_object_or_404(_Lead, organization=organization, lead_code=lead_id)
         if lead.status == _Lead.LeadStatus.CONVERTED:
@@ -1575,6 +1764,8 @@ class LeadConvertView(APIView):
 
     @transaction.atomic
     def post(self, request, lead_id):
+        from .lead_approvals import require_workflow
+        require_workflow()
         organization = _require_organization(request)
         lead = get_object_or_404(_Lead.objects.select_for_update(), organization=organization, lead_code=lead_id)
         if lead.status == _Lead.LeadStatus.CONVERTED and lead.converted_customer_id:
@@ -1621,6 +1812,8 @@ class BannerListCreateView(generics.ListCreateAPIView):
         return queryset.order_by("-created_at")
 
     def perform_create(self, serializer):
+        from .promotion_approvals import require_workflow
+        require_workflow()
         organization = _require_organization(self.request)
         banner = serializer.save(organization=organization, created_by=self.request.user)
         _record_api_audit(self.request, "CREATE", "Banner", banner.id, f"Created banner '{banner.name}'.")
@@ -1636,6 +1829,8 @@ class BannerDetailView(generics.RetrieveUpdateAPIView):
         return _Banner.objects.filter(organization=_require_organization(self.request))
 
     def perform_update(self, serializer):
+        from .promotion_approvals import require_workflow
+        require_workflow()
         banner = serializer.save()
         _record_api_audit(self.request, "UPDATE", "Banner", banner.id, f"Updated banner '{banner.name}'.")
         invalidate_storefront_cache(banner.organization_id)
@@ -1646,6 +1841,8 @@ class BannerStatusView(APIView):
     permission_classes = [HasCRMPagePermission]
 
     def patch(self, request, pk):
+        from .promotion_approvals import require_workflow
+        require_workflow()
         organization = _require_organization(request)
         banner = get_object_or_404(_Banner, organization=organization, pk=pk)
         next_status = str(request.data.get("status", ""))
@@ -1690,6 +1887,8 @@ class HomepagePromotionSettingsView(APIView):
         return self._save(request)
 
     def _save(self, request):
+        from .promotion_approvals import require_workflow
+        require_workflow()
         organization = _require_organization(request)
         settings_obj = _HomepagePromotionSettings.objects.filter(organization=organization).first()
         serializer = _HomepagePromotionSettingsSerializer(
@@ -1707,7 +1906,10 @@ class CrmBannerListView(APIView):
 
     def get(self, request):
         organization_id = _public_store_organization_id(request)
-        key = storefront_cache_key("banners", organization_id, request.GET.urlencode())
+        placement = request.query_params.get("placement", "All") or "All"
+        if placement not in ("All", "HERO", "PROMO"):
+            return Response([])
+        key = storefront_cache_key("banners", organization_id, "placement=" + placement)
 
         def build():
             # Banner start/end dates are selected in the India-based Crm UI.
@@ -1715,9 +1917,19 @@ class CrmBannerListView(APIView):
             today = timezone.localdate(timezone=ZoneInfo("Asia/Kolkata"))
             queryset = _Banner.objects.filter(status="Active", start_date__lte=today, end_date__gte=today)
             queryset = queryset.filter(organization_id=organization_id) if organization_id else queryset.none()
-            placement = request.query_params.get("placement", "All")
-            if placement and placement != "All": queryset = queryset.filter(placement=placement)
-            return _BannerSerializer(queryset.order_by("-created_at"), many=True).data
+            if placement != "All": queryset = queryset.filter(placement=placement)
+            from .promotion_approvals import enabled, safe_urls
+            rows = queryset.order_by("-created_at")
+            if enabled():
+                safe = []
+                for row in rows:
+                    try:
+                        safe_urls(row.target_url, row.image_url)
+                    except ValidationError:
+                        continue
+                    safe.append(row)
+                rows = safe
+            return _BannerSerializer(rows, many=True).data
 
         return Response(cache.get_or_set(key, build, 60))
 
@@ -1756,10 +1968,9 @@ class CrmHomepagePromotionSettingsView(APIView):
         return Response(cache.get_or_set(key, build, 60))
 
 # ---------------------------------------------------------------------------
-# Phase 23 — Crm settings, communications and notifications APIs
+# Crm settings, communications and notifications APIs
 # ---------------------------------------------------------------------------
 
-from django.utils.dateparse import parse_datetime as _parse_datetime
 from rest_framework.exceptions import ValidationError as _ValidationError
 from accounts.permissions import IsAdmin as _IsAdmin
 from .models import (
@@ -1808,22 +2019,8 @@ class CrmSettingsView(APIView):
         return self._save(request)
 
     def _save(self, request):
-        organization = _require_organization(request)
-        payload = request.data
-        if not isinstance(payload, dict):
-            raise _ValidationError({"detail": "Crm settings must be a JSON object."})
-        if len(str(payload)) > 1_800_000:
-            raise _ValidationError({"detail": "Settings payload is too large. Store the logo in media storage instead of embedding a large image."})
-        existing = _CrmSettings.objects.filter(organization=organization).first()
-        if request.method == "PATCH" and existing:
-            payload = {**(existing.data or {}), **payload}
-        record, _ = _CrmSettings.objects.update_or_create(
-            organization=organization,
-            defaults={"data": payload, "updated_by": request.user},
-        )
-        _record_api_audit(request, "UPDATE", "CrmSettings", record.pk, "Updated Crm settings.")
-        invalidate_storefront_cache(organization.pk)
-        return Response(record.data)
+        from .business_approvals import ApprovalConflict
+        raise ApprovalConflict('Storefront settings can only be published through independent approval.')
 
 
 class CrmPublicSettingsView(APIView):
@@ -1840,17 +2037,26 @@ class CrmPublicSettingsView(APIView):
         return Response(cache.get_or_set(key, build, 60))
 
 
+from . import communication_validation as _comms_validation
+
+
+class _CommunicationMakerPermission(HasCRMPagePermission):
+    def has_permission(self, request, view):
+        return super().has_permission(request, view) and (
+            request.method in SAFE_METHODS or _comms_validation.maker_allowed(request.user))
+
+
 class CommunicationTemplateListCreateView(generics.ListCreateAPIView):
     serializer_class = _CommunicationTemplateSerializer
     crm_page_permission = "communications"
-    permission_classes = [HasCRMPagePermission]
+    permission_classes = [_CommunicationMakerPermission]
 
     def get_queryset(self):
         organization = _require_organization(self.request)
         queryset = _CommunicationTemplate.objects.filter(organization=organization)
         channel = self.request.query_params.get("channel")
         status_value = self.request.query_params.get("status")
-        search = self.request.query_params.get("search", "").strip()
+        search = _comms_validation.validate_search(self.request.query_params)
         if channel and channel != "All": queryset = queryset.filter(channel=channel)
         if status_value and status_value != "All": queryset = queryset.filter(status=status_value)
         if search:
@@ -1870,7 +2076,7 @@ class CommunicationTemplateListCreateView(generics.ListCreateAPIView):
 class CommunicationTemplateDetailView(generics.RetrieveUpdateDestroyAPIView):
     serializer_class = _CommunicationTemplateSerializer
     crm_page_permission = "communications"
-    permission_classes = [HasCRMPagePermission]
+    permission_classes = [_CommunicationMakerPermission]
 
     def get_queryset(self):
         return _CommunicationTemplate.objects.filter(organization=_require_organization(self.request))
@@ -1892,14 +2098,14 @@ class CommunicationTemplateDetailView(generics.RetrieveUpdateDestroyAPIView):
 class CommunicationHistoryListView(generics.ListAPIView):
     serializer_class = _CommunicationLogSerializer
     crm_page_permission = "communications"
-    permission_classes = [HasCRMPagePermission]
+    permission_classes = [_CommunicationMakerPermission]
 
     def get_queryset(self):
         organization = _require_organization(self.request)
         queryset = _CommunicationLog.objects.filter(organization=organization)
         channel = self.request.query_params.get("channel")
         status_value = self.request.query_params.get("status")
-        search = self.request.query_params.get("search", "").strip()
+        search = _comms_validation.validate_search(self.request.query_params)
         if channel and channel != "All": queryset = queryset.filter(channel=channel)
         if status_value and status_value != "All": queryset = queryset.filter(status=status_value)
         if search:
@@ -1907,226 +2113,23 @@ class CommunicationHistoryListView(generics.ListAPIView):
         return queryset.order_by("-created_at")[:300]
 
 
-class CommunicationDispatchView(APIView):
+class CommunicationAudienceListView(APIView):
     crm_page_permission = "communications"
     permission_classes = [HasCRMPagePermission]
 
+    def get(self, request):
+        rows = Segment.objects.filter(organization=_require_organization(request), is_active=True).order_by('name', 'pk').values('id', 'name')
+        return Response([{**row, 'status': 'Active'} for row in rows])
+
+
+class CommunicationDispatchView(APIView):
+    crm_page_permission = "communications"
+    permission_classes = [_CommunicationMakerPermission]
+
     def post(self, request):
-        organization = _require_organization(request)
+        # Legacy route is never an alternate publication path.
+        return Response({'detail': 'Communication publication requires independent approval. Use /api/crm/approvals/communications/.'}, status=409)
 
-        # 1. Validate communication channel
-        channel = str(request.data.get("channel", "In-app"))
-
-        if channel not in _CommunicationTemplate.Channel.values:
-            raise _ValidationError({
-                "channel": "Choose In-app, Email or SMS."
-            })
-
-        # 2. Validate subject and message
-        subject = str(request.data.get("subject", "")).strip()
-        body = str(request.data.get("body", "")).strip()
-
-        if not subject or len(subject) > 160:
-            raise _ValidationError({
-                "subject": "Subject/title is required and must be 160 characters or fewer."
-            })
-
-        if len(body) < 5 or len(body) > 3000:
-            raise _ValidationError({
-                "body": "Message body must contain 5–3,000 characters."
-            })
-
-        # Notification model supports a maximum message length of 2,000.
-        if channel == "In-app" and len(body) > 2000:
-            raise _ValidationError({
-                "body": "In-app notification message must contain 2,000 characters or fewer."
-            })
-
-        # 3. Select target customers
-        audience_key = str(request.data.get("audience", "all"))
-        audience_label = "All customers"
-
-        target_customers = Customer.objects.filter(
-            organization=organization,
-            is_active=True,
-        )
-
-        recipient_count = target_customers.count()
-
-        # Handle customer segment audience
-        if audience_key.startswith("segment:"):
-            try:
-                segment_id = int(audience_key.split(":", 1)[1])
-            except (ValueError, IndexError):
-                raise _ValidationError({
-                    "audience": "Choose a valid customer segment."
-                })
-
-            segment = get_object_or_404(
-                Segment,
-                organization=organization,
-                pk=segment_id,
-            )
-
-            audience_label = segment.name
-
-            target_customers = segment.customers.filter(
-                organization=organization,
-                is_active=True,
-            )
-
-            recipient_count = target_customers.count()
-            audience_key = f"segment:{segment.pk}"
-
-        # 4. Validate scheduled date and time
-        scheduled_at = None
-
-        raw_scheduled_at = str(
-            request.data.get("scheduledAt", "") or ""
-        ).strip()
-
-        if raw_scheduled_at:
-            scheduled_at = _parse_datetime(raw_scheduled_at)
-
-            if scheduled_at is None:
-                raise _ValidationError({
-                    "scheduledAt": "Choose a valid scheduled date and time."
-                })
-
-            if timezone.is_naive(scheduled_at):
-                scheduled_at = timezone.make_aware(
-                    scheduled_at,
-                    timezone.get_current_timezone(),
-                )
-
-            if scheduled_at <= timezone.now():
-                raise _ValidationError({
-                    "scheduledAt": "Scheduled time must be in the future."
-                })
-
-        # 5. Validate saved communication template
-        template = None
-        template_id = request.data.get("templateId")
-
-        if template_id not in (None, "", False):
-            try:
-                template = get_object_or_404(
-                    _CommunicationTemplate,
-                    organization=organization,
-                    pk=int(template_id),
-                )
-            except (ValueError, TypeError):
-                raise _ValidationError({
-                    "templateId": "Choose a valid saved template."
-                })
-
-        # 6. Prepare customer recipient emails
-        recipient_emails = []
-
-        if channel == "In-app" and not scheduled_at:
-            recipient_emails = sorted({
-                str(email).strip().lower()
-                for email in target_customers.values_list(
-                    "email",
-                    flat=True,
-                )
-                if email and str(email).strip()
-            })
-
-            recipient_count = len(recipient_emails)
-
-        # 7. Prepare notification type and communication status
-        notification_type = (
-            str(request.data.get("type", "general"))[:20] or "general"
-        )
-
-        if scheduled_at:
-            status_label = "Scheduled"
-
-        elif channel == "In-app":
-            status_label = (
-                "Sent" if recipient_emails else "No recipients"
-            )
-
-        else:
-            status_label = "Recorded (not sent)"
-
-        # 8. Save communication history in database
-        entry = _CommunicationLog.objects.create(
-            organization=organization,
-            subject=subject,
-            body=body,
-            channel=channel,
-            audience=audience_label,
-            audience_key=audience_key,
-            recipient_count=recipient_count,
-            notification_type=notification_type,
-            status=status_label,
-            scheduled_at=scheduled_at,
-            sent_at=(
-                timezone.now()
-                if status_label == "Sent"
-                else None
-            ),
-            actor=request.user.email,
-            template=template,
-            created_by=request.user,
-        )
-
-        # 9. Create customer notification in database
-        if status_label == "Sent":
-            _Notification.objects.create(
-                organization=organization,
-                title=subject,
-                message=body,
-                notification_type=str(
-                    request.data.get("type", "general")
-                )[:30] or "general",
-                audience="customer",
-                recipient_emails=recipient_emails,
-                link=str(
-                    request.data.get("link", "") or ""
-                ).strip()[:500],
-                source="crm-communication",
-                metadata={
-                    "communicationLogId": entry.pk,
-                    "audienceKey": audience_key,
-                },
-                created_by=request.user,
-            )
-
-        # 10. Record audit log
-        if status_label == "Sent":
-            audit_detail = (
-                f"Published an in-app notification to "
-                f"{recipient_count} customer account(s)."
-            )
-
-        elif status_label == "No recipients":
-            audit_detail = (
-                "No active customer email addresses were found. "
-                "No in-app notification was created."
-            )
-
-        else:
-            audit_detail = (
-                f"Recorded a {channel} communication request; "
-                "no delivery provider was invoked."
-            )
-
-        _record_api_audit(
-            request,
-            "CREATE",
-            "CommunicationLog",
-            entry.pk,
-            audit_detail,
-        )
-
-        # 11. Return communication response
-        return Response(
-            _CommunicationLogSerializer(entry).data,
-            status=status.HTTP_201_CREATED,
-        )
 
 def _frontend_role_for_backend(role):
     return {
@@ -2235,7 +2238,7 @@ class NotificationReadAllView(APIView):
         return Response({"markedRead": len(visible)})
 
 # ---------------------------------------------------------------------------
-# Phase 24 — pseudonymous Crm behaviour APIs
+# pseudonymous Crm behaviour APIs
 # ---------------------------------------------------------------------------
 
 from collections import defaultdict as _defaultdict
@@ -2423,6 +2426,7 @@ class CrmRecommendationsView(APIView):
             organization_id=organization_id,
             status="Active",
             category__is_active=True,
+            category__organization_id=organization_id,
             stock__gt=0,
         ).select_related("category"))
         if not products:
@@ -2461,7 +2465,7 @@ class CrmRecommendationsView(APIView):
 
 
 # ---------------------------------------------------------------------------
-# Phase 25 — persistent Crm cart/wishlist and moderated reviews
+# persistent Crm cart/wishlist and moderated reviews
 # ---------------------------------------------------------------------------
 from .models import CrmCart as _CrmCart, CrmCartItem as _CrmCartItem
 from .models import CrmWishlistItem as _CrmWishlistItem, ProductReview as _ProductReview
@@ -2474,10 +2478,10 @@ from .serializers import (
     StorefrontCustomerReviewSerializer as _StorefrontCustomerReviewSerializer,
 
 )
-from django.db.models import Avg as _Phase25Avg, Count as _Phase25Count
+from django.db.models import Avg as _ReviewAverage, Count as _ReviewCount
 
 
-def _phase25_visitor_id(value):
+def _storefront_visitor_id(value):
     import re
     value = str(value or "").strip()
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", value):
@@ -2485,14 +2489,16 @@ def _phase25_visitor_id(value):
     return value
 
 
-def _phase25_Crm_org(request):
+def _storefront_organization(request):
     organization_id = _public_store_organization_id(request)
-    if not organization_id:
-        return None
+    user = request.user
+    if organization_id and user.is_authenticated and user.role == "CUSTOMER":
+        if user.organization_id not in (None, organization_id):
+            raise PermissionDenied("This customer account belongs to another organization.")
     return organization_id
 
 
-def _phase25_wishlist_scope(request, visitor_id):
+def _storefront_wishlist_scope(request, visitor_id):
     """
     Use a server-controlled identity for authenticated customers.
     Preserve browser visitor IDs for guests.
@@ -2507,13 +2513,17 @@ def _phase25_wishlist_scope(request, visitor_id):
 
         return f"customer-{user.pk}"
 
-    return _phase25_visitor_id(visitor_id)
+    visitor_id = _storefront_visitor_id(visitor_id)
+    # Guests must never address the server-reserved authenticated namespace.
+    if visitor_id.lower().startswith("customer-"):
+        raise ValidationError({"visitor_id": "Reserved visitor identifier."})
+    return visitor_id
 
 
 
-def _phase25_cart_payload(cart):
+def _storefront_cart_payload(cart):
     rows = []
-    for item in cart.items.select_related("product", "product__category").all():
+    for item in cart.items.filter(product__organization_id=cart.organization_id, product__category__organization_id=cart.organization_id).select_related("product", "product__category"):
         product_data = _ProductSerializer(item.product).data
         rows.append({
             "product_id": item.product_id,
@@ -2531,15 +2541,15 @@ class CrmCartView(APIView):
     ]
 
     def get(self, request):
-        organization_id = _phase25_Crm_org(request)
+        organization_id = _storefront_organization(request)
         if not organization_id:
             return Response({"items": [], "detail": "The Crm organization is not configured."}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
-        visitor_id = _phase25_visitor_id(request.query_params.get("visitor_id"))
+        visitor_id = _storefront_visitor_id(request.query_params.get("visitor_id"))
         cart, _ = _CrmCart.objects.get_or_create(organization_id=organization_id, visitor_id=visitor_id)
-        return Response(_phase25_cart_payload(cart))
+        return Response(_storefront_cart_payload(cart))
 
     def put(self, request):
-        organization_id = _phase25_Crm_org(request)
+        organization_id = _storefront_organization(request)
         if not organization_id:
             return Response({"detail": "The Crm organization is not configured."}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
         serializer = _CrmCartSyncSerializer(data=request.data)
@@ -2549,7 +2559,7 @@ class CrmCartView(APIView):
         product_ids = [row["product_id"] for row in requested_items]
         products = {product.pk: product for product in _Product.objects.filter(
             organization_id=organization_id, status="Active", category__is_active=True,
-            pk__in=product_ids,
+            category__organization_id=organization_id, pk__in=product_ids,
         ).select_related("category")}
         for row in requested_items:
             product = products.get(row["product_id"])
@@ -2566,13 +2576,13 @@ class CrmCartView(APIView):
             ])
             cart.save(update_fields=["updated_at"])
         cart.refresh_from_db()
-        return Response(_phase25_cart_payload(cart))
+        return Response(_storefront_cart_payload(cart))
 
     def delete(self, request):
-        organization_id = _phase25_Crm_org(request)
+        organization_id = _storefront_organization(request)
         if not organization_id:
             return Response(status=status.HTTP_204_NO_CONTENT)
-        visitor_id = _phase25_visitor_id(request.query_params.get("visitor_id"))
+        visitor_id = _storefront_visitor_id(request.query_params.get("visitor_id"))
         _CrmCart.objects.filter(organization_id=organization_id, visitor_id=visitor_id).delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
 
@@ -2582,7 +2592,9 @@ class CrmWishlistView(APIView):
 
     def _payload(self, organization_id, visitor_id):
         items = list(_CrmWishlistItem.objects.filter(
-            organization_id=organization_id, visitor_id=visitor_id, product__status="Active", product__category__is_active=True
+            organization_id=organization_id, visitor_id=visitor_id, product__status="Active",
+            product__organization_id=organization_id, product__category__organization_id=organization_id,
+            product__category__is_active=True
         ).select_related("product", "product__category"))
         return {"visitorId": visitor_id, "productIds": [item.product_id for item in items], "items": _ProductSerializer([item.product for item in items], many=True).data}
 
@@ -2590,7 +2602,7 @@ class CrmWishlistView(APIView):
 
 
     def get(self, request):
-        organization_id = _phase25_Crm_org(request)
+        organization_id = _storefront_organization(request)
 
         if not organization_id:
             return Response(
@@ -2598,7 +2610,7 @@ class CrmWishlistView(APIView):
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
 
-        visitor_id = _phase25_wishlist_scope(
+        visitor_id = _storefront_wishlist_scope(
             request,
             request.query_params.get("visitor_id"),
         )
@@ -2607,7 +2619,7 @@ class CrmWishlistView(APIView):
 
 
     def put(self, request):
-        organization_id = _phase25_Crm_org(request)
+        organization_id = _storefront_organization(request)
 
         if not organization_id:
             return Response(
@@ -2618,7 +2630,7 @@ class CrmWishlistView(APIView):
         serializer = _CrmWishlistSyncSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
-        visitor_id = _phase25_wishlist_scope(
+        visitor_id = _storefront_wishlist_scope(
             request,
             serializer.validated_data["visitor_id"],
         )
@@ -2630,6 +2642,7 @@ class CrmWishlistView(APIView):
                 organization_id=organization_id,
                 status="Active",
                 category__is_active=True,
+                category__organization_id=organization_id,
                 pk__in=product_ids,
             ).select_related("category")
         )
@@ -2660,9 +2673,9 @@ class CrmWishlistView(APIView):
         return Response(self._payload(organization_id, visitor_id))
 
 
-def _phase25_recalculate_product_rating(product):
+def _recalculate_storefront_product_rating(product):
     summary = _ProductReview.objects.filter(product=product, status=_ProductReview.ReviewStatus.APPROVED).aggregate(
-        average=_Phase25Avg("rating"), count=_Phase25Count("id")
+        average=_ReviewAverage("rating"), count=_ReviewCount("id")
     )
     product.rating = round(float(summary["average"] or 0), 2)
     product.reviews = int(summary["count"] or 0)
@@ -2685,19 +2698,19 @@ class CrmProductReviewsView(APIView):
     permission_classes = [_AllowAny]
 
     def get(self, request, product_id):
-        organization_id = _phase25_Crm_org(request)
+        organization_id = _storefront_organization(request)
         if not organization_id:
             return Response({"items": [], "summary": {"rating": 0, "count": 0}}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
         product = get_object_or_404(_Product.objects.select_related("category"), pk=product_id, organization_id=organization_id, status="Active", category__is_active=True)
         queryset = _ProductReview.objects.filter(product=product, status=_ProductReview.ReviewStatus.APPROVED)
-        summary = queryset.aggregate(average=_Phase25Avg("rating"), count=_Phase25Count("id"))
+        summary = queryset.aggregate(average=_ReviewAverage("rating"), count=_ReviewCount("id"))
         return Response({
             "items": _CrmProductReviewSerializer(queryset[:100], many=True).data,
             "summary": {"rating": round(float(summary["average"] or 0), 2), "count": int(summary["count"] or 0)},
         })
 
     def post(self, request, product_id):
-        organization_id = _phase25_Crm_org(request)
+        organization_id = _storefront_organization(request)
         if not organization_id:
             return Response({"detail": "The Crm organization is not configured."}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
         product = get_object_or_404(_Product.objects.select_related("category"), pk=product_id, organization_id=organization_id, status="Active", category__is_active=True)
@@ -2734,7 +2747,7 @@ class CrmProductReviewsView(APIView):
         return [_AllowAny()]
 
     def get(self, request, product_id):
-        organization_id = _phase25_Crm_org(request)
+        organization_id = _storefront_organization(request)
 
         if not organization_id:
             return Response(
@@ -2759,8 +2772,8 @@ class CrmProductReviewsView(APIView):
         )
 
         summary = queryset.aggregate(
-            average=_Phase25Avg("rating"),
-            count=_Phase25Count("id"),
+            average=_ReviewAverage("rating"),
+            count=_ReviewCount("id"),
         )
 
         return Response({
@@ -2777,8 +2790,11 @@ class CrmProductReviewsView(APIView):
     @transaction.atomic
     def post(self, request, product_id):
         from django.db import IntegrityError
+        from .review_approvals import enabled, intake
 
-        organization_id = _phase25_Crm_org(request)
+        organization_id = _storefront_organization(request)
+        if enabled() and organization_id:
+            return intake(request, organization_id, product_id)
 
         if not organization_id:
             return Response(
@@ -2924,7 +2940,7 @@ class StorefrontCustomerReviewListView(generics.ListAPIView):
     serializer_class = _StorefrontCustomerReviewSerializer
 
     def get_queryset(self):
-        organization_id = _phase25_Crm_org(self.request)
+        organization_id = _storefront_organization(self.request)
 
         if not organization_id:
             return _ProductReview.objects.none()
@@ -2969,6 +2985,10 @@ class CRMProductReviewStatusView(APIView):
     permission_classes = [HasCRMPagePermission]
 
     def patch(self, request, pk):
+        from .review_approvals import enabled
+        from .business_approvals import ApprovalConflict
+        if enabled():
+            raise ApprovalConflict("Use the independent review moderation workflow.")
 
         organization = _require_organization(request)
         review = get_object_or_404(_ProductReview.objects.select_related("product"), pk=pk, organization=organization)
@@ -2977,13 +2997,13 @@ class CRMProductReviewStatusView(APIView):
             raise ValidationError({"status": "Choose PENDING, APPROVED, or REJECTED."})
         review.status = next_status
         review.save(update_fields=["status", "updated_at"])
-        _phase25_recalculate_product_rating(review.product)
+        _recalculate_storefront_product_rating(review.product)
         _record_api_audit(request, "UPDATE", "ProductReview", review.id, f"Changed product review status to {next_status}.")
         return Response(_CRMProductReviewSerializer(review).data)
 
 
 # ---------------------------------------------------------------------------
-# Phase 26 — inventory movements, discount coupons, and abandoned cart reporting
+# inventory movements, discount coupons, and abandoned cart reporting
 # ---------------------------------------------------------------------------
 from datetime import timedelta as _Timedelta
 from decimal import Decimal as _Decimal, ROUND_HALF_UP as _ROUND_HALF_UP
@@ -3039,6 +3059,8 @@ class InventoryMovementsView(APIView):
 
     def post(self, request):
         organization = _require_organization(request)
+        from .inventory_approvals import require_inventory_workflow
+        require_inventory_workflow()
         payload = _InventoryAdjustmentSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
         data = payload.validated_data
@@ -3047,6 +3069,9 @@ class InventoryMovementsView(APIView):
                 Product.objects.select_for_update().filter(organization=organization),
                 pk=data["product_id"],
             )
+            from .checkout_service import CheckoutConflict
+            if product.checkout_lines.filter(allocation__state='HELD').exists():
+                raise CheckoutConflict('Reconcile the checkout reservation before adjusting stock.')
             before = int(product.stock)
             direction = data["direction"]
             amount = int(data["quantity"])
@@ -3097,11 +3122,15 @@ class  DiscountCouponListCreateView(APIView):
         if active in {"true", "false"}:
             queryset = queryset.filter(is_active=(active == "true"))
         search = request.query_params.get("search", "").strip()
+        if len(search) > 120 or "\x00" in search:
+            return Response({"detail": "Invalid coupon search."}, status=status.HTTP_400_BAD_REQUEST)
         if search:
             queryset = queryset.filter(_Q(code__icontains=search) | _Q(name__icontains=search))
         return Response(_DiscountCouponSerializer(queryset[:300], many=True).data)
 
     def post(self, request):
+        from .coupon_approvals import require_coupon_workflow
+        require_coupon_workflow()
         organization = _require_organization(request)
         serializer = DiscountCouponSerializer(
             data=request.data,
@@ -3128,6 +3157,8 @@ class  DiscountCouponDetailView(APIView):
         return get_object_or_404(_DiscountCoupon, pk=pk, organization=_require_organization(request))
 
     def patch(self, request, pk):
+        from .coupon_approvals import require_coupon_workflow
+        require_coupon_workflow()
         coupon = self.get_object(request, pk)
         serializer = _DiscountCouponSerializer(coupon, data=request.data, partial=True, context={"organization": coupon.organization})
         serializer.is_valid(raise_exception=True)
@@ -3136,6 +3167,8 @@ class  DiscountCouponDetailView(APIView):
         return Response(_DiscountCouponSerializer(updated).data)
 
     def delete(self, request, pk):
+        from .coupon_approvals import require_coupon_workflow
+        require_coupon_workflow()
         coupon = self.get_object(request, pk)
         code, coupon_id = coupon.code, coupon.pk
         coupon.delete()
@@ -3147,7 +3180,7 @@ class CrmCouponValidationView(APIView):
     permission_classes = [IsAuthenticated, IsCustomer]
 
     def post(self, request):
-        organization_id = _phase25_Crm_org(request)
+        organization_id = _storefront_organization(request)
 
         if not organization_id:
             return Response({
@@ -3268,7 +3301,7 @@ class CrmCouponValidationView(APIView):
 
         # Existing shopping cart checkout
         else:
-            visitor_id = _phase25_visitor_id(
+            visitor_id = _storefront_visitor_id(
                 request.data.get("visitor_id")
             )
 
@@ -3283,10 +3316,17 @@ class CrmCouponValidationView(APIView):
                     "detail": "Add a product to your cart before applying a coupon."
                 })
 
+            items = list(cart.items.filter(
+                product__organization_id=organization_id,
+                product__category__organization_id=organization_id,
+                product__category__is_active=True, product__status="Active",
+            ).select_related("product"))
+            if not items or len(items) != cart.items.count():
+                return Response({"valid": False, "detail": "Your cart contains unavailable products. Refresh your cart."})
             subtotal = sum(
                 (
                     _Decimal(item.product.price) * item.quantity
-                    for item in cart.items.all()
+                    for item in items
                 ),
                 _Decimal("0.00")
             )
@@ -3437,6 +3477,10 @@ def _create_customer_order_notification(
     """Create one persistent, account-specific customer order notification."""
 
     notification_content = {
+        Order.OrderStatus.CANCELLED: (
+            "Order Cancelled",
+            f"Your order {order.order_number} has been cancelled.",
+        ),
         Order.OrderStatus.CONFIRMED: (
             "Order Confirmed",
             f"Your order {order.order_number} has been confirmed.",
@@ -3520,11 +3564,17 @@ class OrderShipmentListCreateView(generics.ListCreateAPIView):
         return queryset[:500]
 
     def perform_create(self, serializer):
+        from django.conf import settings
+        from .business_approvals import ApprovalConflict
+        if getattr(settings, "SHIPMENT_APPROVAL_REQUIRED", False):
+            raise ApprovalConflict("Use the shipment approval workflow.")
         user = self.request.user
         organization = getattr(user, "organization", None)
         if not organization:
             raise PermissionDenied("User is not assigned to an organization.")
         order = serializer.validated_data["order"]
+        from .checkout_service import protect_storefront_order
+        protect_storefront_order(order)
         if order.organization_id != organization.id:
             raise PermissionDenied("Order does not belong to your organization.")
         if order.status in {Order.OrderStatus.CANCELLED, Order.OrderStatus.REFUNDED}:
@@ -3545,6 +3595,13 @@ class OrderShipmentDetailView(generics.RetrieveUpdateAPIView):
 
 
     def perform_update(self, serializer):
+        from django.conf import settings
+        from .business_approvals import ApprovalConflict
+        if getattr(settings, "SHIPMENT_APPROVAL_REQUIRED", False):
+            raise ApprovalConflict("Use the shipment approval workflow.")
+        from .checkout_service import protect_storefront_order
+        protect_storefront_order(serializer.instance.order)
+        protect_storefront_order(serializer.validated_data.get("order", serializer.instance.order))
         previous = serializer.instance.status
         shipment = serializer.save()
 
@@ -3640,6 +3697,14 @@ class OrderShipmentDetailView(generics.RetrieveUpdateAPIView):
 
 
 class OrderReturnRequestListCreateView(generics.ListCreateAPIView):
+    def post(self, request, *args, **kwargs):
+        from django.conf import settings
+        from .return_approvals import POLICY
+        from .business_approvals import ApprovalConflict
+        if getattr(settings, POLICY, False):
+            raise ApprovalConflict("Return intake and decisions require the authorized return workflow.")
+        return super().post(request, *args, **kwargs)
+
     serializer_class = OrderReturnRequestSerializer
     crm_page_permission = "returns"
     permission_classes = [HasCRMPagePermission]
@@ -3663,6 +3728,8 @@ class OrderReturnRequestListCreateView(generics.ListCreateAPIView):
         if not organization:
             raise PermissionDenied("User is not assigned to an organization.")
         order = serializer.validated_data["order"]
+        from .checkout_service import protect_storefront_order
+        protect_storefront_order(order)
         if order.organization_id != organization.id:
             raise PermissionDenied("Order does not belong to your organization.")
         return_request = serializer.save(organization=organization, requested_by=user)
@@ -3684,10 +3751,17 @@ class OrderReturnRequestStatusView(_APIView):
     }
 
     def patch(self, request, pk):
+        from django.conf import settings
+        from .return_approvals import POLICY
+        from .business_approvals import ApprovalConflict
+        if getattr(settings, POLICY, False):
+            raise ApprovalConflict("Return decisions require the authorized return workflow.")
         try:
             item = OrderReturnRequest.objects.select_related("order").get(pk=pk, organization=request.user.organization)
         except OrderReturnRequest.DoesNotExist:
             return _Response({"detail": "Return request not found."}, status=_Status.HTTP_404_NOT_FOUND)
+        from .checkout_service import protect_storefront_order
+        protect_storefront_order(item.order)
         next_status = str(request.data.get("status", "")).upper()
         previous = item.status
         if next_status != previous and next_status not in self.transitions.get(previous, set()):

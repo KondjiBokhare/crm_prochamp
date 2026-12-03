@@ -18,17 +18,18 @@ ACCOUNT_ROLE_ACCESS = {
             "GET /api/auth/me/",
             "GET /api/auth/role-access/",
             "GET, POST /api/auth/organizations/",
-            "GET, POST /api/auth/staff/",
+            "GET /api/auth/staff/",
             "GET, PUT, PATCH /api/auth/staff/{id}/",
-            "GET /api/crm/audit-logs/",
         ],
     },
     "ADMIN": {
         "allowed": [
             "GET /api/auth/me/",
             "GET /api/auth/role-access/",
+            "GET /api/crm/audit-logs/ (own organization; administrator only)",
             "GET /api/auth/staff/ (own organization; requires userManagement)",
-            "GET, PUT, PATCH /api/auth/staff/{id}/ (own organization; requires userManagement; not own role)",
+            "POST /api/auth/staff-invitations/ (own organization; requires userManagement)",
+            "GET, PATCH /api/auth/staff/{id}/ (own organization; requires userManagement; not self or privileged targets; department transfer is separate)",
         ],
     },
     "CUSTOMER": {"allowed": ["GET /api/auth/me/", "GET /api/auth/role-access/"]},
@@ -38,6 +39,7 @@ ACCOUNT_ROLE_ACCESS = {
     "OPERATIONS": {"allowed": ["GET /api/auth/me/", "GET /api/auth/role-access/"]},
     "MANAGEMENT": {"allowed": ["GET /api/auth/me/", "GET /api/auth/role-access/"]},
     "ANALYST": {"allowed": ["GET /api/auth/me/", "GET /api/auth/role-access/"]},
+    "FINANCE": {"allowed": ["GET /api/auth/me/", "GET /api/auth/role-access/"]},
 }
 
 CRM_READ_ROLES = {
@@ -340,7 +342,8 @@ class IsActiveOrganizationEmployee(BasePermission):
             user
             and user.is_authenticated
             and user.is_active
-            and user.role != CUSTOMER_ROLE
+            and user.role not in {CUSTOMER_ROLE, "PLATFORM_ADMIN", "PLATFORM_SECURITY_OFFICER", ADMIN_ROLE}
+            and not user.is_superuser
             and user.organization_id is not None
         )
 
@@ -365,7 +368,7 @@ class HasCRMPagePermission(BasePermission):
             not user
             or not user.is_authenticated
             or not user.is_active
-            or user.role == CUSTOMER_ROLE
+            or user.role in {CUSTOMER_ROLE, "PLATFORM_ADMIN", "PLATFORM_SECURITY_OFFICER"}
             or user.organization_id is None
         ):
             return False
@@ -379,6 +382,17 @@ class HasCRMPagePermission(BasePermission):
         # Fail closed if a view has no configured page key.
         if not page_key:
             return False
+
+        if page_key == "auditLogs":
+            return IsAuditLogReader().has_permission(request, view)
+
+        # Organization administrators cannot inherit business access from
+        # historical page grants. Staff cannot use administrative pages.
+        if not user.is_superuser:
+            if user.role == ADMIN_ROLE and page_key != "userManagement":
+                return False
+            if user.role != ADMIN_ROLE and page_key == "userManagement":
+                return False
 
         permissions = getattr(
             user,
@@ -423,10 +437,10 @@ class IsSuperAdminOrOrganizationAdminWithCRMPagePermission(BasePermission):
 
 
 class IsAuditLogReader(BasePermission):
-    """Keep global audit access for active platform superusers only."""
+    """Organization administrators only; legacy staff page grants confer no access."""
 
     def has_permission(self, request, view):
         user = request.user
-        if user and user.is_authenticated and user.is_active and user.is_superuser:
-            return True
-        return HasCRMPagePermission().has_permission(request, view)
+        return bool(user and user.is_authenticated and user.is_active
+                    and user.role == ADMIN_ROLE and user.organization_id is not None
+                    and not user.is_superuser and not user.security_locked_at)

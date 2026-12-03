@@ -206,7 +206,7 @@ class AccountRoleAccessTests(APITestCase):
         self.assertEqual(own_user.crm_permissions, [])
         self.assertEqual(own_user.role, User.Role.SALES)
 
-        # Organization Admins cannot change another staff member's role.
+        # A bare role PATCH cannot transfer an employee; dedicated reason and MFA are required.
         role_change = self.client.patch(
             f"/api/auth/staff/{own_user.pk}/",
             {"role": User.Role.MARKETING},
@@ -287,34 +287,11 @@ class AccountRoleAccessTests(APITestCase):
             ).exists()
         )
 
-    def test_superadmin_can_create_an_organization_admin(self):
+    def test_superadmin_cannot_create_staff_with_password(self):
         self.client.force_authenticate(self.superadmin)
-
-        response = self.client.post(
-            "/api/auth/staff/",
-            {
-                "name": "Organization Administrator",
-                "email": "org-admin@example.com",
-                "password": "StrongTest@123",
-                "role": User.Role.ADMIN,
-                "organization": self.organization.pk,
-            },
-            format="json",
-        )
-
-        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
-        organization_admin = User.objects.get(email="org-admin@example.com")
-        self.assertFalse(organization_admin.is_superuser)
-        self.assertEqual(organization_admin.organization, self.organization)
-        self.assertTrue(
-            AuditLog.objects.filter(
-                organization=self.organization,
-                user=self.superadmin,
-                entity_type="OrganizationAdmin",
-                entity_id=str(organization_admin.pk),
-                action=AuditLog.ActionType.CREATE,
-            ).exists()
-        )
+        response = self.client.post('/api/auth/staff/', {'email': 'org-admin@example.com', 'role': User.Role.ADMIN}, format='json')
+        self.assertEqual(response.status_code, 405)
+        self.assertFalse(User.objects.filter(email='org-admin@example.com').exists())
 
     def test_single_role_permissions_do_not_grant_another_role(self):
         request = type("Request", (), {"user": self.sales})()
@@ -350,7 +327,7 @@ class CustomJWTTokenTests(SimpleTestCase):
 
     def setUp(self):
         # A lightweight user object is sufficient for token tests.
-        self.user = SimpleNamespace(pk=123)
+        self.user = SimpleNamespace(pk=123, role="CUSTOMER")
 
     def test_create_and_decode_access_token(self):
         token = create_access_token(self.user)

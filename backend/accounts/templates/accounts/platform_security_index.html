@@ -1,0 +1,17 @@
+{% extends "admin/base_site.html" %}
+{% block content %}
+<div id="content-main">
+  <h2>Independent Platform Security Officer</h2>
+  <p>Your security session is verified. Organization provisioning and CRM business operations are not available here.</p>
+  <p>Review privileged account containment incidents. Credential replacement requires separate authorization. Unlocking requires a separate independent decision.</p>
+  <p><a href="{% url 'platform_security:privileged_incidents' %}">Privileged account incidents</a></p>
+</div>
+<p><a href="{% url 'platform_security:privileged_credentials' %}">Privileged credential recovery</a></p>
+<p><a href="{% url 'platform_security:privileged_unlock' %}">Privileged account unlock</a></p>
+<p><a href="{% url 'platform_security:incident_investigation' %}">Security incident investigation</a></p>
+<p><a href="{% url 'platform_security:permission_rollback' %}">Independent staff access rollback</a></p>
+<p><a href="{% url 'platform_security:staff_remediation' %}">Suspicious staff account remediation</a></p>
+<p><a href="{% url 'platform_security:staff_restoration' %}">Independent suspended staff restoration</a></p>
+<p><a href="{% url 'platform_security:temporary_admin' %}">Temporary emergency administration</a></p>
+<p><a href="{% url 'platform_security:action_quota' %}">Platform action quota (usage and remaining attempts)</a></p>
+{% endblock %}

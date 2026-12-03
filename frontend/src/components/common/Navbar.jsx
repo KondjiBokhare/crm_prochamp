@@ -16,7 +16,7 @@ import { useCart } from "../../context/CartContext";
 import { useWishlist } from "../../context/WishlistContext";
 
 import NotificationModal from "./NotificationModal";
-import { loadOptionalNotifications } from "../../services/optionalNotifications";
+import { loadOptionalNotifications, canUseStaffNotifications } from "../../services/optionalNotifications";
 import {
   getNotificationsForUser as getCrmNotificationsForUser,
   markNotificationReadForUser as markCrmNotificationReadForUser,
@@ -35,12 +35,13 @@ import {
   syncReviewReminderNotifications,
 } from "../../services/customerReviewUiService";
 import StoreLogo from "./StoreLogo";
+import { getPermittedCrmPath } from "../../services/staffUserService";
 
 function Navbar() {
   const navigate = useNavigate();
   const location = useLocation();
 
-  const { user, isAuthenticated, authenticatedRequest } = useAuth();
+  const { user, isAuthenticated, isCrmUser, authenticatedRequest } = useAuth();
 
   const { cartItems } = useCart();
 
@@ -51,8 +52,11 @@ const { wishlistCount } = useWishlist();
 
   const [notifications, setNotifications] = useState([]);
 
+  const canUseNotifications = Boolean(isAuthenticated && user?.active === true &&
+    user?.isSuperAdmin !== true && (user?.role === "CUSTOMER" || canUseStaffNotifications(user, isAuthenticated)));
+
   const loadNotifications = useCallback(async () => {
-    if (!isAuthenticated || !user) { setNotifications([]); return; }
+    if (!canUseNotifications || !user) { setNotifications([]); return; }
 
     const { rows: apiRecords, error } = await loadOptionalNotifications(
       () => getCrmNotificationsForUser(user, authenticatedRequest)
@@ -76,7 +80,7 @@ const { wishlistCount } = useWishlist();
       ))
       .sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
     setNotifications(merged);
-  }, [isAuthenticated, user?.email, user?.role, user?.id, authenticatedRequest]);
+  }, [canUseNotifications, user, authenticatedRequest]);
 
   useEffect(() => {
     loadNotifications();
@@ -99,7 +103,7 @@ const { wishlistCount } = useWishlist();
       // Reminder generation is a UI enhancement; it must not break the storefront.
       console.warn("Could not check review reminders:", error?.message || error);
     }
-  }, [isAuthenticated, user?.email, user?.role, user?.id, authenticatedRequest]);
+  }, [isAuthenticated, user, authenticatedRequest]);
 
   useEffect(() => {
     syncReviewReminders();
@@ -227,14 +231,14 @@ const { wishlistCount } = useWishlist();
           {/* Account */}
           {isAuthenticated ? (
             <Link
-              to="/profile"
+              to={isCrmUser ? getPermittedCrmPath(user) : "/profile"}
               className="nav-action account-action"
             >
               <User size={23} />
 
               <div>
                 <small>
-                  Account
+                  {isCrmUser ? "CRM workspace" : "Account"}
                 </small>
 
                 <strong>
@@ -265,7 +269,7 @@ const { wishlistCount } = useWishlist();
           )}
 
           {/* Notifications */}
-          {isAuthenticated && (
+          {canUseNotifications && (
             <button
               type="button"
               className="icon-action notification-button"
@@ -342,7 +346,7 @@ const { wishlistCount } = useWishlist();
 
       {/* Notification Modal */}
       {showNotifications &&
-        isAuthenticated && (
+        canUseNotifications && (
           <NotificationModal
             notifications={notifications}
             onClose={() =>

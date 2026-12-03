@@ -9,10 +9,13 @@ import {
   EyeOff,
   Mail,
   LockKeyhole,
+  ShieldAlert,
+  ArrowLeft,
 } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import AuthLayout from "../../components/auth/AuthLayout";
+import MfaLoginForm from "../../components/auth/MfaLoginForm";
 
 function Login() {
   const navigate = useNavigate();
@@ -24,6 +27,13 @@ function Login() {
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [mfa, setMfa] = useState(null);
+  const [lockedRecovery, setLockedRecovery] = useState(false);
+  const submitting = useRef(false);
+  const switchRecoveryMode = (enabled) => {
+    setLockedRecovery(enabled);
+    setError("");
+  };
 
   const getPostLoginPath = (authenticatedUser, requestedPath) => {
     const role = String(authenticatedUser?.role || "")
@@ -62,6 +72,8 @@ function Login() {
 
   const handleSubmit = async (event) => {
     event.preventDefault();
+    if (submitting.current) return;
+    submitting.current = true;
     setError("");
     setLoading(true);
 
@@ -80,7 +92,9 @@ function Login() {
         // One Django login endpoint for EVERY account.
         authenticatedUser = await loginWithBackend(
           email,
-          password
+          password,
+          null,
+          lockedRecovery
         );
       } else {
         // Local demo mode.
@@ -114,6 +128,11 @@ function Login() {
         }
       }
 
+      if (authenticatedUser?.mfa_required) {
+        setMfa(authenticatedUser);
+        event.target.reset();
+        return;
+      }
       if (!authenticatedUser?.role) {
         throw new Error(
           "The server did not return a valid account role."
@@ -134,27 +153,39 @@ function Login() {
           "Could not sign in. Check your email and password."
       );
     } finally {
+      submitting.current = false;
       setLoading(false);
     }
   };
 
   return (
     <AuthLayout>
-      <div className="auth-form-container">
+      <div className={`auth-form-container tg-login-container${mfa ? " tg-login-container--verification" : ""}`}>
 
         <div className="auth-form-header">
           <span className="auth-small-label">
-            WELCOME BACK
+            {lockedRecovery ? "STAFF SECURITY RECOVERY" : mfa ? "SECURE SIGN-IN" : "WELCOME BACK"}
           </span>
 
-          <h2>Sign in to TechGear</h2>
+          <h2>{lockedRecovery ? "Recover staff access" : mfa ? "Verify your identity" : "Sign in to TechGear"}</h2>
 
           <p>
-            Access your orders, wishlist and account.
+            {lockedRecovery ? "Request restricted recovery. No CRM session is granted." : mfa ? "Complete the security check to continue." : "Access your orders, wishlist and account."}
           </p>
         </div>
 
-        <form onSubmit={handleSubmit}>
+        {mfa ? <MfaLoginForm
+          key={mfa.challenge}
+          challenge={mfa}
+          onCancel={() => { setMfa(null); setError(""); setLockedRecovery(false); }}
+          onVerify={async (code, options) => {
+            const authenticatedUser = await loginWithBackend("", "", { challenge: mfa.challenge, code, ...options });
+            if (authenticatedUser?.mfa_required) { setMfa(authenticatedUser); return; }
+            setMfa(null);
+            navigate(getPostLoginPath(authenticatedUser, location.state?.from), { replace: true });
+          }}
+        /> : <form onSubmit={handleSubmit}>
+          {lockedRecovery && <div className="tg-security-note" role="note"><ShieldAlert size={18} aria-hidden="true" /><span>For security-locked staff only. Enter your work email and existing password. Independent recovery and unlock approval are required.</span></div>}
           {error && (
             <div className="crm-error-banner" role="alert">
               {error}
@@ -186,9 +217,7 @@ function Login() {
                 Password
               </label>
 
-              <Link to="/forgot-password">
-                Forgot password?
-              </Link>
+              {!lockedRecovery && <Link to="/forgot-password">Forgot password?</Link>}
             </div>
 
             <div className="auth-input-wrapper">
@@ -224,23 +253,20 @@ function Login() {
             </div>
           </div>
 
-          <div className="auth-options">
-            <label className="remember-option">
-              <input type="checkbox" />
-              <span>Remember me</span>
-            </label>
-          </div>
-
           <button
             type="submit"
             className="auth-primary-button"
             disabled={loading}
           >
-            {loading ? "Signing in…" : "Sign In"}
+            {loading ? "Processing…" : lockedRecovery ? "Start restricted recovery" : "Sign In"}
           </button>
-        </form>
+          {isApiAuthEnabled && <button type="button" className="tg-login-recovery-link" disabled={loading} onClick={() => switchRecoveryMode(!lockedRecovery)}>
+            {lockedRecovery ? <ArrowLeft size={15} aria-hidden="true" /> : <ShieldAlert size={15} aria-hidden="true" />}
+            {lockedRecovery ? "Back to normal sign-in" : "Staff account locked? Recover access"}
+          </button>}
+        </form>}
 
-        <p className="auth-switch">
+        {!mfa && !lockedRecovery && <p className="auth-switch">
           Don't have an account?{" "}
           <Link
             to="/signup"
@@ -252,7 +278,7 @@ function Login() {
           >
             Signup
           </Link>
-        </p>
+        </p>}
 
       </div>
     </AuthLayout>

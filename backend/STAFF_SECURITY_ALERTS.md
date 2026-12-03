@@ -1,0 +1,7 @@
+# Staff security alerts
+
+Deploy after audit integrity migration 0020. Back up, stop application writers, migrate, and restart. The separate aggregate event table is not part of the sealed audit chain and is not a replacement for server logs or independently retained checkpoints.
+
+Organization Admin → Audit Logs → Security alerts shows the latest 100 qualifying buckets with a last event in the past 24 hours. Refresh explicitly. Fixed UTC 15-minute buckets: 3 invalid action MFA codes (HIGH), 5 explicit authenticated permission exceptions (HIGH), 3 staff/bulk/critical quota denials (MEDIUM), 1 failed explicit integrity check (CRITICAL). Counts are attempted events, not unique actions or confirmed compromise. Missing MFA, generic login/rate-limit failures, ordinary errors and manual 403 responses are not counted. Investigate suspicious signals; do not suspend users automatically. Server warning is emitted on threshold crossing; no external delivery is configured.
+
+CLI: `python manage.py verify_audit_integrity --organization-id 1 --record-alert --settings=config.local_postgres_settings` records a separate event only on verification failure; default command remains read-only. Do not reseal damaged evidence. No scheduled scans or auto-retention; plan independent backup and retention separately. A database outage may prevent signal persistence; a server error is logged, and authorization/quotas still apply. Fixed windows may miss boundary-spanning attempts. Alert data is not tamper-evident.

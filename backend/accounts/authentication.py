@@ -6,6 +6,8 @@ from rest_framework.authentication import (
 )
 from rest_framework.exceptions import AuthenticationFailed
 
+from django.utils import timezone
+from .models import AuthSession
 from .token_service import TokenError, decode_token
 
 
@@ -55,10 +57,23 @@ class CustomJWTAuthentication(BaseAuthentication):
                 "User associated with this token was not found."
             )
 
-        if not user.is_active:
+        if user.is_superuser or user.role in (User.Role.PLATFORM_ADMIN, User.Role.PLATFORM_SECURITY_OFFICER):
+            raise AuthenticationFailed("Invalid or expired access token.")
+
+        if not user.is_active or user.security_locked_at:
             raise AuthenticationFailed(
                 "This account is inactive."
             )
+
+        session = AuthSession.objects.filter(
+            pk=payload["sid"], user=user, revoked_at__isnull=True,
+            expires_at__gt=timezone.now(),
+        ).first() if payload.get("sid") else None
+        if session is None:
+            raise AuthenticationFailed("Session expired or revoked. Please sign in again.")
+        from .mfa_service import session_mfa_valid
+        if not session_mfa_valid(user, session):
+            raise AuthenticationFailed("MFA sign-in required.")
 
         return (user, payload)
 

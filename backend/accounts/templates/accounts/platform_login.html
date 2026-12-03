@@ -1,0 +1,41 @@
+{% extends "admin/login.html" %}
+{% block content %}
+<p>Use your own platform account. Password and authenticator verification are both required.</p>
+<form action="{{ app_path }}" method="post" id="login-form">
+  {% csrf_token %}
+  {{ form.as_p }}
+  <input type="hidden" name="next" value="{{ next }}">
+  <div class="submit-row"><input type="submit" value="Sign in securely"></div>
+</form>
+<section aria-labelledby="platform-sign-in-help" style="margin-top: 1.5rem; border-top: 1px solid var(--hairline-color); padding-top: 1rem; line-height: 1.5;">
+  <h2 id="platform-sign-in-help">Sign-in and account recovery guide</h2>
+  <details open>
+    <summary><strong>How to sign in</strong></summary>
+    <ol>
+      <li>Enter your registered platform email and password.</li>
+      <li>Open the authenticator entry for this exact account, not another operator or an old setup.</li>
+      <li>Enter a fresh six-digit time-based code. If you just used a code, wait for the next one.</li>
+      <li>Select Sign in securely. Do not share passwords, codes or setup keys.</li>
+    </ol>
+  </details>
+  <details>
+    <summary><strong>First-time setup</strong></summary>
+    <p>Contact trusted platform security operations for private console enrollment. In your authenticator, choose Add account / Enter setup key, choose Time based, and enter the private setup key. Confirm a six-digit code as instructed. Then use a new code to sign in.</p>
+  </details>
+  <details>
+    <summary><strong>Lost authenticator, forgotten password or locked account?</strong></summary>
+    <ol>
+      <li>Stop repeated sign-in attempts. Check automatic date and time and whether your existing authenticator can be restored from a trusted backup.</li>
+      <li>Contact trusted platform security operations through your established internal channel. Do not send credentials or setup keys by email, chat or screenshots.</li>
+      <li>Security operations contains the affected account and investigates the incident. An independent operator of the opposite platform role must be available with their own password and existing authenticator.</li>
+      <li>In a private trusted console, the affected operator chooses a different password and enrolls a new time-based authenticator. Both operators enter their own fresh codes. Setup expires after five minutes.</li>
+      <li>After successful recovery, wait for the next code and sign in with the new password and authenticator. A failed or expired setup must not be reused.</li>
+    </ol>
+    <p><strong>No public reset or MFA bypass is available.</strong> If both operators lack access, contact the designated emergency security custodian; standard recovery cannot complete.</p>
+  </details>
+  <details>
+    <summary><strong>Invalid or expired code / too many attempts</strong></summary>
+    <p>Check that your device uses automatic date and time and the correct account entry. Wait for a new code. If sign-in is rate limited, wait until the indicated retry interval has passed. If the problem persists, contact trusted security operations instead of repeatedly guessing.</p>
+  </details>
+</section>
+{% endblock %}

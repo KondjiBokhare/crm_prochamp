@@ -1,0 +1,32 @@
+{% extends "admin/base_site.html" %}
+{% block content %}
+<p>Read-only investigation. Events attributed to the recorded administrator before containment are candidates for review, not proof of compromise. No rollback or account changes are available here.</p>
+{% if not incident %}
+<h2>Privileged incidents</h2>
+{% for item in incidents %}<p><a href="?incident={{ item.pk }}">Incident #{{ item.pk }} — {{ item.organization.name }} — {{ item.user.email }}</a> — {{ item.status }}{% if item.resolved_at %} (resolved){% endif %}</p>{% empty %}<p>No incidents recorded.</p>{% endfor %}
+{% if incidents.has_previous %}<a href="?page={{ incidents.previous_page_number }}">Previous</a>{% endif %} Page {{ incidents.number }} of {{ incidents.paginator.num_pages }} {% if incidents.has_next %}<a href="?page={{ incidents.next_page_number }}">Next</a>{% endif %}
+{% else %}
+<p><a href="?">Back to incidents</a></p>
+<h2>Incident #{{ incident.pk }} — {{ incident.organization.name }}</h2>
+<p>Recorded administrator: {{ incident.user.email }} | Contained: {{ incident.locked_at }} | Status: {{ incident.status }}</p>
+<h2>Structured permission history ({{ change_page.paginator.count }})</h2>
+<p>Before/after snapshots are available only for edits made after this feature was installed. Current access may differ due to subsequent legitimate changes.</p>
+{% for row in evidence %}<div class="module" style="padding:12px">
+<h3>Change #{{ row.change.pk }} — staff ID {{ row.change.target_id }} — {{ row.change.created_at }}</h3>
+<table><thead><tr><th>Field</th><th>Before</th><th>After</th><th>Current</th></tr></thead><tbody>
+<tr><th>Page permissions</th><td>{{ row.change.before.crm_permissions }}</td><td>{{ row.change.after.crm_permissions }}</td><td>{% if row.current %}{{ row.current.crm_permissions }}{% else %}Unavailable{% endif %}</td></tr>
+<tr><th>Approval authority</th><td>{{ row.change.before.approval_authorities }}</td><td>{{ row.change.after.approval_authorities }}</td><td>{% if row.current %}{{ row.current.approval_authorities }}{% else %}Unavailable{% endif %}</td></tr>
+<tr><th>Hourly quota override</th><td>{{ row.change.before.action_quota_limit|default_if_none:"Default" }}</td><td>{{ row.change.after.action_quota_limit|default_if_none:"Default" }}</td><td>{% if row.current %}{{ row.current.action_quota_limit|default_if_none:"Default" }}{% else %}Unavailable{% endif %}</td></tr>
+</tbody></table><p>{% if row.matches_after %}Current configuration matches recorded after-state.{% else %}Current configuration differs or is unavailable. Do not blindly restore this snapshot.{% endif %}</p></div>
+{% empty %}<p>No structured changes in scope.</p>{% endfor %}
+{% if change_page.has_previous %}<a href="?incident={{ incident.pk }}&amp;changes={{ change_page.previous_page_number }}">Previous</a>{% endif %} Page {{ change_page.number }} of {{ change_page.paginator.num_pages }} {% if change_page.has_next %}<a href="?incident={{ incident.pk }}&amp;changes={{ change_page.next_page_number }}">Next</a>{% endif %}
+<h2>Staff invitations ({{ invitation_page.paginator.count }})</h2>
+<p>Accepted invitations identify accounts requiring investigation; they are not automatically locked or deleted here.</p>
+{% for invite in invitation_page %}<p>#{{ invite.pk }} — {{ invite.email }} — {{ invite.role }} — {{ invite.created_at }} — {% if invite.accepted_at %}Accepted (staff ID {{ invite.accepted_user_id }}){% elif invite.revoked_at %}Revoked{% else %}Not accepted / check expiry{% endif %}</p>{% empty %}<p>No invitations in scope.</p>{% endfor %}
+{% if invitation_page.has_previous %}<a href="?incident={{ incident.pk }}&amp;invitations={{ invitation_page.previous_page_number }}">Previous</a>{% endif %} Page {{ invitation_page.number }} of {{ invitation_page.paginator.num_pages }} {% if invitation_page.has_next %}<a href="?incident={{ incident.pk }}&amp;invitations={{ invitation_page.next_page_number }}">Next</a>{% endif %}
+<h2>Existing audit records ({{ audit_page.paginator.count }})</h2>
+<p>Legacy audit descriptions may overlap structured records and do not guarantee a complete previous state. Never use them as an automatic rollback source.</p>
+{% for event in audit_page %}<p>{{ event.created_at }} — staff ID {{ event.entity_id }} — {{ event.safe_description }}</p>{% empty %}<p>No matching audit events.</p>{% endfor %}
+{% if audit_page.has_previous %}<a href="?incident={{ incident.pk }}&amp;audit={{ audit_page.previous_page_number }}">Previous</a>{% endif %} Page {{ audit_page.number }} of {{ audit_page.paginator.num_pages }} {% if audit_page.has_next %}<a href="?incident={{ incident.pk }}&amp;audit={{ audit_page.next_page_number }}">Next</a>{% endif %}
+{% endif %}
+{% endblock %}

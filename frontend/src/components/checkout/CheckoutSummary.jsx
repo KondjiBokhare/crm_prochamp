@@ -21,6 +21,7 @@ function CheckoutSummary({
   cartItems = [],
   address,
   paymentMethod,
+  onlineEnabled = false,
   customerEmail = "",
   authenticatedRequest,
   checkoutMode = "cart",
@@ -141,6 +142,7 @@ function CheckoutSummary({
               paymentMethod,
               customerEmail,
               appliedCoupon,
+              expectedTotal: total,
             },
             authenticatedRequest
           )
@@ -153,7 +155,7 @@ function CheckoutSummary({
           });
 
       try {
-        recordDemoPurchase(
+        if (!storefrontOrdersApiEnabled) recordDemoPurchase(
           cartItems,
           order.total,
           order.id
@@ -328,6 +330,7 @@ function CheckoutSummary({
         onClick={handlePlaceOrder}
         disabled={
           saving ||
+          (storefrontOrdersApiEnabled && !onlineEnabled && paymentMethod !== "Cash on Delivery") ||
           couponBusy ||
           !cartItems.length ||
           Boolean(isBuyNow && directCoupon && !appliedCoupon)
@@ -336,19 +339,17 @@ function CheckoutSummary({
         {saving
           ? "Placing order…"
           : storefrontOrdersApiEnabled
-            ? "Place Order"
+            ? paymentMethod === "Cash on Delivery" ? "Place Order" : "Pay in Test Mode"
             : "Place Demo Order"}
       </button>
 
       <p className="checkout-demo-note">
-        Your order will be recorded in the CRM in API mode.
-        No real payment is processed and no delivery is
-        booked yet.
+        {storefrontOrdersApiEnabled ? "Server-validated checkout. Online payments, when enabled, use Razorpay Test Mode only. No courier is booked." : "Demo order only; no real payment or delivery."}
       </p>
 
       <div className="checkout-security">
         <ShieldCheck size={17} />
-        <span>Order details are shown for demonstration.</span>
+        <span>{storefrontOrdersApiEnabled ? "Server-validated local checkout." : "Order details are shown for demonstration."}</span>
       </div>
 
       <div className="checkout-security">

@@ -15,6 +15,8 @@ import CRMLayout from "../layouts/CRMLayout";
 
 import ProtectedRoute from "../components/auth/ProtectedRoute";
 import RoleGuard from "../components/auth/RoleGuard";
+import { useAuth } from "../context/AuthContext";
+import { canUserAccessPage, getPermittedCrmPath } from "../services/staffUserService";
 import { PAGE_PERMISSION_REGISTRY } from "../auth/roles";
 
 const crmRoute = (pageKey) =>
@@ -56,7 +58,10 @@ const StoreInfoPage = lazy(
 );
 
 // CRM pages
+const TemporaryAdmin = lazy(() => import("../pages/crm/TemporaryAdmin"));
+const AccountRecovery = lazy(() => import("../pages/crm/AccountRecovery"));
 const Dashboard = lazy(() => import("../pages/crm/Dashboard"));
+const ApprovalCenter = lazy(() => import("../pages/crm/ApprovalCenter"));
 const Customers = lazy(() => import("../pages/crm/Customers"));
 const Leads = lazy(() => import("../pages/crm/Leads"));
 const OrderManagement = lazy(() => import("../pages/crm/Orders"));
@@ -117,6 +122,14 @@ function RouteLoading() {
       Loading page…
     </div>
   );
+}
+
+function CrmIndex() {
+  const { user } = useAuth();
+  if (!canUserAccessPage(user, "dashboard")) {
+    return <Navigate to={getPermittedCrmPath(user)} replace />;
+  }
+  return <Dashboard />;
 }
 
 function AppRoutes() {
@@ -253,13 +266,12 @@ function AppRouteContent() {
               </ProtectedRoute>
             }
           >
+            <Route path="approval-center" element={<RoleGuard pageKey="approvalCenter"><ApprovalCenter /></RoleGuard>} />
+            <Route path="temporary-admin" element={<RoleGuard pageKey="temporaryAdmin"><TemporaryAdmin /></RoleGuard>} />
+            <Route path="account-recovery" element={<RoleGuard pageKey="accountRecovery"><AccountRecovery /></RoleGuard>} />
             <Route
               index
-              element={
-                <RoleGuard pageKey="dashboard">
-                  <Dashboard />
-                </RoleGuard>
-              }
+              element={<CrmIndex />}
             />
 
             <Route

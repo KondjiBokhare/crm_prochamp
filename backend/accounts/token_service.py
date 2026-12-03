@@ -8,6 +8,7 @@ from django.utils import timezone
 
 
 ACCESS_TOKEN_LIFETIME = timedelta(minutes=30)
+STAFF_ACCESS_TOKEN_LIFETIME = timedelta(minutes=10)
 REFRESH_TOKEN_LIFETIME = timedelta(days=7)
 
 
@@ -25,7 +26,7 @@ def _get_signing_key():
 
     return key
 
-def create_token(user, token_type, lifetime):
+def create_token(user, token_type, lifetime, session=None):
     if token_type not in {"access", "refresh"}:
         raise ValueError("Unsupported token type.")
 
@@ -39,18 +40,23 @@ def create_token(user, token_type, lifetime):
         "jti": str(uuid.uuid4()),
     }
 
+    if session is not None:
+        payload["sid"] = str(session.pk)
+        payload["exp"] = min(payload["exp"], int(session.expires_at.timestamp()))
+
     return jwt.encode(
         payload,
         _get_signing_key(),
         algorithm="HS256",
     )
 
-def create_access_token(user):
-    return create_token(user, "access", ACCESS_TOKEN_LIFETIME)
+def create_access_token(user, session=None):
+    lifetime = ACCESS_TOKEN_LIFETIME if user.role == "CUSTOMER" else STAFF_ACCESS_TOKEN_LIFETIME
+    return create_token(user, "access", lifetime, session)
 
 
-def create_refresh_token(user):
-    return create_token(user, "refresh", REFRESH_TOKEN_LIFETIME)
+def create_refresh_token(user, session=None):
+    return create_token(user, "refresh", REFRESH_TOKEN_LIFETIME, session)
 
 
 def decode_token(token, expected_type="access"):
@@ -87,6 +93,11 @@ def decode_token(token, expected_type="access"):
 
         if payload["iat"] > int(timezone.now().timestamp()) + 60:
             raise TokenError("Token issued in the future.")
+
+        if "sid" in payload:
+            if not isinstance(payload["sid"], str):
+                raise TokenError("Invalid session identifier.")
+            uuid.UUID(payload["sid"])
 
         return payload
 

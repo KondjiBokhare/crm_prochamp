@@ -1,5 +1,6 @@
 
-from rest_framework.exceptions import APIException
+from django.core.exceptions import PermissionDenied as DjangoPermissionDenied
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.views import exception_handler
 
 
@@ -14,6 +15,17 @@ def custom_exception_handler(exc, context):
     # Do not expose internal exception details to the client.
     if response is None:
         return None
+
+    # Record only explicit permission failures and authoritative staff quotas,
+    # not invalid credentials, generic rate limits, or caller-controlled data.
+    from accounts.action_quotas import StaffQuotaExceeded
+    from crm.security_alerts import record_staff_event
+    request = context.get('request')
+    if request is not None:
+        if isinstance(exc, StaffQuotaExceeded):
+            record_staff_event(request.user, 'ACTION_QUOTA_DENIED')
+        elif isinstance(exc, (PermissionDenied, DjangoPermissionDenied)):
+            record_staff_event(request.user, 'PERMISSION_DENIED')
 
     status_code = response.status_code
     details = response.data

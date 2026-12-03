@@ -6,9 +6,11 @@ from django.db import transaction
 from django.utils import timezone
 
 from django.core import signing
+from django.core.exceptions import ValidationError as DjangoValidationError
+from .approval_authorities import effective_authorities, validate_authorities, is_cross_department, ORDINARY_ROLES
 
 from rest_framework import generics, status
-from rest_framework.decorators import api_view, permission_classes, throttle_classes
+from rest_framework.decorators import api_view, authentication_classes, permission_classes, throttle_classes
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
@@ -16,7 +18,7 @@ from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
 from .email_utils import read_email_verification_token, send_verification_email
-from .models import Organization, RefreshToken
+from .models import Organization, RefreshToken, AuthSession
 from .permissions import (
     ACCOUNT_ROLE_ACCESS,
     IsSuperAdmin,
@@ -29,8 +31,10 @@ from .serializers import (
     StaffUserSerializer,
     UserSerializer,
 )
+from .browser_refresh import cookie_auth_endpoint, refresh_from_request
 from .token_service import (
     TokenError,
+    REFRESH_TOKEN_LIFETIME,
     create_access_token,
     create_refresh_token,
     decode_token,
@@ -75,6 +79,7 @@ def persist_refresh_token(user, raw_token):
 
     RefreshToken.objects.create(
         user=user,
+        session_id=payload.get("sid"),
         jti=uuid.UUID(payload["jti"]),
         expires_at=datetime.fromtimestamp(
             payload["exp"],
@@ -92,7 +97,20 @@ def parse_refresh_token(raw_token):
         expected_type="refresh",
     )
 
-    return payload["sub"], uuid.UUID(payload["jti"])
+    if not payload.get("sid"):
+        raise TokenError("Legacy session. Please sign in again.")
+    return payload["sub"], uuid.UUID(payload["jti"]), uuid.UUID(payload["sid"])
+
+
+@transaction.atomic
+def issue_session_tokens(user, session=None, *, mfa_verified=False, customer_email_verified=False):
+    """Create a persisted session, or rotate tokens inside a locked session."""
+    if session is None:
+        session = AuthSession.objects.create(user=user, expires_at=timezone.now() + REFRESH_TOKEN_LIFETIME, mfa_verified_at=timezone.now() if mfa_verified else None, customer_email_verified_at=timezone.now() if customer_email_verified else None)
+    access = create_access_token(user, session)
+    refresh = create_refresh_token(user, session)
+    persist_refresh_token(user, refresh)
+    return access, refresh
 
 
 # ============================================================
@@ -232,45 +250,12 @@ class OrganizationCreateView(generics.ListCreateAPIView):
 # STAFF LISTING AND CREATION
 # ============================================================
 
-class StaffUserListCreateView(generics.ListCreateAPIView):
-    """
-    List staff accounts and create staff accounts.
-
-    Super Admin:
-        - Can list staff across all organizations.
-        - Can create staff accounts.
-
-    Organization Admin:
-        - Can list staff only within their own organization.
-        - Cannot create staff accounts.
-    """
-
+class StaffUserListCreateView(generics.ListAPIView):
+    """List staff; all routine account creation uses invitations."""
     serializer_class = StaffUserSerializer
     crm_page_permission = "userManagement"
-
-    queryset = (
-        User.objects
-        .filter(is_superuser=False)
-        .exclude(role=User.Role.CUSTOMER)
-        .order_by("email")
-    )
-
-    def get_permissions(self):
-        if self.request.method == "POST":
-            permission_classes = [
-                IsAuthenticated,
-                IsSuperAdmin,
-            ]
-        else:
-            permission_classes = [
-                IsAuthenticated,
-                IsSuperAdminOrOrganizationAdminWithCRMPagePermission,
-            ]
-
-        return [
-            permission_class()
-            for permission_class in permission_classes
-        ]
+    permission_classes = [IsAuthenticated, IsSuperAdminOrOrganizationAdminWithCRMPagePermission]
+    queryset = User.objects.filter(is_superuser=False).exclude(role__in=[User.Role.CUSTOMER, User.Role.PLATFORM_ADMIN, User.Role.PLATFORM_SECURITY_OFFICER]).order_by("email")
 
     def get_queryset(self):
         queryset = super().get_queryset()
@@ -291,27 +276,6 @@ class StaffUserListCreateView(generics.ListCreateAPIView):
 
         return queryset.none()
 
-    def perform_create(self, serializer):
-        # POST permission checks ensure only Super Admin reaches here.
-        user = serializer.save()
-
-        if user.organization_id:
-            entity_type = (
-                "OrganizationAdmin"
-                if user.role == User.Role.ADMIN
-                else "User"
-            )
-
-            record_tenant_management_audit(
-                self.request,
-                user.organization,
-                "CREATE",
-                entity_type,
-                user.pk,
-                f"Created {user.role.lower()} account '{user.email}'.",
-            )
-
-
 # ============================================================
 # STAFF DETAILS AND PERMISSION ASSIGNMENT
 # ============================================================
@@ -327,9 +291,8 @@ class StaffUserDetailView(generics.RetrieveUpdateAPIView):
 
     Organization Admin:
         - Can view staff from their own organization.
-        - Can change only the CRM permissions of other staff.
-        - Cannot change staff roles, names, emails, passwords,
-          active status, or organization.
+        - Can change ordinary staff permissions and separately transfer departments.
+        - Cannot change names, emails, passwords, active status, or organization.
         - Cannot change their own permissions.
         - Cannot access staff from another organization.
 
@@ -351,7 +314,7 @@ class StaffUserDetailView(generics.RetrieveUpdateAPIView):
     queryset = (
         User.objects
         .filter(is_superuser=False)
-        .exclude(role=User.Role.CUSTOMER)
+        .exclude(role__in=[User.Role.CUSTOMER, User.Role.PLATFORM_ADMIN, User.Role.PLATFORM_SECURITY_OFFICER])
     )
 
     def get_permissions(self):
@@ -389,12 +352,44 @@ class StaffUserDetailView(generics.RetrieveUpdateAPIView):
             actor.role == User.Role.ADMIN
             and actor.organization_id is not None
         ):
-            return queryset.filter(
-                organization_id=actor.organization_id
-            )
+            scoped = queryset.filter(organization_id=actor.organization_id)
+            if self.request.method == "PATCH":
+                scoped = scoped.select_for_update()
+            return scoped
 
         # Other users receive no records.
         return queryset.none()
+
+    def update(self, request, *args, **kwargs):
+        from .action_mfa import require_action_mfa
+        if not isinstance(request.data, dict):
+            raise ValidationError({'detail': 'Expected an object.'})
+        role_change = 'role' in request.data
+        # The transfer is intentionally a distinct write, not an implicit permission edit.
+        if role_change:
+            if 'organization' in request.data:
+                raise PermissionDenied("Organization reassignment is forbidden.")
+            if set(request.data) != {'role', 'expected_role', 'role_change_reason'}:
+                raise ValidationError({'detail': 'Department transfer requires role, expected_role and role_change_reason only.'})
+        forced = role_change or 'cross_department_confirmed' in request.data
+        denied = require_action_mfa(request, "staff_department_change" if role_change else "staff_access_update", force=forced)
+        if denied is not None:
+            return denied
+        with transaction.atomic():
+            if role_change:
+                # Same organization-first lock order as business approvals.
+                Organization.objects.select_for_update().get(pk=request.user.organization_id)
+            actor = User.objects.select_for_update().get(pk=request.user.pk)
+            if (not actor.is_active or actor.security_locked_at or actor.role != User.Role.ADMIN
+                    or actor.organization_id != request.user.organization_id or actor.is_superuser
+                    or "userManagement" not in (actor.crm_permissions or [])):
+                raise PermissionDenied("Administrative authority changed.")
+            if forced:
+                auth = request.auth if isinstance(request.auth, dict) else {}
+                if not auth.get('sid') or not AuthSession.objects.filter(pk=auth['sid'], user=actor,
+                        revoked_at__isnull=True, expires_at__gt=timezone.now(), mfa_verified_at__isnull=False).exists():
+                    raise PermissionDenied('A live authenticator session is required.')
+            return super().update(request, *args, **kwargs)
 
     def perform_update(self, serializer):
             actor = self.request.user
@@ -413,31 +408,67 @@ class StaffUserDetailView(generics.RetrieveUpdateAPIView):
                     "Organization Admins cannot change a user's organization."
                 )
 
-            # Organization Admins can update permissions only.
-            if changed_fields != {"crm_permissions"}:
+            # Organization Admins cannot modify their own account or peer admins.
+            if serializer.instance.pk == actor.pk:
+                raise ValidationError({'detail': 'You cannot change your own permissions.'})
+            if serializer.instance.role == User.Role.ADMIN:
+                raise PermissionDenied('Organization Admin accounts are managed through platform provisioning.')
+            if 'role' in changed_fields:
+                from .staff_department import change_department
+                change_department(self.request, serializer.instance, serializer.validated_data)
+                return
+
+            allowed = {"crm_permissions", "approval_authorities", "action_quota_limit", "cross_department_confirmed"}
+            if not changed_fields or not changed_fields <= allowed or changed_fields == {'cross_department_confirmed'}:
                 raise ValidationError({
                     "detail": (
                         "Organization Admins can only update "
-                        "staff CRM permissions."
+                        "staff CRM permissions and action quotas."
                     )
                 })
 
-            # Organization Admins cannot change their own permissions.
-            if serializer.instance.pk == actor.pk:
-                raise ValidationError({
-                    "detail": "You cannot change your own permissions."
-                })
-
-            user = serializer.save()
+            target = serializer.instance
+            if target.role not in ORDINARY_ROLES or target.is_staff or target.is_superuser:
+                raise PermissionDenied('Only ordinary staff access may be edited.')
+            pages = serializer.validated_data.get("crm_permissions", target.crm_permissions)
+            if "userManagement" in pages:
+                raise ValidationError({"permissions": "Staff cannot be granted administrative access."})
+            from .incident_investigation import access_snapshot
+            from .models import StaffAccessChange
+            previous_access = access_snapshot(target)
+            previous_quota = target.action_quota_limit
+            before = effective_authorities(target)
+            grants = serializer.validated_data.get("approval_authorities", effective_authorities(target, permissions=pages))
+            try:
+                grants = validate_authorities(target, grants, pages)
+            except DjangoValidationError as exc:
+                raise ValidationError({"approval_authorities": exc.messages}) from exc
+            confirmation = serializer.validated_data.pop('cross_department_confirmed', False)
+            new_cross = {module: stage for module, stage in grants.items()
+                         if is_cross_department(target.role, module) and before.get(module) != stage}
+            if new_cross and confirmation is not True:
+                raise ValidationError({'approval_authorities': 'Confirm cross-department approval assignments explicitly.'})
+            if new_cross:
+                from .staff_department import eligible_target
+                if not eligible_target(target):
+                    raise PermissionDenied('Protected or inactive staff cannot receive cross-department grants.')
+            user = serializer.save(approval_authorities=grants)
 
             if user.organization_id:
+                current_access = access_snapshot(user)
+                if current_access != previous_access or previous_quota != user.action_quota_limit:
+                    from .temporary_admin import revoke_sessions
+                    revoke_sessions(user, timezone.now())
+                if current_access != previous_access:
+                    StaffAccessChange.objects.create(organization_id=user.organization_id,
+                        actor_id=actor.pk, target_id=user.pk, before=previous_access, after=current_access)
                 record_tenant_management_audit(
                     self.request,
                     user.organization,
                     "UPDATE",
                     "User",
                     user.pk,
-                    f"Updated CRM permissions for '{user.email}'.",
+                    f"Updated CRM permissions and approval authorities for user {user.pk}: {before} -> {grants}. Hourly quota override: {previous_quota} -> {user.action_quota_limit}. Cross-department assignments: {new_cross}.",
                 )
 
 
@@ -447,7 +478,9 @@ class StaffUserDetailView(generics.RetrieveUpdateAPIView):
 
 @api_view(["POST"])
 @permission_classes([AllowAny])
+@authentication_classes([])
 @throttle_classes([ScopedRateThrottle])
+@cookie_auth_endpoint("login")
 def custom_login(request):
     """
     Authenticate using email and password.
@@ -477,6 +510,16 @@ def custom_login(request):
             status=status.HTTP_401_UNAUTHORIZED,
         )
 
+    if user.is_superuser or user.role in (User.Role.PLATFORM_ADMIN, User.Role.PLATFORM_SECURITY_OFFICER):
+        return Response({"detail": "Invalid email or password."}, status=status.HTTP_401_UNAUTHORIZED)
+
+    if request.data.get('locked_recovery') is True:
+        from .mfa_service import start_locked_recovery_challenge
+        return start_locked_recovery_challenge(user)
+
+    if user.security_locked_at:
+        return Response({"detail": "Account security lock active. Contact your security administrator."}, status=403)
+
     if not user.is_active:
         detail = (
             "Please verify your email before signing in."
@@ -488,11 +531,19 @@ def custom_login(request):
             status=status.HTTP_403_FORBIDDEN,
         )
 
-    access_token = create_access_token(user)
-    refresh_token = create_refresh_token(user)
+    from .mfa_service import mfa_required, start_login_challenge
+    if mfa_required(user):
+        if user.role == User.Role.CUSTOMER:
+            from .customer_email_login import start_customer_email_login
+            return start_customer_email_login(user)
+        return start_login_challenge(user)
 
-    persist_refresh_token(user, refresh_token)
-    record_successful_login(user, request)
+    with transaction.atomic():
+        locked = User.objects.select_for_update().get(pk=user.pk)
+        if not locked.is_active or locked.security_locked_at or locked.is_superuser or locked.password != user.password or locked.role != user.role:
+            return Response({"detail": "Sign in again."}, status=403)
+        access_token, refresh_token = issue_session_tokens(locked)
+        record_successful_login(locked, request)
 
     return Response(
         build_auth_response(
@@ -513,10 +564,12 @@ custom_login.cls.throttle_scope = "auth-login"
 
 @api_view(["POST"])
 @permission_classes([AllowAny])
+@authentication_classes([])
 @throttle_classes([ScopedRateThrottle])
+@cookie_auth_endpoint("refresh")
 def custom_refresh(request):
     """Validate and rotate a refresh token."""
-    raw_token = request.data.get("refresh")
+    raw_token = refresh_from_request(request)
 
     if not isinstance(raw_token, str) or not raw_token:
         return Response(
@@ -525,7 +578,7 @@ def custom_refresh(request):
         )
 
     try:
-        user_id, token_jti = parse_refresh_token(raw_token)
+        user_id, token_jti, session_id = parse_refresh_token(raw_token)
 
     except (TokenError, KeyError, TypeError, ValueError):
         return Response(
@@ -534,44 +587,51 @@ def custom_refresh(request):
         )
 
     with transaction.atomic():
+        # Use the same user -> session lock order as administrative revocation.
+        # A rotated token remains evidence of replay until its signed expiry.
         try:
-            stored_token = (
-                RefreshToken.objects
-                .select_for_update()
-                .get(
-                    user_id=user_id,
-                    jti=token_jti,
-                    revoked_at__isnull=True,
-                    expires_at__gt=timezone.now(),
-                )
+            user = User.objects.select_for_update().get(pk=user_id)
+            session = AuthSession.objects.select_for_update().get(
+                pk=session_id, user=user, revoked_at__isnull=True,
+                expires_at__gt=timezone.now(),
             )
-
-        except (RefreshToken.DoesNotExist, ValueError):
-            return Response(
-                {
-                    "detail": (
-                        "Refresh token is invalid, expired, or revoked."
-                    )
-                },
-                status=status.HTTP_401_UNAUTHORIZED,
+            stored_token = RefreshToken.objects.select_for_update().get(
+                user=user, session=session, jti=token_jti,
+                expires_at__gt=timezone.now(),
             )
+        except (User.DoesNotExist, AuthSession.DoesNotExist, RefreshToken.DoesNotExist, ValueError):
+            return Response({"detail": "Refresh token is invalid, expired, or revoked."},
+                            status=status.HTTP_401_UNAUTHORIZED)
 
-        user = stored_token.user
+        if stored_token.revoked_at is not None:
+            now = timezone.now()
+            session.revoked_at = now
+            session.save(update_fields=["revoked_at"])
+            RefreshToken.objects.filter(session=session, revoked_at__isnull=True).update(revoked_at=now)
+            from crm.security_alerts import record_staff_event
+            # Telemetry is independent of the revocation transaction.
+            transaction.on_commit(lambda: record_staff_event(user, 'REFRESH_TOKEN_REUSE'), robust=True)
+            return Response({"detail": "Session revoked. Please sign in again.", "code": "session_revoked"},
+                            status=status.HTTP_401_UNAUTHORIZED)
 
-        if not user.is_active:
+        if user.is_superuser or user.role in (User.Role.PLATFORM_ADMIN, User.Role.PLATFORM_SECURITY_OFFICER):
+            return Response({"detail": "Invalid refresh token."}, status=status.HTTP_401_UNAUTHORIZED)
+
+        if not user.is_active or user.security_locked_at:
             return Response(
                 {"detail": "This account is inactive."},
                 status=status.HTTP_403_FORBIDDEN,
             )
 
+        from .mfa_service import session_mfa_valid
+        if not session_mfa_valid(user, session):
+            return Response({"detail": "MFA sign-in required."}, status=status.HTTP_401_UNAUTHORIZED)
+
         # Revoke the old token so it cannot be reused.
         stored_token.revoked_at = timezone.now()
         stored_token.save(update_fields=["revoked_at"])
 
-        new_access_token = create_access_token(user)
-        new_refresh_token = create_refresh_token(user)
-
-        persist_refresh_token(user, new_refresh_token)
+        new_access_token, new_refresh_token = issue_session_tokens(user, session)
 
     return Response(
         build_auth_response(
@@ -592,9 +652,11 @@ custom_refresh.cls.throttle_scope = "auth-login"
 
 @api_view(["POST"])
 @permission_classes([AllowAny])
+@authentication_classes([])
+@cookie_auth_endpoint("logout")
 def custom_logout(request):
-    """Revoke a refresh token to prevent future reuse."""
-    raw_token = request.data.get("refresh")
+    """Revoke the entire session and all of its refresh tokens."""
+    raw_token = refresh_from_request(request)
 
     if not isinstance(raw_token, str) or not raw_token:
         return Response(
@@ -603,7 +665,7 @@ def custom_logout(request):
         )
 
     try:
-        user_id, token_jti = parse_refresh_token(raw_token)
+        user_id, token_jti, session_id = parse_refresh_token(raw_token)
 
     except (TokenError, KeyError, TypeError, ValueError):
         return Response(
@@ -612,23 +674,16 @@ def custom_logout(request):
         )
 
     with transaction.atomic():
-        updated = RefreshToken.objects.filter(
-            user_id=user_id,
-            jti=token_jti,
-            revoked_at__isnull=True,
-        ).update(
-            revoked_at=timezone.now(),
-        )
-
-    if updated == 0:
-        return Response(
-            {
-                "detail": (
-                    "Refresh token is already revoked or unknown."
-                )
-            },
-            status=status.HTTP_400_BAD_REQUEST,
-        )
+        # Serialize logout against rotation. A previously rotated (but still
+        # signed and unexpired) refresh token can end its own session only.
+        session = AuthSession.objects.select_for_update().filter(pk=session_id, user_id=user_id).first()
+        if session is None or not RefreshToken.objects.filter(session=session, user_id=user_id, jti=token_jti).exists():
+            return Response({"detail": "Unknown session."}, status=status.HTTP_400_BAD_REQUEST)
+        if session.revoked_at is None:
+            now = timezone.now()
+            session.revoked_at = now
+            session.save(update_fields=["revoked_at"])
+            RefreshToken.objects.filter(session=session, revoked_at__isnull=True).update(revoked_at=now)
 
     return Response(
         {"detail": "Logout successful."},
@@ -654,7 +709,7 @@ def verify_email(request):
 
     try:
         user_id = read_email_verification_token(token)
-        user = User.objects.get(pk=user_id)
+        user = User.objects.get(pk=user_id, role=User.Role.CUSTOMER, is_superuser=False)
     except (signing.BadSignature, User.DoesNotExist):
         return Response(
             {"detail": "This verification link is invalid or has expired."},
@@ -681,7 +736,7 @@ def resend_verification_email(request):
     email = str(request.data.get("email", "")).strip().lower()
 
     if email:
-        user = User.objects.filter(email__iexact=email, is_active=False).first()
+        user = User.objects.filter(email__iexact=email, is_active=False, role=User.Role.CUSTOMER, is_superuser=False).first()
         if user:
             send_verification_email(user)
 

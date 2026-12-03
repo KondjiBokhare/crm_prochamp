@@ -1,4 +1,6 @@
+import { orderOutcomeInsights, customerMixInsights } from "../../services/analyticsInsights";
 import { useEffect, useMemo, useState } from "react";
+import { useApprovalResource } from "../../hooks/useApprovalResource.js";
 import { Activity, Eye, Search as SearchIcon, ShoppingCart, ShoppingBag, TrendingUp, Users, Trash2, RefreshCw } from "lucide-react";
 import { crmAnalyticsMode, getAnalyticsData } from "../../services/crmService";
 import { useAuth } from "../../context/AuthContext";
@@ -128,36 +130,35 @@ function BehaviourSearchJourneyList({ items }) {
   );
 }
 
+function InsightBreakdown({ title, subtitle, rows }) {
+  return <SectionCard title={title} subtitle={subtitle}>
+    <div className="crm-analytics-insight">{rows ? rows.map(row => <div className="crm-analytics-insight-row" key={row.label}><div><span>{row.label}</span><strong>{row.value.toLocaleString("en-IN")} · {row.percent===null?"—":`${row.percent.toFixed(1)}%`}</strong></div><div className="crm-analytics-insight-track" aria-hidden="true"><span style={{width:`${row.percent??0}%`}}/></div></div>) : <p>Metrics unavailable for this breakdown.</p>}</div>
+  </SectionCard>;
+}
+
 function Analytics() {
-  const { authenticatedRequest } = useAuth();
+  const { user, authenticatedRequest } = useAuth();
   const isApiMode = crmAnalyticsMode === "api";
   const isBehaviorApiMode = behaviorAnalyticsApiEnabled;
-  const [data, setData] = useState(null);
   const [period, setPeriod] = useState("daily");
   const initialToDate = toLocalISO(new Date());
   const initialFrom = new Date();
   initialFrom.setDate(initialFrom.getDate() - 29);
   const [fromDate, setFromDate] = useState(() => toLocalISO(initialFrom));
   const [toDate, setToDate] = useState(() => initialToDate);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
   const [behavior, setBehavior] = useState(() => getCustomerBehaviorSummary({ days: 30 }));
   const [behaviorLoading, setBehaviorLoading] = useState(false);
   const [behaviorError, setBehaviorError] = useState("");
   const [behaviorRefreshKey, setBehaviorRefreshKey] = useState(0);
   const invalidRange = Boolean(fromDate && toDate && fromDate > toDate);
 
-  useEffect(() => {
-    let active = true;
-    if (invalidRange) { setLoading(false); setData(null); return () => { active = false; }; }
-    setLoading(true);
-    setError("");
-    getAnalyticsData({ from: fromDate, to: toDate }, authenticatedRequest)
-      .then((result) => { if (active) setData(result); })
-      .catch((loadError) => { if (active) setError(loadError?.message || "Could not load analytics data."); })
-      .finally(() => { if (active) setLoading(false); });
-    return () => { active = false; };
-  }, [fromDate, toDate, invalidRange, authenticatedRequest, isApiMode]);
+  const requestKey = useMemo(() => ({
+    enabled: !invalidRange,
+    args: [{ from: fromDate, to: toDate }, authenticatedRequest],
+    scope: [user, isApiMode],
+  }), [fromDate, toDate, invalidRange, authenticatedRequest, user, isApiMode]);
+  const { data, error } = useApprovalResource(getAnalyticsData, requestKey, undefined, "Could not load analytics data.");
+  const loading = requestKey.enabled && data === null && !error;
 
   useEffect(() => {
     let active = true;
@@ -274,6 +275,7 @@ function Analytics() {
         {error && <div className="crm-error-banner" role="alert">{error}</div>}
         {loading ? <div className="crm-loading">Loading live analytics…</div> : data ? <>
           <div className="crm-metrics-grid crm-analytics-metrics">{apiMetrics.map((metric) => <MetricCard key={metric.label} {...metric} />)}</div>
+          <div className="crm-dashboard-grid"><InsightBreakdown title="Order outcome mix" subtitle="Selected date range · other statuses include all remaining orders" rows={orderOutcomeInsights(data)}/><InsightBreakdown title="Customer activity mix" subtitle="Current organization snapshot · not historical" rows={customerMixInsights(data)}/></div>
           <SectionCard title="Metric scope" subtitle="The endpoint returns aggregates, not daily/weekly/monthly time-series data.">
             <div className="crm-definition-list">
               <div><strong>Period-filtered</strong><span>Orders, delivered/cancelled counts, delivered-order revenue, new customers, campaigns created, and campaign responses use the selected date range.</span></div>

@@ -1,3 +1,6 @@
+import { completeTestPayment } from "./razorpayCheckout";
+import { checkoutPayload, checkoutIdentity } from "./checkoutRequest";
+import { customerShipmentSummary } from "./customerShipmentSummary";
 import { getDemoOrders } from "./demoOrderService";
 
 const configuredOrdersMode = String(import.meta.env.VITE_STOREFRONT_ORDERS_MODE || "").trim().toLowerCase();
@@ -34,6 +37,7 @@ export function mapStorefrontOrder(raw = {}) {
       ? raw.storefront_data
       : {};
   const amount = Number(raw.amount ?? details.total ?? 0);
+  const shipment = customerShipmentSummary(raw.status, raw.shipment);
   return {
     id: String(raw.order_number || raw.id || ""),
     apiId: raw.id,
@@ -47,6 +51,7 @@ export function mapStorefrontOrder(raw = {}) {
     fulfillmentStatus: statusLabel(raw.status),
     backendStatus: String(raw.status || "PROCESSING").toUpperCase(),
     paymentMethod: details.paymentMethod || "—",
+    refundState: raw.refund_state || null,
     paymentStatus: details.paymentStatus || "Not processed — no payment gateway connected",
     address: details.address && typeof details.address === "object" ? details.address : {},
     items: Array.isArray(details.items) ? details.items : [],
@@ -55,11 +60,15 @@ export function mapStorefrontOrder(raw = {}) {
     couponDiscount: Number(details.couponDiscount) || 0,
     couponCode: details.couponCode || "",
     delivery: Number(details.delivery) || 0,
+    replacementOrder: details.source === "secure-replacement-v1",
+    originalOrderNumber: details.originalOrderNumber || null,
     demoOnly: Boolean(details.demoOnly),
     legacyImported: Boolean(details.legacyImported),
-    deliveryMessage: details.demoOnly ? "Imported browser demo order — no payment or shipment was processed." : "Order recorded in CRM. Payment and shipment are not connected yet.",
+    shipmentStatus: shipment?.status || null,
+    deliveryMessage: shipment?.message || (details.demoOnly ? "Imported browser demo order — no payment or shipment was processed." : (details.source === "secure-checkout-v1" || details.source === "secure-replacement-v1") ? "Stock allocation recorded. No courier has been booked." : "Legacy order — payment and stock history require reconciliation."),
     statusHistory: Array.isArray(details.statusHistory) ? details.statusHistory : [],
     source: "django-api",
+    serverBacked: true,
     updatedAt: raw.updated_at || null,
   };
 }
@@ -76,18 +85,22 @@ export async function getStorefrontOrderById(orderNumber, authenticatedRequest) 
   return raw ? mapStorefrontOrder(raw) : null;
 }
 
-export async function createStorefrontOrder({ items = [], address = {}, paymentMethod = "Unknown", customerEmail = "", appliedCoupon = null }, authenticatedRequest) {
+export async function createStorefrontOrder(input, authenticatedRequest) {
   const request = requireRequest(authenticatedRequest);
-  const payload = await request(ORDERS_PATH, {
-    method: "POST",
-    body: {
-      items: (Array.isArray(items) ? items : []).map((item) => ({ id: Number(item.id), quantity: Number(item.quantity) || 1 })),
-      address: { ...address, email: customerEmail },
-      payment_method: String(paymentMethod || "Unknown"),
-      coupon_code: String(appliedCoupon?.code || ""),
-    },
-  });
-  return mapStorefrontOrder(payload);
+  const body = checkoutPayload(input);
+  const identity = await checkoutIdentity(body, input.customerEmail);
+  const payload = await request(ORDERS_PATH, { method: "POST", body, idempotencyKey: identity.key });
+  let order = mapStorefrontOrder(payload);
+  if (!order.id) throw new Error("Order response could not be verified. Retry the same checkout.");
+  if (body.payment_method !== 'Cash on Delivery') {
+    if (order.backendStatus === 'PENDING' && order.paymentStatus === 'Unpaid — Razorpay test reservation') {
+      try { order = mapStorefrontOrder(await completeTestPayment(order.id, request)); }
+      catch (error) { throw new Error(`${error.message} Order ${order.id}: resume from My Orders, not a new checkout.`, { cause: error }); }
+    }
+    if (order.backendStatus !== 'CONFIRMED' || order.paymentStatus !== 'Paid — Razorpay Test Mode') throw new Error(`Payment not confirmed for ${order.id}. Check My Orders.`);
+  }
+  identity.complete();
+  return order;
 }
 
 export async function importLegacyDemoOrders(authenticatedRequest, email = "") {

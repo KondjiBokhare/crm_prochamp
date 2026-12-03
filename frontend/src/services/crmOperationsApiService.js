@@ -1,3 +1,5 @@
+import { dispatchOptions } from "./communicationValidation.js";
+import { departmentChangePayload } from "../auth/approvalAuthorities.js";
 import { ROLE_LABELS } from "../auth/roles";
 import { mapBackendRole } from "./authApi";
 
@@ -89,19 +91,9 @@ export async function getApiCommunicationHistory(params = {}, authenticatedReque
   return unwrapList(await authenticatedRequest(`/api/crm/communications/history/${queryString(params)}`));
 }
 
-export async function dispatchApiCommunication(input = {}, actor = "CRM Staff", authenticatedRequest) {
+export async function dispatchApiCommunication(input = {}, authenticatedRequest, otp) {
   assertAuthenticatedRequest(authenticatedRequest);
-  let scheduledAt = String(input.scheduledAt || "").trim();
-  if (scheduledAt) {
-    const parsed = new Date(scheduledAt);
-    if (!Number.isFinite(parsed.getTime())) throw new Error("Choose a valid schedule date and time.");
-    scheduledAt = parsed.toISOString();
-  }
-  const result = await authenticatedRequest("/api/crm/communications/dispatch/", {
-    method: "POST",
-    body: { ...input, actor, scheduledAt },
-  });
-  return result;
+  return authenticatedRequest("/api/crm/communications/dispatch/", dispatchOptions(input, otp));
 }
 
 // ----------------------------- Notifications -----------------------------
@@ -180,6 +172,7 @@ const FRONTEND_TO_BACKEND_ROLE = {
   SUPPORT: "SUPPORT",
   MARKETING: "MARKETING",
   ANALYST: "ANALYST",
+  FINANCE: "FINANCE",
   MANAGEMENT: "MANAGEMENT",
   OPERATIONS: "OPERATIONS",
   CRM_MANAGER: "SALES",
@@ -218,6 +211,11 @@ function mapStaffUser(record = {}) {
       role,
 
     active: record.is_active !== false,
+    departmentChangeAllowed: record.department_change_allowed === true,
+
+    approvalAuthorities: record.approval_authorities || {},
+    actionQuotaLimit: record.action_quota_limit ?? null,
+    actionQuotaCeiling: record.action_quota_ceiling ?? 25,
 
     // Use actual permissions saved in PostgreSQL.
     permissions: Array.isArray(record.permissions)
@@ -252,64 +250,18 @@ export async function listApiOrganizations(authenticatedRequest) {
   }));
 }
 
-export async function createApiStaffUser(
-  input = {},
-  authenticatedRequest
-) {
+export async function inviteApiStaffUser(input = {}, authenticatedRequest) {
   assertAuthenticatedRequest(authenticatedRequest);
-
-  const name = String(input.name || "").trim();
-  const email = String(input.email || "").trim().toLowerCase();
-  const password = String(input.password || "");
-  const organization = Number(input.organizationId);
-
-  const role =
-    FRONTEND_TO_BACKEND_ROLE[
-      String(input.role || "").toUpperCase()
-    ];
-
-  if (!name) {
-    throw new Error("Staff name is required.");
-  }
-
-  if (!/^\S+@\S+\.\S+$/.test(email)) {
-    throw new Error("Enter a valid email address.");
-  }
-
-  if (password.length < 8) {
-    throw new Error("Password must contain at least 8 characters.");
-  }
-
-  if (!role) {
-    throw new Error("Choose a valid staff role.");
-  }
-
-  if (!Number.isInteger(organization) || organization < 1) {
-    throw new Error("Select a valid organization.");
-  }
-
-  const permissions = Array.isArray(input.permissions)
-    ? [...new Set(input.permissions.filter(
-        (item) => typeof item === "string"
-      ))]
-    : [];
-
-  const created = await authenticatedRequest(
-    "/api/auth/staff/",
-    {
-      method: "POST",
-      body: {
-        name,
-        email,
-        password,
-        role,
-        organization,
-        permissions,
-      },
-    }
-  );
-
-  return mapStaffUser(created);
+  return authenticatedRequest("/api/auth/staff-invitations/", {
+    method: "POST",
+    actionOtp: input.actionOtp,
+    body: {
+      name: String(input.name || "").trim(),
+      email: String(input.email || "").trim().toLowerCase(),
+      role: FRONTEND_TO_BACKEND_ROLE[String(input.role || "").toUpperCase()],
+      permissions: Array.isArray(input.permissions) ? [...new Set(input.permissions)] : [],
+    },
+  });
 }
 
 export async function updateApiStaffUser(
@@ -333,9 +285,19 @@ export async function updateApiStaffUser(
     `/api/auth/staff/${encodeURIComponent(id)}/`,
     {
       method: "PATCH",
-      body: { permissions },
+      actionOtp: input.actionOtp,
+      body: { permissions, ...(input.crossDepartmentConfirmed === true ? {cross_department_confirmed:true} : {}), ...(input.approvalAuthorities === undefined ? {} : { approval_authorities: input.approvalAuthorities }), ...(input.actionQuotaLimit === undefined ? {} : { action_quota_limit: input.actionQuotaLimit }) },
     }
   );
 
+  return mapStaffUser(updated);
+}
+
+export async function changeApiStaffDepartment(id, input, authenticatedRequest) {
+  assertAuthenticatedRequest(authenticatedRequest);
+  const updated = await authenticatedRequest(`/api/auth/staff/${encodeURIComponent(id)}/`, {
+    method:"PATCH", actionOtp:input.actionOtp,
+    body:departmentChangePayload(input.expectedRole,input.role,input.reason),
+  });
   return mapStaffUser(updated);
 }

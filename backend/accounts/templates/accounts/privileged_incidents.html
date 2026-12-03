@@ -1,0 +1,35 @@
+{% extends "admin/base_site.html" %}
+{% block content %}
+<p>Containment only. Independent review does not restore access. Credential replacement requires a separate authorized workflow. Unlocking requires a separate independent decision after credential replacement.</p>
+{% if error %}<p class="errornote" role="alert">{{ error }}</p>{% endif %}
+{% if not reviewer %}
+<h2>Emergency lock an organization administrator</h2>
+<p>Locks the account, revokes sessions and outstanding staff invitations. Confirm the correct organization and account before submitting.</p>
+{% for user in targets %}
+<div class="module" style="padding: 12px; margin-bottom: 12px">
+<h3>{{ user.email }} — {{ user.organization.name }} (#{{ user.organization_id }})</h3>
+<form method="post">{% csrf_token %}
+<input type="hidden" name="target" value="{{ user.pk }}"><input type="hidden" name="action" value="LOCK">
+<p><label>Incident reason <textarea name="note" required maxlength="500" rows="2"></textarea></label></p>
+<p><label>Fresh authenticator code <input type="password" name="otp" required minlength="6" maxlength="6" autocomplete="one-time-code" inputmode="numeric"></label></p>
+<input type="submit" value="Emergency lock account">
+</form></div>
+{% empty %}<p>No eligible unlocked organization administrators.</p>{% endfor %}
+{% endif %}
+<h2>Incident history</h2>
+{% for incident in incidents %}
+<div class="module" style="padding: 12px; margin-bottom: 12px">
+<h3>#{{ incident.pk }} — {{ incident.user.email }} — {{ incident.organization.name }} (#{{ incident.organization_id }})</h3>
+<p>Status: <strong>{{ incident.status }}</strong> | Locked: {{ incident.locked_at }} | By: {{ incident.locked_by.email }}</p>
+<p>Reason: {{ incident.reason }}</p>
+<p>Invitations revoked: {{ incident.revoked_invitations }} | Recovery requests expired: {{ incident.expired_recoveries }} | Alert delivered: {{ incident.alert_sent|yesno:"Yes,No" }}</p>
+{% if incident.reviewed_at %}<p>Reviewed by {{ incident.reviewed_by.email }} at {{ incident.reviewed_at }}: {{ incident.review_note }}</p>{% endif %}
+{% if reviewer and incident.status == 'PENDING_REVIEW' %}
+<form method="post">{% csrf_token %}<input type="hidden" name="target" value="{{ incident.pk }}">
+<p><label>Review note <textarea name="note" required maxlength="500" rows="2"></textarea></label></p>
+<p><label>Fresh authenticator code <input type="password" name="otp" required minlength="6" maxlength="6" autocomplete="one-time-code" inputmode="numeric"></label></p>
+<button type="submit" name="action" value="REVIEW">Confirm containment</button>
+<button type="submit" name="action" value="REJECT">Reject review (keep locked)</button>
+</form>{% endif %}</div>
+{% empty %}<p>No privileged incidents recorded.</p>{% endfor %}
+{% endblock %}

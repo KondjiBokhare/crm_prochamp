@@ -39,6 +39,9 @@ jobs:
       - name: Run ESLint
         run: npm run lint
 
+      - name: Run frontend regression tests
+        run: node --test
+
       - name: Build frontend
         run: npm run build
 
@@ -71,6 +74,16 @@ jobs:
           --health-timeout 5s
           --health-retries 5
 
+      quota-redis:
+        image: redis:7
+        ports:
+          - 6380:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
     defaults:
       run:
         working-directory: backend
@@ -86,6 +99,7 @@ jobs:
       JWT_SIGNING_KEY: "ci-only-jwt-signing-key-32-chars-minimum"
 
       REDIS_URL: redis://127.0.0.1:6379/1
+      ACTION_QUOTA_REDIS_URL: redis://127.0.0.1:6380/0
       DEBUG: "False"
 
     steps:
@@ -113,5 +127,8 @@ jobs:
       - name: Apply migrations
         run: python manage.py migrate --noinput
 
+      - name: Collect production static assets
+        run: python manage.py collectstatic --noinput
+
       - name: Run Django tests
-        run: python manage.py test
+        run: python manage.py test --settings=config.ci_test_settings

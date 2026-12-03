@@ -9,15 +9,19 @@ import {
 } from "lucide-react";
 
 import { useAuth } from "../../context/AuthContext";
+import StaffSessionsDialog from "./StaffSessionsDialog";
 
 import {
   listApiStaffUsers,
-  listApiOrganizations,
-  createApiStaffUser,
+  inviteApiStaffUser,
   updateApiStaffUser,
+  changeApiStaffDepartment,
 } from "../../services/crmOperationsApiService";
 
+import { APPROVAL_MODULE_ROLES, APPROVAL_STAGES, eligibleApprovalModule, isCrossDepartment, newCrossDepartmentAssignments, ORDINARY_ROLES } from "../../auth/approvalAuthorities.js";
 import { CRM_ROLES, ROLE_LABELS } from "../../auth/roles";
+import { approvalCoverage, eligibleLiveApprovalModules, recommendedPages, replaceSuggestedPages, singleModuleDraft } from "../../auth/permissionRecommendations.js";
+import "../../styles/permission-recommendations.css";
 import { PAGE_PERMISSION_LABELS } from "../../services/staffUserService";
 
 import {
@@ -31,7 +35,7 @@ import {
 
 const RESTRICTED_PERMISSION_KEYS = new Set([
   "userManagement",
-  "storefrontSettings",
+  "auditLogs",
 ]);
 
 const PERMISSION_OPTIONS = Object.entries(
@@ -42,9 +46,9 @@ const blankForm = () => ({
   name: "",
   email: "",
   role: "SALES",
-  password: "",
-  organizationId: "",
   permissions: [],
+  approvalAuthorities: {},
+  actionQuotaLimit: "",
 });
 
 function UserManagement() {
@@ -56,20 +60,30 @@ function UserManagement() {
     !isSuperAdmin && currentUser?.role === "ADMIN";
 
   const [users, setUsers] = useState([]);
-  const [organizations, setOrganizations] = useState([]);
 
   const [query, setQuery] = useState("");
   const [roleFilter, setRoleFilter] = useState("All");
   const [statusFilter, setStatusFilter] = useState("All");
 
+  const [sessionStaff, setSessionStaff] = useState(null);
   const [showEditor, setShowEditor] = useState(false);
   const [editing, setEditing] = useState(null);
 
   const [form, setForm] = useState(blankForm);
+  const [actionOtp, setActionOtp] = useState("");
+  const [transferMode, setTransferMode] = useState(false);
+  const [newDepartment, setNewDepartment] = useState("");
+  const [transferReason, setTransferReason] = useState("");
+  const [crossConfirmation, setCrossConfirmation] = useState("");
+  const crossAssignments = newCrossDepartmentAssignments(form.role, form.approvalAuthorities, editing?.approvalAuthorities);
+  const crossKey = JSON.stringify(crossAssignments);
+  const crossConfirmed = crossAssignments.length > 0 && crossConfirmation === crossKey;
+  const [presetModule, setPresetModule] = useState("");
+  const [presetStage, setPresetStage] = useState("");
+  const recommended = recommendedPages(form.role);
+  const liveModules = eligibleLiveApprovalModules(form.role).filter(key => editing || key !== "storefrontSettings");
 
   const [loading, setLoading] = useState(true);
-  const [organizationsLoading, setOrganizationsLoading] =
-    useState(false);
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -99,49 +113,6 @@ function UserManagement() {
   useEffect(() => {
     refresh();
   }, [refresh]);
-
-  // Only Super Admin can list organizations.
-  useEffect(() => {
-    if (!isSuperAdmin) {
-      setOrganizations([]);
-      return;
-    }
-
-    let active = true;
-
-    async function loadOrganizations() {
-      setOrganizationsLoading(true);
-
-      try {
-        const records = await listApiOrganizations(
-          authenticatedRequest
-        );
-
-        if (active) {
-          setOrganizations(
-            Array.isArray(records) ? records : []
-          );
-        }
-      } catch (err) {
-        if (active) {
-          setError(
-            err.message ||
-              "Could not load organizations."
-          );
-        }
-      } finally {
-        if (active) {
-          setOrganizationsLoading(false);
-        }
-      }
-    }
-
-    loadOrganizations();
-
-    return () => {
-      active = false;
-    };
-  }, [isSuperAdmin, authenticatedRequest]);
 
   const visibleUsers = useMemo(() => {
     const search = query.trim().toLowerCase();
@@ -184,9 +155,13 @@ function UserManagement() {
   ).length;
 
   function openCreate() {
-    if (!isSuperAdmin) return;
+    if (!isOrganizationAdmin) return;
 
     setEditing(null);
+    setTransferMode(false);setNewDepartment("");setTransferReason("");setCrossConfirmation("");
+    setActionOtp("");
+    setPresetModule("");
+    setPresetStage("");
     setForm(blankForm());
     setError("");
     setNotice("");
@@ -194,7 +169,7 @@ function UserManagement() {
   }
 
   function openPermissionEditor(record) {
-    if (!isOrganizationAdmin) return;
+    if (!isOrganizationAdmin || record.role === "ADMIN") return;
 
     if (
       String(record.id) === String(currentUser?.id)
@@ -204,9 +179,16 @@ function UserManagement() {
     }
 
     setEditing(record);
+    setTransferMode(false);setNewDepartment("");setTransferReason("");setCrossConfirmation("");
+    setActionOtp("");
+    setPresetModule("");
+    setPresetStage("");
 
     setForm({
       ...blankForm(),
+      role: record.role,
+      approvalAuthorities: record.approvalAuthorities || {},
+      actionQuotaLimit: record.actionQuotaLimit == null ? "" : String(record.actionQuotaLimit),
       permissions: Array.isArray(record.permissions)
         ? record.permissions.filter(
             (key) =>
@@ -221,6 +203,13 @@ function UserManagement() {
   }
 
   function updateField(name, value) {
+    if (name === "role") {
+      setPresetModule("");
+      setPresetStage("");
+      // A department change must not silently carry forward the old role's draft grants.
+      setForm(current => ({ ...current, role: value, permissions: [], approvalAuthorities: {} }));
+      return;
+    }
     setForm((current) => ({
       ...current,
       [name]: value,
@@ -231,12 +220,24 @@ function UserManagement() {
     setForm((current) => ({
       ...current,
 
+      approvalAuthorities: checked ? current.approvalAuthorities : Object.fromEntries(
+        Object.entries(current.approvalAuthorities).filter(([module]) => module !== key)
+      ),
       permissions: checked
         ? [...new Set([...current.permissions, key])]
         : current.permissions.filter(
             (item) => item !== key
           ),
     }));
+  }
+
+  function setAuthority(module, stage) {
+    setForm((current) => {
+      const grants = { ...current.approvalAuthorities };
+      if (stage) grants[module] = stage;
+      else delete grants[module];
+      return { ...current, approvalAuthorities: grants };
+    });
   }
 
   async function save(event) {
@@ -248,17 +249,26 @@ function UserManagement() {
 
     try {
       if (editing) {
-        // Organization Admin updates permissions only.
+        // Transfer is a separate write; never carry permission drafts with it.
         if (!isOrganizationAdmin) {
           throw new Error(
             "You are not allowed to update this account."
           );
         }
 
+        if (transferMode) {
+          await changeApiStaffDepartment(editing.id, {expectedRole:editing.backendRole || editing.role, role:newDepartment, reason:transferReason, actionOtp}, authenticatedRequest);
+          setNotice(`Department changed for ${editing.name}. Sessions revoked; assign new permissions separately.`);
+        } else {
+        if (crossAssignments.length && !crossConfirmed) throw new Error("Confirm the cross-department assignments.");
         await updateApiStaffUser(
           editing.id,
           {
+            actionOtp,
             permissions: form.permissions,
+            approvalAuthorities: form.approvalAuthorities,
+            crossDepartmentConfirmed: crossConfirmed,
+            actionQuotaLimit: form.actionQuotaLimit === "" ? null : Number(form.actionQuotaLimit),
           },
           authenticatedRequest
         );
@@ -266,12 +276,10 @@ function UserManagement() {
         setNotice(
           `Permissions updated for ${editing.name}.`
         );
+        }
       } else {
-        // Only Super Admin can create staff.
-        if (!isSuperAdmin) {
-          throw new Error(
-            "Only Super Admin can create staff accounts."
-          );
+        if (!isOrganizationAdmin) {
+          throw new Error("Only organization administrators can invite staff.");
         }
 
         if (!form.name.trim()) {
@@ -282,30 +290,21 @@ function UserManagement() {
           throw new Error("Enter a valid work email.");
         }
 
-        if (form.password.length < 8) {
-          throw new Error(
-            "Password must contain at least 8 characters."
-          );
-        }
-
-        if (!form.organizationId) {
-          throw new Error("Select an organization.");
-        }
-
-        if (!CRM_ROLES.includes(form.role)) {
+        if (form.role === "ADMIN" || !CRM_ROLES.includes(form.role)) {
           throw new Error("Select a valid staff role.");
         }
 
-        await createApiStaffUser(
+        await inviteApiStaffUser(
           {
             ...form,
+            actionOtp,
             name: form.name.trim(),
             email: form.email.trim().toLowerCase(),
           },
           authenticatedRequest
         );
 
-        setNotice("Staff account created successfully.");
+        setNotice("Invitation sent. Staff will appear after activating their account.");
       }
 
       setShowEditor(false);
@@ -317,13 +316,14 @@ function UserManagement() {
         err.message || "Could not save staff changes."
       );
     } finally {
+      setActionOtp("");
       setBusy(false);
     }
   }
 
   const editorTitle = editing
-    ? `Assign permissions: ${editing.name}`
-    : "Create staff account";
+    ? `${transferMode ? "Change department" : "Assign permissions"}: ${editing.name}`
+    : "Invite staff member";
 
   return (
     <div className="crm-page">
@@ -331,18 +331,18 @@ function UserManagement() {
         title="Users & Permissions"
         description={
           isSuperAdmin
-            ? "Create staff accounts and assign their organization and page access."
-            : "Manage page permissions for staff in your organization."
+            ? "View staff accounts across organizations."
+            : "Invite staff and manage their page permissions within your organization."
         }
         action={
-          isSuperAdmin ? (
+          isOrganizationAdmin ? (
             <button
               type="button"
               className="crm-button crm-button-primary"
               onClick={openCreate}
             >
               <UserPlus size={16} />
-              Add staff user
+              Invite staff
             </button>
           ) : null
         }
@@ -423,7 +423,7 @@ function UserManagement() {
             >
               <option value="All">All roles</option>
 
-              {CRM_ROLES.map((role) => (
+              {CRM_ROLES.filter((role) => role !== "ADMIN").map((role) => (
                 <option key={role} value={role}>
                   {ROLE_LABELS[role] || role}
                 </option>
@@ -471,6 +471,7 @@ function UserManagement() {
                   <th>Role</th>
                   <th>Organization ID</th>
                   <th>Page permissions</th>
+                  <th>Approval authorities</th>
                   <th>Status</th>
                   <th>Actions</th>
                 </tr>
@@ -519,6 +520,9 @@ function UserManagement() {
                       </td>
 
                       <td>
+                        {Object.keys(record.approvalAuthorities || {}).length} assigned
+                      </td>
+                      <td>
                         <StatusBadge
                           status={
                             record.active
@@ -529,7 +533,8 @@ function UserManagement() {
                       </td>
 
                       <td>
-                        {isOrganizationAdmin && !isSelf ? (
+                        {isOrganizationAdmin && !isSelf && record.role !== "ADMIN" ? (
+                          <div className="crm-staff-account-actions">
                           <button
                             type="button"
                             className="crm-button crm-button-secondary crm-button-small"
@@ -538,8 +543,10 @@ function UserManagement() {
                             }
                           >
                             <ShieldCheck size={13} />
-                            Assign pages
+                            Assign access
                           </button>
+                          {ORDINARY_ROLES.includes(record.role) && <button type="button" className="crm-button crm-button-secondary crm-button-small" onClick={()=>setSessionStaff(record)}>Sessions</button>}
+                          </div>
                         ) : isSelf ? (
                           <span>Own account</span>
                         ) : (
@@ -555,18 +562,16 @@ function UserManagement() {
         )}
       </SectionCard>
 
+      {sessionStaff && isOrganizationAdmin && <StaffSessionsDialog key={sessionStaff.id} staff={sessionStaff} request={authenticatedRequest} onClose={()=>setSessionStaff(null)}/>}
       {showEditor && (
         <Modal
           title={editorTitle}
-          description={
-            editing
-              ? "Select only the CRM pages this staff member is allowed to access."
-              : "Create a staff account and explicitly choose its page permissions."
-          }
+          description={editing ? ROLE_LABELS[form.role] || form.role : undefined}
           onClose={() => {
             if (!busy) {
               setShowEditor(false);
               setEditing(null);
+              setActionOtp("");
               setError("");
             }
           }}
@@ -582,9 +587,20 @@ function UserManagement() {
               </div>
             )}
 
+            {editing && editing.departmentChangeAllowed && <div className="crm-department-header">
+              <div><small>Current department</small><strong>{ROLE_LABELS[editing.role] || editing.role}</strong></div>
+              <button type="button" disabled={busy} className="crm-button crm-button-secondary" onClick={()=>{setTransferMode(v=>!v);setNewDepartment("");setTransferReason("");setActionOtp("");setError("");setCrossConfirmation("");}}>{transferMode?"Back to permissions":"Change department"}</button>
+            </div>}
+            {transferMode ? <SectionCard title="Department transfer" className="crm-permission-section">
+              <div className="crm-permission-body crm-department-form">
+                <label className="crm-form-field">New department *<select required disabled={busy} value={newDepartment} onChange={e=>{setNewDepartment(e.target.value);setActionOtp("");}}><option value="">Choose department</option>{ORDINARY_ROLES.filter(role=>role!==editing.role).map(role=><option key={role} value={role}>{ROLE_LABELS[role] || role}</option>)}</select></label>
+                <label className="crm-form-field">Reason *<textarea rows={3} required maxLength={500} disabled={busy} value={transferReason} onChange={e=>setTransferReason(e.target.value)}/></label>
+                <div className="crm-permission-warning">Existing page access and approval authorities will be cleared. Sessions revoked; pending approvals involving this employee as Maker or Reviewer will be invalidated. Hourly quota is unchanged.</div>
+              </div>
+            </SectionCard> : <>
             {!editing && (
               <>
-                <div className="crm-form-grid">
+                <div className="crm-form-grid crm-permission-identity">
                   <label className="crm-form-field">
                     Full name *
 
@@ -620,7 +636,7 @@ function UserManagement() {
                         updateField("role", event.target.value)
                       }
                     >
-                      {CRM_ROLES.map((role) => (
+                      {CRM_ROLES.filter((role) => role !== "ADMIN").map((role) => (
                         <option key={role} value={role}>
                           {ROLE_LABELS[role] || role}
                         </option>
@@ -628,101 +644,83 @@ function UserManagement() {
                     </select>
                   </label>
 
-                  <label className="crm-form-field">
-                    Initial password *
-
-                    <input
-                      type="password"
-                      value={form.password}
-                      onChange={(event) =>
-                        updateField("password", event.target.value)
-                      }
-                      minLength={8}
-                      required
-                      autoComplete="new-password"
-                    />
-                  </label>
-
-                  <label className="crm-form-field">
-                    Organization *
-
-                    <select
-                      value={form.organizationId}
-                      onChange={(event) =>
-                        updateField(
-                          "organizationId",
-                          event.target.value
-                        )
-                      }
-                      required
-                      disabled={organizationsLoading}
-                    >
-                      <option value="">
-                        {organizationsLoading
-                          ? "Loading organizations..."
-                          : "Select organization"}
-                      </option>
-
-                      {organizations.map((organization) => (
-                        <option
-                          key={organization.id}
-                          value={organization.id}
-                        >
-                          {organization.name}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
                 </div>
 
-                <div className="crm-demo-notice">
-                  The staff identity and organization are assigned
-                  during creation. They cannot be edited here later.
-                </div>
               </>
             )}
 
             <SectionCard
-              title="Page access permissions"
-              subtitle={`${form.permissions.length} page(s) selected. Roles do not grant access; unselected pages will be denied.`}
+              title="Page permissions"
+              subtitle={`${form.permissions.length} selected`}
+              className="crm-permission-section"
+              action={recommended.length > 0 && (
+                <button type="button" disabled={busy} className="crm-button crm-button-secondary" onClick={() => { setForm(replaceSuggestedPages); setActionOtp(""); }}>Replace with recommended</button>
+              )}
             >
-              <div
-                style={{
-                  display: "grid",
-                  gridTemplateColumns:
-                    "repeat(auto-fit, minmax(220px, 1fr))",
-                  gap: "12px",
-                }}
-              >
-                {PERMISSION_OPTIONS.map(([key, label]) => (
-                  <label
-                    key={key}
-                    className="crm-user-active-toggle"
-                  >
-                    <input
-                      type="checkbox"
-                      checked={form.permissions.includes(key)}
-                      onChange={(event) =>
-                        togglePermission(
-                          key,
-                          event.target.checked
-                        )
-                      }
-                    />
-
-                    <span>
+              <div className="crm-permission-body">
+                {recommended.length > 0 && <div className="crm-permission-legend"><span aria-hidden="true" /> Recommended for {ROLE_LABELS[form.role] || form.role}</div>}
+                <div className="crm-permission-grid">
+                  {PERMISSION_OPTIONS.filter(([key]) => editing || key !== "storefrontSettings").map(([key, label]) => (
+                    <label key={key} className={`crm-user-active-toggle crm-permission-option${recommended.includes(key) ? " crm-permission-recommended" : ""}${form.permissions.includes(key) ? " is-selected" : ""}`}>
+                      <input type="checkbox" checked={form.permissions.includes(key)} disabled={busy} onChange={event => togglePermission(key, event.target.checked)} />
                       <strong>{label}</strong>
-                    </span>
-                  </label>
-                ))}
+                    </label>
+                  ))}
+                </div>
               </div>
             </SectionCard>
 
-            <div className="crm-demo-notice">
-              Access is assigned per page. Django must independently
-              enforce these permissions for API requests.
-            </div>
+            {liveModules.length > 0 && (
+              <SectionCard title="Single-module access" className="crm-permission-section">
+                <div className="crm-permission-body">
+                  <div className="crm-permission-preset-grid">
+                    <label className="crm-form-field">Module<select value={presetModule} disabled={busy} onChange={e => setPresetModule(e.target.value)}><option value="">Choose module</option>{liveModules.map(key => <option key={key} value={key}>{PAGE_PERMISSION_LABELS[key]}</option>)}</select></label>
+                    {editing && <label className="crm-form-field">Stage<select value={presetStage} disabled={busy} onChange={e => setPresetStage(e.target.value)}><option value="">Choose stage</option>{APPROVAL_STAGES.map(stage => <option key={stage} value={stage}>{stage}</option>)}</select></label>}
+                    <button type="button" disabled={busy || !presetModule || (editing && !presetStage)} className="crm-button crm-button-secondary" onClick={() => { setForm(current => singleModuleDraft(current, presetModule, presetStage, Boolean(editing))); setActionOtp(""); }}>Replace draft</button>
+                  </div>
+                  {!editing && <small className="crm-permission-note">Assign approval stage after activation.</small>}
+                </div>
+              </SectionCard>
+            )}
 
+            {editing && (
+              <SectionCard title="Approval authorities" className="crm-permission-section">
+                <div className="crm-permission-body crm-authority-grid">
+                  {Object.entries(APPROVAL_MODULE_ROLES).filter(([module]) => eligibleApprovalModule(form.role,module) && form.permissions.includes(module)).map(([module]) => (
+                    <label key={module} className="crm-form-field crm-authority-field">
+                      <span>{PAGE_PERMISSION_LABELS[module] || module}</span>
+                      <select disabled={busy || (!approvalCoverage(module) && !form.approvalAuthorities[module])} value={form.approvalAuthorities[module] || ""} onChange={(event) => setAuthority(module, event.target.value)}>
+                        <option value="">No authority</option>
+                        {APPROVAL_STAGES.filter(stage => approvalCoverage(module) || stage === form.approvalAuthorities[module]).map((stage) => <option key={stage} value={stage}>{stage}</option>)}
+                      </select>
+                      <small>{isCrossDepartment(form.role,module) ? "Cross-department · " : ""}{module === "products" ? "Creation, bulk, details, status and pricing" : approvalCoverage(module) || "Workflow pending"}</small>
+                    </label>
+                  ))}
+                  {!Object.entries(APPROVAL_MODULE_ROLES).some(([module]) => eligibleApprovalModule(form.role,module) && form.permissions.includes(module)) && <small className="crm-permission-note">No eligible modules selected.</small>}
+                </div>
+              </SectionCard>
+            )}
+            {editing && (
+              <SectionCard title="Hourly action limit" className="crm-permission-section">
+                <div className="crm-permission-body crm-permission-quota">
+                  <label className="crm-form-field">
+                    Actions per hour (max {editing.actionQuotaCeiling})
+                    <input type="number" min="1" max={editing.actionQuotaCeiling} step="1" value={form.actionQuotaLimit} placeholder={String(editing.actionQuotaCeiling)} onChange={(event) => updateField("actionQuotaLimit", event.target.value)} />
+                  </label>
+                  <small className="crm-permission-note">Blank uses platform limit; used actions do not reset.</small>
+                </div>
+              </SectionCard>
+            )}
+            {editing && crossAssignments.length > 0 && <label className="crm-cross-department-confirm"><input type="checkbox" required disabled={busy} checked={crossConfirmed} onChange={e=>{setCrossConfirmation(e.target.checked?crossKey:"");setActionOtp("");}}/><span><strong>Confirm cross-department access</strong><small>{crossAssignments.map(([module,stage])=>`${PAGE_PERMISSION_LABELS[module] || module}: ${stage}`).join(" · ")}</small></span></label>}
+            <div className="crm-permission-warning">Category, product, inventory, coupon, order fulfillment and shipment approvals are enforced when enabled. Other modules remain pending.</div>
+            </>}
+
+            <div className="crm-permission-confirm">
+            <label className="crm-form-field crm-permission-otp">
+              Fresh authenticator code *
+              <input type="password" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required disabled={busy} value={actionOtp} onChange={(event) => setActionOtp(event.target.value.replace(/[^0-9]/g, "").slice(0, 6))} />
+              <small>Use a new 6-digit code.</small>
+            </label>
             <div className="crm-form-actions">
               <button
                 type="button"
@@ -731,6 +729,7 @@ function UserManagement() {
                 onClick={() => {
                   setShowEditor(false);
                   setEditing(null);
+                  setActionOtp("");
                   setError("");
                 }}
               >
@@ -740,19 +739,15 @@ function UserManagement() {
               <button
                 type="submit"
                 className="crm-button crm-button-primary"
-                disabled={
-                  busy ||
-                  (!editing &&
-                    (organizationsLoading ||
-                      organizations.length === 0))
-                }
+                disabled={busy || (transferMode ? !newDepartment || !transferReason.trim() : crossAssignments.length > 0 && !crossConfirmed)}
               >
                 {busy
                   ? "Saving..."
                   : editing
-                    ? "Save permissions"
-                    : "Create staff account"}
+                    ? transferMode ? "Confirm department change" : "Save permissions"
+                    : "Invite staff member"}
               </button>
+            </div>
             </div>
           </form>
         </Modal>

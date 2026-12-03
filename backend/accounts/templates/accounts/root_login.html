@@ -1,0 +1,16 @@
+{% extends "admin/login.html" %}
+{% block content %}
+<p>Restricted root maintenance access. Ordinary organization and platform operators must use their own panels.</p>
+<form action="{{ app_path }}" method="post" id="login-form">
+  {% csrf_token %}{{ form.as_p }}
+  <input type="hidden" name="next" value="{{ next }}">
+  <div class="submit-row"><input type="submit" value="Sign in securely"></div>
+</form>
+<section style="margin-top: 1.5rem; line-height: 1.5;">
+  <h2>Root maintenance sign-in guide</h2>
+  <ol><li>Use your dedicated root account and password.</li>
+  <li>Use the fresh six-digit code from the dedicated root authenticator.</li>
+  <li>The maintenance status session expires after ten minutes. No business or account changes are available here.</li></ol>
+  <p>First-time enrollment is performed by authorized infrastructure personnel using the private console. For lost credentials, contact the designated emergency custodian. Never share passwords or setup keys. There is no public reset.</p>
+</section>
+{% endblock %}

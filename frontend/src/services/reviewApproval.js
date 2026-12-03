@@ -1,0 +1,14 @@
+const BASE='/api/crm/approvals/product-reviews/';
+export const ACTIONS=['PUBLISH_REVIEW','WITHHOLD_REVIEW'];
+export const VIOLATIONS=['SPAM','ABUSE','PERSONAL_INFORMATION','IRRELEVANT_CONTENT','FRAUDULENT_PURCHASE','OTHER_POLICY_VIOLATION'];
+export const label=a=>a==='PUBLISH_REVIEW'?'Publish review':a==='WITHHOLD_REVIEW'?'Withhold / remove review':String(a||'').replaceAll('_',' ');
+const id=n=>Number.isSafeInteger(n)&&n>0;
+function page(data){if(!Array.isArray(data?.results)||!Number.isSafeInteger(data.count)||data.count<0)throw new Error('Invalid review queue.');return data;}
+export async function reviewPolicy(request){const p=await request(`${BASE}capabilities/`);if(typeof p?.enabled!=='boolean'||![null,'MAKER','REVIEWER','APPROVER'].includes(p.stage)||(!p.enabled&&p.stage!==null))throw new Error('Review policy unavailable.');return p;}
+export async function reviewTargets(request,n=1,search=''){return page(await request(`${BASE}targets/?${new URLSearchParams({page:String(n),search})}`));}
+export async function reviewQueue(request,n=1){return page(await request(`${BASE}?page=${n}`));}
+export function reviewPayload(target,action,violation){if(!id(target?.review_id)||! /^[a-f0-9]{64}$/.test(target.fingerprint||'')||!ACTIONS.includes(action)||!target.allowed_actions?.includes(action))throw new Error('Choose a current eligible review and operation.');const p={review_id:target.review_id,expected_fingerprint:target.fingerprint};if(action===ACTIONS[1]){if(!VIOLATIONS.includes(violation))throw new Error('Choose a content-policy violation.');p.violation=violation;}return p;}
+export function submitReview(request,target,action,violation,note,otp,key){return request(BASE,{method:'POST',body:{action,payload:reviewPayload(target,action,violation),reason:note.trim()},actionOtp:otp,idempotencyKey:key});}
+export const reviewDecisions=(stage,status)=>stage==='REVIEWER'&&status==='PENDING_REVIEW'?['verify','reject']:stage==='APPROVER'&&status==='PENDING_APPROVAL'?['approve','reject']:[];
+export function decideReview(request,row,stage,decision,note,otp,key){if(!id(row?.id)||!reviewDecisions(stage,row.status).includes(decision))throw new Error('Decision not permitted.');return request(`${BASE}${row.id}/decision/`,{method:'POST',body:{decision,note:note.trim()},actionOtp:otp,idempotencyKey:key});}
+export function editReview(request,reviewId,form){const reviewer_name=String(form.reviewer_name||'').trim(),title=String(form.title||'').trim(),comment=String(form.comment||'').trim(),rating=Number(form.rating);if(!id(reviewId)||reviewer_name.length<2||reviewer_name.length>100||title.length<3||title.length>120||comment.length<10||comment.length>2000||!Number.isInteger(rating)||rating<1||rating>5)throw new Error('Enter a valid name, rating, title and review.');return request(`/api/storefront/account/reviews/${reviewId}/`,{method:'PATCH',body:{reviewer_name,rating,title,comment}});}

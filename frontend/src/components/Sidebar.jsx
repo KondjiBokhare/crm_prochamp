@@ -38,12 +38,15 @@ function Sidebar() {
         {siteSettings.brand?.logoImage ? <img className="crm-brand-image" src={siteSettings.brand.logoImage} alt="" /> : <span className="crm-brand-mark">{siteSettings.brand?.logoMark || "TG"}</span>}
         <div>
           <h2>{siteSettings.brand?.name || "Store"} CRM</h2>
-          <p>Customer workspace</p>
+          <p>Business workspace</p>
         </div>
       </div>
 
       <p className="crm-sidebar-section-label">WORKSPACE</p>
       <nav className="sidebar-nav">
+        {canUserAccessPage(user, "temporaryAdmin") && <NavLink to="/crm/temporary-admin">Temporary administration</NavLink>}
+        {canUserAccessPage(user, "accountRecovery") && <NavLink to="/crm/account-recovery">Account recovery</NavLink>}
+        {canUserAccessPage(user, "approvalCenter") && <NavLink to="/crm/approval-center">Approval Control Center</NavLink>}
         {visibleItems.map((item) => (
           <NavLink key={item.to} to={item.to} end={item.end}>
             {item.label}

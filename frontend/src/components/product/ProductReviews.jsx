@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useState } from "react";
+import { useMemo, useState } from "react";
+import { useApprovalResource } from "../../hooks/useApprovalResource";
+import { publicProductReviewData } from "../../services/publicProductReviews.js";
 import { RefreshCw, Star } from "lucide-react";
 import {
   storefrontReviewsApiEnabled,
@@ -23,53 +25,24 @@ function Stars({ rating = 0, size = 15 }) {
   );
 }
 
-function isPublicReview(review = {}) {
-  const status = String(review.status || review.moderationStatus || review.moderation_status || "").trim().toUpperCase();
-  return !status || ["APPROVED", "PUBLISHED", "PUBLIC"].includes(status);
+async function loadPublicReviews(productId) {
+  return publicProductReviewData(await getStorefrontProductReviews(productId));
 }
 
 function ProductReviews({ productId, rating = 0, totalReviews = 0 }) {
-  const [reviewData, setReviewData] = useState({
-    items: [],
-    summary: { rating: Number(rating) || 0, count: Number(totalReviews) || 0 },
-  });
-  const [loading, setLoading] = useState(storefrontReviewsApiEnabled);
-  const [loadError, setLoadError] = useState("");
-
-  const refreshReviews = useCallback(async () => {
-    if (!storefrontReviewsApiEnabled || !productId) {
-      setLoading(false);
-      return;
-    }
-    setLoading(true);
-    setLoadError("");
-    try {
-      const result = await getStorefrontProductReviews(productId);
-      const items = (Array.isArray(result?.items) ? result.items : []).filter(isPublicReview);
-      setReviewData({
-        items,
-        summary: {
-          rating: Number(result?.summary?.rating) || 0,
-          count: items.length,
-        },
-      });
-    } catch (error) {
-      setLoadError(error?.message || "Could not load product reviews.");
-    } finally {
-      setLoading(false);
-    }
-  }, [productId]);
-
-  useEffect(() => {
-    if (storefrontReviewsApiEnabled) refreshReviews();
-    else {
-      setReviewData({ items: DEMO_REVIEWS, summary: { rating: Number(rating) || 0, count: DEMO_REVIEWS.length } });
-      setLoading(false);
-    }
-  }, [refreshReviews, rating]);
+  const [reload, setReload] = useState(0);
+  const key = useMemo(() => ({
+    enabled: Boolean(storefrontReviewsApiEnabled && productId),
+    args: [productId], scope: [productId, rating, reload],
+  }), [productId, rating, reload]);
+  const { data: reviewData, error: loadError } = useApprovalResource(
+    loadPublicReviews, key, undefined, "Could not load product reviews."
+  );
+  const loading = key.enabled && !reviewData && !loadError;
+  const refreshReviews = () => setReload(value => value + 1);
 
   const visibleReviews = storefrontReviewsApiEnabled
-    ? reviewData.items.map((review) => ({
+    ? (reviewData?.items || []).map((review) => ({
         id: review.id,
         name: review.reviewerName || review.reviewer_name || review.name || "Customer",
         rating: Number(review.rating) || 0,
@@ -78,10 +51,10 @@ function ProductReviews({ productId, rating = 0, totalReviews = 0 }) {
         verifiedPurchase: Boolean(review.verifiedPurchase ?? review.verified_purchase),
       }))
     : DEMO_REVIEWS;
-  const displayedRating = storefrontReviewsApiEnabled && !loading
+  const displayedRating = storefrontReviewsApiEnabled && reviewData
     ? reviewData.summary.rating
     : (Number(rating) || 0);
-  const displayedCount = storefrontReviewsApiEnabled && !loading
+  const displayedCount = storefrontReviewsApiEnabled && reviewData
     ? reviewData.summary.count
     : (storefrontReviewsApiEnabled ? Number(totalReviews) || 0 : visibleReviews.length);
 

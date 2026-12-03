@@ -1,3 +1,4 @@
+import PromotionApprovalGate from "../../components/crm/PromotionApprovalWorkspace";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { CalendarDays, Eye, Image as ImageIcon, MousePointerClick, Pencil, Pause, Play, Plus, RefreshCw } from "lucide-react";
 import { crmBannersMode, createBanner, getBanners, setBannerStatus, updateBanner } from "../../services/crmService";
@@ -98,9 +99,9 @@ function BannerManagement() {
     } finally {
       setLoading(false);
     }
-  }, [search, placement, status, reloadKey, authenticatedRequest]);
+  }, [search, placement, status, authenticatedRequest]);
 
-  useEffect(() => { refresh(); }, [refresh]);
+  useEffect(() => { refresh(); }, [refresh, reloadKey]);
 
   const totals = useMemo(() => {
     const active = banners.filter((item) => effectiveStatus(item) === "Active").length;
@@ -261,4 +262,4 @@ function BannerManagement() {
   );
 }
 
-export default BannerManagement;
+export default function SecureBannerManagement() { return <PromotionApprovalGate module="banners" apiMode={crmBannersMode === "api"} Legacy={BannerManagement}/>; }

@@ -1,8 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Download, Eye, RefreshCw, Search, StickyNote, Truck } from "lucide-react";
+import { ClipboardCheck, Download, Eye, ListOrdered, RefreshCw, Search, StickyNote, Truck } from "lucide-react";
 import { useAuth } from "../../context/AuthContext";
-import { crmDataMode, crmOrdersMode, getOrderManagementOrders, getSupportedOrderTransitions, updateOrderFulfillmentStatus, updateOrderPaymentStatus, addOrderInternalNote } from "../../services/crmService";
+import { crmDataMode, crmOrdersMode, getOrderManagementOrders, getManagedOrderById, getSupportedOrderTransitions, updateOrderFulfillmentStatus, updateOrderPaymentStatus, addOrderInternalNote } from "../../services/crmService";
 import { EmptyState, MetricCard, Modal, PageHeader, StatusBadge } from "../../components/crm/CrmUI";
+
+import OrderFulfillmentWorkspace from "../../components/crm/OrderFulfillmentWorkspace";
+import {readFulfillmentPolicy} from "../../services/orderFulfillmentApproval";
+import "../../styles/order-management.css";
 
 const money = (amount) => new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 }).format(Number(amount) || 0);
 const dateLabel = (value) => {
@@ -25,7 +29,7 @@ function OrderDetails({ order, onClose, canManage, canSupport, authenticatedRequ
   const [saving, setSaving] = useState(false);
   const [activeAction, setActiveAction] = useState("");
   const isApiOrder = order.source === "django-api";
-  const allowedNext = isApiOrder ? (getSupportedOrderTransitions(order.fulfillmentStatus) || []) : (FULFILLMENT_NEXT[order.fulfillmentStatus] || []);
+  const allowedNext = order.storefrontManaged ? [] : isApiOrder ? (getSupportedOrderTransitions(order.fulfillmentStatus) || []) : (FULFILLMENT_NEXT[order.fulfillmentStatus] || []);
   const canRequestReturn = !isApiOrder && canSupport && !canManage && order.fulfillmentStatus === "Delivered";
   useEffect(() => {
     setNextFulfillment(order.fulfillmentStatus);
@@ -40,11 +44,11 @@ function OrderDetails({ order, onClose, canManage, canSupport, authenticatedRequ
   }
   const address = order.address;
 
-  return <Modal title={`Order ${order.id}`} description={isApiOrder ? `Placed ${dateLabel(order.date)} · live Django record · line-item details are not in the current backend model` : `Placed ${dateLabel(order.date)} · ${order.itemCount} item(s)`} onClose={onClose} width="820px">
+  return <Modal title={`Order ${order.id}`} description={isApiOrder ? `Placed ${dateLabel(order.date)} · live Django order record` : `Placed ${dateLabel(order.date)} · ${order.itemCount} item(s)`} onClose={onClose} width="820px">
     <div className="crm-order-detail">
       <div className="crm-order-detail-grid">
         <section className="crm-order-info-box"><h3>Customer</h3><strong>{order.customerName}</strong>{order.customerEmail && <span>{order.customerEmail}</span>}{order.customerPhone && <span>{order.customerPhone}</span>}{order.customerId && <small>Customer ID: {order.customerId}</small>}</section>
-        <section className="crm-order-info-box"><h3>Delivery address</h3>{address ? <><strong>{address.name || order.customerName}</strong><span>{[address.line, address.city].filter(Boolean).join(", ") || "Address details not supplied"}</span>{address.phone && <span>{address.phone}</span>}{address.type && <small>{address.type}</small>}</> : <span>{isApiOrder ? "The current Django Order API does not return delivery-address fields." : "Address details are not available for this seeded summary order."}</span>}</section>
+        <section className="crm-order-info-box"><h3>Delivery address</h3>{address ? <><strong>{address.name || order.customerName}</strong><span>{[address.line, address.line2, address.city, address.state, address.postal_code, address.country].filter(Boolean).join(", ") || "Address details not supplied"}</span>{address.phone && <span>{address.phone}</span>}{address.type && <small>{address.type}</small>}</> : <span>{isApiOrder ? "The current Django Order API does not return delivery-address fields." : "Address details are not available for this seeded summary order."}</span>}</section>
       </div>
       <section className="crm-order-detail-section">
         <div className="crm-order-section-title"><h3>Order items</h3><span>{order.itemCount == null ? "Not supplied by API" : `${order.itemCount} unit(s)`}</span></div>
@@ -56,12 +60,13 @@ function OrderDetails({ order, onClose, canManage, canSupport, authenticatedRequ
       </section>
       <div className="crm-order-status-grid">
         <section className="crm-order-detail-section"><h3>{isApiOrder ? "Order status" : "Fulfillment"}</h3><StatusBadge status={order.fulfillmentStatus}/>
+          {order.storefrontManaged && <p className="crm-order-muted">Storefront orders use independent fulfillment approval. Direct changes, shipment and cancellation remain restricted.</p>}
           {canManage && allowedNext.length > 0 && <><label className="crm-form-field crm-order-control-label"><span>Move order to</span><select value={nextFulfillment} onChange={(event) => setNextFulfillment(event.target.value)}><option value={order.fulfillmentStatus}>{order.fulfillmentStatus} (current)</option>{allowedNext.map((status) => <option key={status}>{status}</option>)}</select></label>
             <button type="button" className="crm-button crm-button-primary" disabled={saving || nextFulfillment === order.fulfillmentStatus} onClick={() => runAction("fulfillment", () => updateOrderFulfillmentStatus(order.orderNumber || order.id, nextFulfillment, "CRM staff", authenticatedRequest), `${isApiOrder ? "Order status" : "Fulfillment"} updated to ${nextFulfillment}.`)}>{activeAction === "fulfillment" ? "Saving…" : isApiOrder ? "Update order status" : "Update fulfillment"}</button></>}
           {canRequestReturn && <button type="button" className="crm-button crm-button-secondary crm-order-return-button" disabled={saving} onClick={() => runAction("return", () => updateOrderFulfillmentStatus(order.id, "Return Requested", "Support staff"), "Return request recorded in demo data.")}>Request return</button>}
         </section>
-        <section className="crm-order-detail-section"><h3>Payment</h3><StatusBadge status={order.paymentStatus}/>
-          {isApiOrder ? <p className="crm-order-muted">The current Django Order model does not store payment status separately. Payment edits are disabled to avoid showing an update that was not persisted.</p> : canManage && <><label className="crm-form-field crm-order-control-label"><span>Payment status</span><select value={nextPayment} onChange={(event) => setNextPayment(event.target.value)}>{PAYMENT_STATUSES.map((status) => <option key={status}>{status}</option>)}</select></label>
+        <section className="crm-order-detail-section"><h3>Payment</h3><StatusBadge status={order.paymentStatus}/>{order.refundState&&<p className="crm-order-muted">Refund: {order.refundState} (gateway processing is separate from approval).</p>}
+          {isApiOrder ? <p className="crm-order-muted">Payment changes are server-controlled. Verify the recorded payment evidence in the fulfillment workspace.</p> : canManage && <><label className="crm-form-field crm-order-control-label"><span>Payment status</span><select value={nextPayment} onChange={(event) => setNextPayment(event.target.value)}>{PAYMENT_STATUSES.map((status) => <option key={status}>{status}</option>)}</select></label>
             <button type="button" className="crm-button crm-button-secondary" disabled={saving || nextPayment === order.paymentStatus} onClick={() => runAction("payment", () => updateOrderPaymentStatus(order.id, nextPayment, "CRM staff", authenticatedRequest), `Payment status updated to ${nextPayment}.`)}>{activeAction === "payment" ? "Saving…" : "Update payment"}</button></>}
         </section>
       </div>
@@ -94,6 +99,12 @@ function Orders() {
   const canManage = ["ADMIN", "SALES"].includes(String(user?.role || "").toUpperCase());
   const canSupport = ["ADMIN", "SALES", "SUPPORT"].includes(String(user?.role || "").toUpperCase());
   const isApiOrdersMode = crmOrdersMode === "api";
+  const [fulfillmentPolicy,setFulfillmentPolicy]=useState(null);
+  const [policyReload,setPolicyReload]=useState(0);
+  const [orderView, setOrderView] = useState("approvals");
+  const hasApprovalWorkspace = isApiOrdersMode && fulfillmentPolicy?.enabled && Boolean(fulfillmentPolicy.stage);
+  const showApprovals = hasApprovalWorkspace && orderView === "approvals";
+  useEffect(()=>{if(!isApiOrdersMode)return;let live=true;setFulfillmentPolicy(null);readFulfillmentPolicy(authenticatedRequest).then(p=>{if(live)setFulfillmentPolicy(p);}).catch(()=>{if(live)setFulfillmentPolicy(null);});return()=>{live=false;};},[isApiOrdersMode,authenticatedRequest,policyReload]);
   const availableStatusFilters = isApiOrdersMode
     ? ["All", "Pending", "Confirmed", "Processing", "Shipped", "Delivered", "Cancelled", "Refunded"]
     : FULFILLMENT_FILTERS;
@@ -138,15 +149,22 @@ function Orders() {
     const link = document.createElement("a"); link.href = url; link.download = "crm-orders.csv"; link.click(); URL.revokeObjectURL(url);
   }
 
-  return <div className="crm-page">
-    <PageHeader title="Order Management" description={isApiOrdersMode ? "Live Django orders. The supplied backend supports a single order status and total amount; payment, line items, shipping address, notes and returns are not modelled yet." : "Review customer orders, update fulfillment and payment statuses, and record internal operational notes."} action={<button type="button" className="crm-button crm-button-secondary" onClick={exportCsv} disabled={!visibleOrders.length}><Download size={15}/> Export CSV</button>}/>
-    {isApiOrdersMode ? <div className="crm-demo-notice">Live API mode · supported order-status changes are saved to Django. Payment updates, line-item details, delivery addresses, internal notes, refunds and return handling are not available from the current backend schema.</div> : crmDataMode === "mock" && <div className="crm-demo-notice">Demo mode · seeded CRM order summaries and checkout orders from this browser are combined here. Status changes and notes stay local; no real payment, shipping or notification is triggered.</div>}
+  return <div className="crm-page crm-orders-page">
+    <PageHeader title="Order Management" description={isApiOrdersMode ? "Manage fulfillment, cancellations and test refunds." : "Manage customer orders and fulfillment."} action={!showApprovals && <button type="button" className="crm-button crm-button-secondary" onClick={exportCsv} disabled={!visibleOrders.length}><Download size={15}/> Export CSV</button>}/>
+    {!isApiOrdersMode && crmDataMode === "mock" && <div className="crm-demo-notice">Demo mode · changes stay local.</div>}
     {notice && <div className="crm-success-banner" role="status">{notice}</div>}{error && <div className="crm-error-banner" role="alert">{error}</div>}
+    {isApiOrdersMode && <div className="crm-orders-navigation" role="group" aria-label="Order management views">
+      <button type="button" aria-pressed={!showApprovals} onClick={() => setOrderView("orders")}><ListOrdered size={16}/> All orders</button>
+      {hasApprovalWorkspace && <button type="button" aria-pressed={showApprovals} onClick={() => setOrderView("approvals")}><ClipboardCheck size={16}/> Order approvals <span className="crm-orders-role">{fulfillmentPolicy.stage.toLowerCase()}</span></button>}
+      {!hasApprovalWorkspace && <span className="crm-orders-readonly">{fulfillmentPolicy ? "Read-only fulfillment" : "Approval access unavailable or loading"}</span>}
+    </div>}
+    {hasApprovalWorkspace && <div className="crm-orders-view" hidden={!showApprovals}><OrderFulfillmentWorkspace key={fulfillmentPolicy.stage} stage={fulfillmentPolicy.stage} refundEnabled={fulfillmentPolicy.refund_enabled===true} request={authenticatedRequest} onApplied={()=>setReloadKey(v=>v+1)} onPolicyRefresh={()=>setPolicyReload(v=>v+1)} onInspect={async number=>{try{const order=await getManagedOrderById(number,authenticatedRequest);if(!order)throw new Error("Order unavailable.");setOrders(old=>[...old.filter(o=>o.id!==order.id),order]);setSelectedOrderId(order.id);}catch(e){setError(e.message||"Could not inspect order.");}}}/></div>}
+    <div className="crm-orders-view" hidden={showApprovals}>
     <div className="crm-metrics-grid">
       <MetricCard label="Total orders" value={metrics.all.toLocaleString("en-IN")} note={isApiOrdersMode ? "Records from Django organization" : "Seeded and browser demo orders"} tone="blue"/>
       <MetricCard label="Needs action" value={metrics.needsAction.toLocaleString("en-IN")} note="Pending, confirmed, processing or return requested" tone="orange"/>
-      <MetricCard label="Paid order value" value={isApiOrdersMode ? "Not tracked" : money(metrics.paidRevenue)} note={isApiOrdersMode ? "No separate payment field in backend" : "Orders marked Paid in demo data"} tone="green"/>
-      <MetricCard label="Returns" value={isApiOrdersMode ? "Not tracked" : metrics.returns.toLocaleString("en-IN")} note={isApiOrdersMode ? "Returns are not modelled yet" : "Return requests and completed returns"} tone="purple"/>
+      <MetricCard label={isApiOrdersMode ? "Confirmed" : "Paid order value"} value={isApiOrdersMode ? orders.filter(order => order.fulfillmentStatus === "Confirmed").length.toLocaleString("en-IN") : money(metrics.paidRevenue)} note={isApiOrdersMode ? "Awaiting fulfillment" : "Orders marked Paid in demo data"} tone="green"/>
+      <MetricCard label={isApiOrdersMode ? "Processing" : "Returns"} value={isApiOrdersMode ? orders.filter(order => order.fulfillmentStatus === "Processing").length.toLocaleString("en-IN") : metrics.returns.toLocaleString("en-IN")} note={isApiOrdersMode ? "In processing status" : "Return requests and completed returns"} tone="purple"/>
     </div>
     <section className="crm-card">
       <div className="crm-toolbar crm-orders-toolbar">
@@ -159,11 +177,12 @@ function Orders() {
         <span className="crm-result-count">{visibleOrders.length} of {orders.length} orders</span>
       </div>
       {loading ? <div className="crm-loading">Loading orders…</div> : visibleOrders.length === 0 ? <EmptyState title="No orders found" message="Try another order ID, customer name, status or date range."/> : <div className="crm-table-wrap"><table className="crm-table crm-orders-table">
-        <thead><tr><th>Order</th><th>Customer</th><th>Date</th><th>Items</th><th>Total</th><th>{isApiOrdersMode ? "Payment (N/A)" : "Payment"}</th><th>{isApiOrdersMode ? "Order status" : "Fulfillment"}</th><th>Details</th></tr></thead>
-        <tbody>{visibleOrders.map((order) => <tr key={order.id}><td><strong className="crm-strong-cell">{order.id}</strong>{order.demoOnly && <small className="crm-cell-subtext">Browser demo</small>}</td><td><div className="crm-order-customer-cell"><strong>{order.customerName}</strong><small>{order.customerEmail || order.customerPhone || "Customer details unavailable"}</small></div></td><td>{dateLabel(order.date)}</td><td>{order.itemCount == null ? (isApiOrdersMode ? "Not supplied" : 0) : order.itemCount}</td><td className="crm-strong-cell">{money(order.total)}</td><td><StatusBadge status={order.paymentStatus}/></td><td><StatusBadge status={order.fulfillmentStatus}/></td><td><button type="button" className="crm-button crm-button-small crm-button-secondary" onClick={() => { setSelectedOrderId(order.id); setError(""); setNotice(""); }}><Eye size={13}/> View</button></td></tr>)}</tbody>
+        <thead><tr><th>Order</th><th>Customer</th><th>Date</th><th>Items</th><th>Total</th><th>{"Payment"}</th><th>{isApiOrdersMode ? "Order status" : "Fulfillment"}</th><th>Details</th></tr></thead>
+        <tbody>{visibleOrders.map((order) => <tr key={order.id}><td><strong className="crm-strong-cell">{order.id}</strong>{order.demoOnly && <small className="crm-cell-subtext">Browser demo</small>}</td><td><div className="crm-order-customer-cell"><strong>{order.customerName}</strong><small>{order.customerEmail || order.customerPhone || "Customer details unavailable"}</small></div></td><td>{dateLabel(order.date)}</td><td>{order.itemCount == null ? (isApiOrdersMode ? "Not supplied" : 0) : order.itemCount}</td><td className="crm-strong-cell">{money(order.total)}</td><td><StatusBadge status={order.paymentStatus}/>{order.refundState&&<p className="crm-order-muted">Refund: {order.refundState} (gateway processing is separate from approval).</p>}</td><td><StatusBadge status={order.fulfillmentStatus}/></td><td><button type="button" className="crm-button crm-button-small crm-button-secondary" onClick={() => { setSelectedOrderId(order.id); setError(""); setNotice(""); }}><Eye size={13}/> View</button></td></tr>)}</tbody>
       </table></div>}
     </section>
     <p className="crm-footnote"><Truck size={13} inline/> {isApiOrdersMode ? "Order-status changes are saved to Django. No courier booking, payment capture, refund, note persistence or customer notification is triggered by this frontend." : "Order status changes here are a mock workflow. No courier booking, payment capture, refund or customer notification is triggered."}</p>
+    </div>
     {selectedOrder && <OrderDetails key={`${selectedOrder.id}-${selectedOrder.fulfillmentStatus}-${selectedOrder.paymentStatus}`} order={selectedOrder} onClose={() => setSelectedOrderId("")} canManage={canManage} canSupport={canSupport} authenticatedRequest={authenticatedRequest} onRefresh={refreshSelected} onError={setError} onNotice={setNotice}/>}
   </div>;
 }

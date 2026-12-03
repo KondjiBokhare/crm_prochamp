@@ -1,11 +1,15 @@
+import { sameSession } from "../services/sessionScope.js";
+import { isTransientSessionError } from "../services/rateLimitError.js";
 import {
   createContext,
   useContext,
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
+import RecoveryCodesDialog from "../components/auth/RecoveryCodesDialog";
 import { DEMO_USERS } from "../auth/demoUsers";
 import { normalizeRoleName } from "../auth/roles";
 import {
@@ -19,6 +23,7 @@ import {
   getDjangoCurrentUser,
   isApiAuthEnabled,
   loginWithDjango,
+  verifyDjangoMfa,
   normaliseBackendUser,
   refreshDjangoToken,
   safelyReadSessionStorage,
@@ -78,7 +83,7 @@ function readInitialUser() {
 }
 
 function saveApiTokens(tokens) {
-  if (!tokens?.access || !tokens?.refresh) {
+  if (!tokens?.access || !tokens?.refresh || !sameSession(tokens.access, tokens.refresh)) {
     throw new Error("The authentication API did not return a complete token pair.");
   }
   safelyWriteSessionStorage(API_ACCESS_TOKEN_KEY, tokens.access);
@@ -86,6 +91,7 @@ function saveApiTokens(tokens) {
 }
 
 export function AuthProvider({ children }) {
+  const authGeneration = useRef(0);
   const [user, setUser] = useState(readInitialUser);
   const [accessToken, setAccessToken] = useState(() =>
     isApiAuthEnabled ? safelyReadSessionStorage(API_ACCESS_TOKEN_KEY) : null
@@ -94,6 +100,7 @@ export function AuthProvider({ children }) {
     Boolean(isApiAuthEnabled && (safelyReadSessionStorage(API_ACCESS_TOKEN_KEY) || safelyReadSessionStorage(API_REFRESH_TOKEN_KEY)))
   );
   const [authError, setAuthError] = useState("");
+  const [recoveryNotice, setRecoveryNotice] = useState(null);
   useEffect(() => {
   if (import.meta.env.PROD || isApiAuthEnabled) {
     clearLegacyAuthStorage();
@@ -117,10 +124,12 @@ export function AuthProvider({ children }) {
     }
 
     let cancelled = false;
+    const generation = authGeneration.current;
     const restoreSession = async () => {
       try {
         let access = storedAccess;
         let rawUser = null;
+        if (storedAccess && storedRefresh && !sameSession(storedAccess, storedRefresh)) throw new Error("Stored session is inconsistent.");
 
         if (access) {
           try {
@@ -135,30 +144,27 @@ export function AuthProvider({ children }) {
           if (!storedRefresh) throw new Error("Your session expired. Please sign in again.");
           const refreshed = await refreshDjangoToken(storedRefresh);
           access = refreshed?.access;
-          const newRefresh = refreshed?.refresh || storedRefresh;
-          if (!access) throw new Error("The refresh endpoint did not return an access token.");
-          safelyWriteSessionStorage(API_ACCESS_TOKEN_KEY, access);
-          safelyWriteSessionStorage(API_REFRESH_TOKEN_KEY, newRefresh);
+          if (!access || !sameSession(storedRefresh, access)) throw new Error("Invalid refresh response.");
           rawUser = await getDjangoCurrentUser(access);
         }
 
         const normalised = normaliseBackendUser(rawUser);
-        if (!cancelled) {
+        if (!cancelled && authGeneration.current === generation && safelyReadSessionStorage(API_ACCESS_TOKEN_KEY) === access) {
           setAccessToken(access);
           setUser(normalised);
           setAuthError("");
         }
       } catch (error) {
-        if (!cancelled) {
+        if (!cancelled && authGeneration.current === generation) {
           setAccessToken(null);
           setUser(null);
-          setAuthError(error.status === 0
-            ? "Could not reconnect to Django to restore your session. Please sign in again when the backend is available."
+          setAuthError(isTransientSessionError(error)
+            ? `${error.message || "Session verification is temporarily unavailable."} Reload when the service is available.`
             : "Your session could not be restored. Please sign in again.");
         }
-        clearApiTokens();
+        if (!cancelled && authGeneration.current === generation && !isTransientSessionError(error) && (sameSession(storedRefresh, safelyReadSessionStorage(API_REFRESH_TOKEN_KEY)) || safelyReadSessionStorage(API_ACCESS_TOKEN_KEY) === storedAccess)) clearApiTokens();
       } finally {
-        if (!cancelled) setIsInitializing(false);
+        if (!cancelled && authGeneration.current === generation) setIsInitializing(false);
       }
     };
 
@@ -175,6 +181,7 @@ export function AuthProvider({ children }) {
   );
 }
 
+    authGeneration.current += 1;
     clearApiTokens();
     setAccessToken(null);
     const nextUser = { ...userData, role, isAuthenticated: true };
@@ -188,17 +195,28 @@ export function AuthProvider({ children }) {
     return nextUser;
   }, []);
 
-  const loginWithBackend = useCallback(async (email, password) => {
+  const loginWithBackend = useCallback(async (email, password, verification = null, lockedRecovery = false) => {
     if (!isApiAuthEnabled) {
       throw new Error("Real Django authentication is disabled. Set VITE_AUTH_MODE=api and restart Vite.");
     }
+    const generation = ++authGeneration.current;
+    setIsInitializing(false);
+    clearApiTokens();
+    setAccessToken(null);
+    setUser(null);
     setAuthError("");
-    const tokens = await loginWithDjango(email, password);
-    saveApiTokens(tokens);
+    setRecoveryNotice(null);
+    const tokens = verification
+      ? await verifyDjangoMfa(verification.challenge, verification.code, verification)
+      : await loginWithDjango(email, password, lockedRecovery);
+    if (authGeneration.current !== generation) throw new Error("Sign-in changed.");
+    if (tokens.mfa_required) return tokens;
 
     try {
       const rawUser = await getDjangoCurrentUser(tokens.access);
-     const normalised = normaliseBackendUser(rawUser);
+      const normalised = normaliseBackendUser(rawUser);
+      if (authGeneration.current !== generation) throw new Error("Sign-in changed.");
+      saveApiTokens(tokens);
 
 // Shared login supports both customers and CRM staff.
 // The login page redirects users according to their role.
@@ -209,12 +227,12 @@ try {
 }
       setAccessToken(tokens.access);
       setUser(normalised);
+      if (Array.isArray(tokens.recovery_codes)) setRecoveryNotice({ codes: tokens.recovery_codes });
+      else if (tokens.recovery_used) setRecoveryNotice({ remaining: tokens.recovery_remaining });
       setAuthError("");
       return normalised;
     } catch (error) {
-      clearApiTokens();
-      setAccessToken(null);
-      setUser(null);
+      if (authGeneration.current === generation) { clearApiTokens(); setAccessToken(null); setUser(null); }
       throw error;
     }
   }, []);
@@ -223,24 +241,29 @@ try {
     if (!isApiAuthEnabled || !isStorefrontAuthEnabled) {
       throw new Error("Storefront API login is disabled. Set VITE_STOREFRONT_AUTH_MODE=api and VITE_AUTH_MODE=api, then restart Vite.");
     }
+    const generation = ++authGeneration.current;
+    setIsInitializing(false);
+    clearApiTokens();
+    setAccessToken(null);
+    setUser(null);
     setAuthError("");
     const tokens = await loginWithDjango(email, password);
-    saveApiTokens(tokens);
+    if (tokens.mfa_required) throw new Error("Use the shared sign-in page to complete verification.");
     try {
       const rawUser = await getDjangoCurrentUser(tokens.access);
       const normalised = normaliseBackendUser(rawUser);
       if (normalised.role !== "CUSTOMER") {
         throw new Error("This account is for CRM staff. Please use the CRM sign-in page.");
       }
+      if (authGeneration.current !== generation) throw new Error("Sign-in changed.");
+      saveApiTokens(tokens);
       try { localStorage.removeItem(DEMO_SESSION_KEY); } catch { /* ignore */ }
       setAccessToken(tokens.access);
       setUser(normalised);
       setAuthError("");
       return normalised;
     } catch (error) {
-      clearApiTokens();
-      setAccessToken(null);
-      setUser(null);
+      if (authGeneration.current === generation) { clearApiTokens(); setAccessToken(null); setUser(null); }
       throw error;
     }
   }, []);
@@ -269,18 +292,31 @@ try {
     if (!token) return user;
     const rawUser = await getDjangoCurrentUser(token);
     const normalised = normaliseBackendUser(rawUser);
+    if (!sameSession(token, safelyReadSessionStorage(API_ACCESS_TOKEN_KEY))) throw new Error("Session changed.");
     setUser(normalised);
     return normalised;
   }, [accessToken, user]);
 
   const logout = useCallback(() => {
-  setUser(null);
-  setAccessToken(null);
-  setAuthError("");
-
-  clearApiTokens();
-  clearLegacyAuthStorage();
-}, []);
+    const generation = ++authGeneration.current;
+    setIsInitializing(false);
+    setRecoveryNotice(null);
+    const refresh = safelyReadSessionStorage(API_REFRESH_TOKEN_KEY);
+    setUser(null);
+    setAccessToken(null);
+    setAuthError("");
+    clearApiTokens();
+    clearLegacyAuthStorage();
+    // Revoke the server session, not just the browser's token copies.
+    if (refresh && isApiAuthEnabled) {
+      return authJsonRequest("/api/auth/logout/", {
+        method: "POST", body: { refresh },
+      }).catch(() => {
+        if (authGeneration.current === generation) setAuthError("Signed out locally, but server revocation could not be confirmed.");
+      });
+    }
+    return Promise.resolve();
+  }, []);
 
   const hasRole = useCallback((allowedRoles) => {
     if (!user?.role) return false;
@@ -291,84 +327,50 @@ try {
       .includes(currentRole);
   }, [user]);
 
-  const authenticatedRequest = useCallback(async (path, options = {}) => {
+  const protectedRequest = useCallback(async (request, path, options = {}) => {
     if (!isApiAuthEnabled) throw new Error("Authenticated API requests require VITE_AUTH_MODE=api.");
-
-    let token = accessToken || safelyReadSessionStorage(API_ACCESS_TOKEN_KEY);
-    if (!token) throw new Error("Please sign in before requesting this protected API.");
-
-    const requestOnce = (currentToken) => authJsonRequest(path, { ...options, accessToken: currentToken });
+    const generation = authGeneration.current;
+    const expected = accessToken;
+    const current = () => safelyReadSessionStorage(API_ACCESS_TOKEN_KEY);
+    const assertCurrent = () => {
+      if (generation !== authGeneration.current || !sameSession(expected, current())) throw new Error("Session changed. Sign in again.");
+    };
+    assertCurrent();
+    let token = current();
+    const requestOnce = async value => {
+      assertCurrent();
+      const result = await request(path, { ...options, accessToken: value });
+      assertCurrent();
+      return result;
+    };
     try {
       return await requestOnce(token);
     } catch (error) {
       if (error.status !== 401) throw error;
+      assertCurrent();
+      // Another request may already have rotated the pair while this one ran.
+      if (current() !== token) return requestOnce(current());
       const refresh = safelyReadSessionStorage(API_REFRESH_TOKEN_KEY);
-      if (!refresh) {
+      if (!sameSession(expected, refresh)) {
         logout();
-        throw new Error(
-          "Your session expired. Please sign in again.",
-          { cause: error }
-        );
-      }
-
-      try {
-        const refreshed = await refreshDjangoToken(refresh);
-        if (!refreshed?.access) {
-          throw new Error(
-            "The refresh endpoint did not return an access token.",
-            { cause: error }
-          );
-        }
-        token = refreshed.access;
-        safelyWriteSessionStorage(API_ACCESS_TOKEN_KEY, token);
-        safelyWriteSessionStorage(API_REFRESH_TOKEN_KEY, refreshed.refresh || refresh);
-        setAccessToken(token);
-        const result = await requestOnce(token);
-        return result;
-      } catch (refreshError) {
-        logout();
-        throw refreshError;
-      }
-    }
-  }, [accessToken, logout]);
-
-  const authenticatedBlobRequest = useCallback(async (path, options = {}) => {
-    if (!isApiAuthEnabled) throw new Error("Protected image requests require VITE_AUTH_MODE=api.");
-    let token = accessToken || safelyReadSessionStorage(API_ACCESS_TOKEN_KEY);
-    if (!token) throw new Error("Please sign in before requesting this protected image.");
-    try {
-      return await authBlobRequest(path, { ...options, accessToken: token });
-    } catch (error) {
-      if (error.status !== 401) throw error;
-      const refresh = safelyReadSessionStorage(API_REFRESH_TOKEN_KEY);
-      if (!refresh) {
-        logout();
-        throw new Error(
-            "Your session expired. Please sign in again.",
-            { cause: error }
-          );
+        throw new Error("Your session expired. Please sign in again.", { cause: error });
       }
       try {
         const refreshed = await refreshDjangoToken(refresh);
-        if (!refreshed?.access) {
-          if (!refreshed?.access) {
-              throw new Error(
-                "The refresh endpoint did not return an access token.",
-                { cause: error }
-              );
-            }
-        }
-        token = refreshed.access;
-        safelyWriteSessionStorage(API_ACCESS_TOKEN_KEY, token);
-        safelyWriteSessionStorage(API_REFRESH_TOKEN_KEY, refreshed.refresh || refresh);
+        assertCurrent();
+        token = current();
+        if (!sameSession(refreshed.access, token)) throw new Error("Session changed during refresh.", { cause: error });
         setAccessToken(token);
-        return await authBlobRequest(path, { ...options, accessToken: token });
       } catch (refreshError) {
-        logout();
+        if (!isTransientSessionError(refreshError) && generation === authGeneration.current && safelyReadSessionStorage(API_REFRESH_TOKEN_KEY) === refresh) logout();
         throw refreshError;
       }
+      return requestOnce(token);
     }
   }, [accessToken, logout]);
+
+  const authenticatedRequest = useCallback((path, options) => protectedRequest(authJsonRequest, path, options), [protectedRequest]);
+  const authenticatedBlobRequest = useCallback((path, options) => protectedRequest(authBlobRequest, path, options), [protectedRequest]);
 
   const value = useMemo(
     () => ({
@@ -390,10 +392,10 @@ try {
       isApiAuthEnabled,
       isStorefrontAuthEnabled,
     }),
-    [user, login, loginWithBackend, loginWithCustomerBackend, registerCustomerWithBackend, refreshCurrentUser, logout, hasRole, isInitializing, authError, accessToken, authenticatedRequest, authenticatedBlobRequest, isStorefrontAuthEnabled],
+    [user, login, loginWithBackend, loginWithCustomerBackend, registerCustomerWithBackend, refreshCurrentUser, logout, hasRole, isInitializing, authError, accessToken, authenticatedRequest, authenticatedBlobRequest],
   );
 
-  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+  return <AuthContext.Provider value={value}>{children}{user && recoveryNotice && <RecoveryCodesDialog notice={recoveryNotice} onClose={() => setRecoveryNotice(null)} />}</AuthContext.Provider>;
 }
 
 export function useAuth() {

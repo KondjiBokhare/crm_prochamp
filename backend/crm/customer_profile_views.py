@@ -71,9 +71,6 @@ def _record_profile_audit(request, action, entity_type, entity_id, description):
         return
     organization = getattr(user, "organization", None)
     if organization is None:
-        linked = Customer.objects.filter(email__iexact=getattr(user, "email", "")).select_related("organization").first()
-        organization = linked.organization if linked else None
-    if organization is None:
         from .storefront_utils import get_storefront_organization
         organization = get_storefront_organization()
     if organization is None:
@@ -242,7 +239,9 @@ class CustomerProfileOverviewView(APIView):
             audits_q |= Q(entity_type__iexact="Order", entity_id__in=[str(item.pk) for item in raw_orders] + [str(item.order_number) for item in raw_orders])
         if tickets:
             audits_q |= Q(entity_type__iexact="SupportTicket", entity_id__in=[str(item.pk) for item in tickets] + [str(item.ticket_code) for item in tickets])
-        audits = list(AuditLog.objects.filter(organization=customer.organization).filter(audits_q).select_related("user").order_by("-created_at")[:150])
+        # Only the matched customer's own account events belong in this business timeline.
+        # Staff/system audit records are reserved for the organization-admin audit endpoint.
+        audits = list(AuditLog.objects.filter(organization=customer.organization, user=account).filter(audits_q).select_related("user").order_by("-created_at")[:150]) if account else []
 
         activity = []
         def add_activity(kind, title, description, when, reference=None):
@@ -313,7 +312,7 @@ class CustomerProfileOverviewView(APIView):
             add_activity("order-activity", f"Order activity · {event.order.order_number}", event.message, event.created_at, event.pk)
         for audit in audits:
             actor = getattr(audit.user, "email", None)
-            audit_description = f"{audit.description} · By {actor}" if actor and audit.description else (audit.description or (f"By {actor}" if actor else ""))
+            audit_description = f"{audit.safe_description} · By {actor}" if actor and audit.safe_description else (audit.safe_description or (f"By {actor}" if actor else ""))
             add_activity("audit", f"{audit.action.title()} · {audit.entity_type}", audit_description, audit.created_at, audit.pk)
 
         activity.sort(key=lambda row: row["date"] or "", reverse=True)

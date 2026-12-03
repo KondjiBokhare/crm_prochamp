@@ -1,0 +1,31 @@
+.crm-product-approval-fields { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 14px; }
+.crm-product-approval-fields > *, .crm-product-approval-evidence > * { min-width: 0; }
+.crm-product-approval .crm-form-field textarea { width: 100%; resize: vertical; }
+.crm-product-approval-evidence { display: grid; gap: 12px; }
+.crm-product-approval-evidence dl { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 10px; margin: 0; }
+.crm-product-approval-evidence dl > div, .crm-product-approval-detail { padding: 12px; border: 1px solid #dbe5f1; border-radius: 9px; background: #fff; color: #202c40; overflow-wrap: anywhere; }
+.crm-product-approval-evidence dt, .crm-product-approval-detail strong { font-size: 12px; font-weight: 700; color: #52637a; }
+.crm-product-approval-evidence dd { margin: 5px 0 0; font-size: 14px; font-weight: 600; }
+.crm-product-approval-detail p { margin: 6px 0 0; font-size: 13px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 900px) { .crm-product-approval-fields, .crm-product-approval-evidence dl { grid-template-columns: repeat(2,minmax(0,1fr)); } }
+@media (max-width: 560px) { .crm-product-approval-fields, .crm-product-approval-evidence dl { grid-template-columns: minmax(0,1fr); } }
+.crm-product-change-picker { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:end; gap:12px; }
+.crm-product-change-comparison { display:grid; gap:10px; }
+.crm-product-change-comparison > div { border:1px solid #dbe5f1; border-radius:9px; padding:12px; min-width:0; }
+.crm-product-change-comparison strong { text-transform:capitalize; font-size:13px; }
+.crm-product-change-pair { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; margin-top:8px; }
+.crm-product-change-pair > div { padding:10px; background:#f5f8fc; border-radius:6px; overflow-wrap:anywhere; min-width:0; }
+.crm-product-change-pair > div:last-child { background:#edf6ff; }
+.crm-product-change-pair p { white-space:pre-wrap; margin:6px 0 0; font-size:13px; }
+@media(max-width:560px) { .crm-product-change-picker,.crm-product-change-pair { grid-template-columns:minmax(0,1fr); } }
+
+.crm-bulk-upload,.crm-bulk-preview { display:grid; gap:12px; min-width:0; }
+.crm-bulk-summary { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; padding:12px; border:1px solid #dbe5f1; border-radius:9px; background:#f1f6ff; color:#202c40; }
+.crm-bulk-upload p { margin:0; font-size:13px; color:#52637a; }
+.crm-bulk-categories { display:flex; flex-wrap:wrap; gap:8px; padding:10px 0; }
+.crm-bulk-categories span { border:1px solid #dbe5f1; border-radius:6px; padding:5px 8px; font-size:12px; }
+.crm-bulk-row { border:1px solid #dbe5f1; border-radius:9px; background:#fff; color:#202c40; padding:10px 12px; min-width:0; }
+.crm-bulk-row summary { cursor:pointer; overflow-wrap:anywhere; }
+.crm-bulk-row summary span { margin-right:12px; font-size:13px; }
+.crm-bulk-row .crm-product-approval-evidence { margin-top:12px; }
+.crm-product-approval .crm-error-banner { white-space:pre-wrap; overflow-wrap:anywhere; }

@@ -1,5 +1,6 @@
 
 import { PAGE_PERMISSION_REGISTRY, ROLE_LABELS } from "../auth/roles.js";
+import { CENTER_PATH, canAccessApprovalCenter } from "./approvalCenter.js";
 
 export const PAGE_PERMISSION_LABELS = Object.fromEntries(
   Object.entries(PAGE_PERMISSION_REGISTRY).map(([key, page]) => [
@@ -13,12 +14,34 @@ export function defaultPermissionsForRole() {
 }
 
 
+// Recovery authority is provisioned independently, never through page grants.
+export const ACCOUNT_RECOVERY_PATH = "/crm/account-recovery";
+
+export function canAccessAccountRecovery(user) {
+  return Boolean(user && user.isAuthenticated === true && user.active === true &&
+    user.organizationId && !user.isSuperAdmin && (
+      (user.role === "ADMIN" && user.recoveryAuthority === "REVIEWER" &&
+        Array.isArray(user.permissions) && user.permissions.includes("userManagement")) ||
+      (user.role === "MANAGEMENT" && user.recoveryAuthority === "APPROVER")
+    ));
+}
+
+export const TEMPORARY_ADMIN_PATH = "/crm/temporary-admin";
+
+export function canAccessTemporaryAdmin(user) {
+  return Boolean(user?.isAuthenticated === true && user?.active === true && user?.role === "MANAGEMENT" &&
+    user?.organizationId && !user?.isSuperAdmin && Date.parse(user?.temporaryAdminExpiresAt) > Date.now());
+}
+
 export function canUserAccessPage(user, pageKey) {
+  if (pageKey === "approvalCenter") return canAccessApprovalCenter(user);
+  if (pageKey === "temporaryAdmin") return canAccessTemporaryAdmin(user);
+  if (pageKey === "accountRecovery") return canAccessAccountRecovery(user);
   if (
     !user ||
     user.isAuthenticated !== true ||
     user.active !== true ||
-    user.role === "CUSTOMER" ||
+    ["CUSTOMER", "PLATFORM_ADMIN"].includes(user.role) ||
     !PAGE_PERMISSION_REGISTRY[pageKey]
   ) {
     return false;
@@ -27,6 +50,10 @@ export function canUserAccessPage(user, pageKey) {
   const permissions = Array.isArray(user.permissions)
     ? user.permissions
     : [];
+
+  if (pageKey === "auditLogs") {
+    return user.role === "ADMIN" && Boolean(user.organizationId) && !user.isSuperAdmin;
+  }
 
   if (pageKey === "userManagement") {
     if (user.isSuperAdmin === true) return true;
@@ -37,6 +64,8 @@ export function canUserAccessPage(user, pageKey) {
       permissions.includes("userManagement")
     );
   }
+
+  if (user.role === "ADMIN" && user.isSuperAdmin !== true) return false;
 
   if (!user.organizationId) return false;
 
@@ -69,15 +98,25 @@ export function getPermittedCrmPath(user, requestedPath = "") {
     !user ||
     user.isAuthenticated !== true ||
     user.active !== true ||
-    user.role === "CUSTOMER"
+    ["CUSTOMER", "PLATFORM_ADMIN"].includes(user.role)
   ) {
     return "/unauthorized";
   }
 
   const requested = String(requestedPath || "");
-  const requestedPathOnly = requested.split(/[?#]/)[0].replace(/\/+$/, "") || "/crm";
+  // An absent return URL is not a request for the CRM index. Returning
+  // the original empty string sends React Router back to the storefront.
+  const requestedPathOnly = requested.split(/[?#]/)[0].replace(/\/+$/, "");
 
-  if (requestedPathOnly.startsWith("/crm")) {
+  if (requestedPathOnly === CENTER_PATH && canAccessApprovalCenter(user)) return requested;
+
+  if (requestedPathOnly === TEMPORARY_ADMIN_PATH && canAccessTemporaryAdmin(user)) return requested;
+
+  if (requestedPathOnly === ACCOUNT_RECOVERY_PATH && canAccessAccountRecovery(user)) {
+    return requested;
+  }
+
+  if (requestedPathOnly === "/crm" || requestedPathOnly.startsWith("/crm/")) {
     const matchingPage = Object.entries(PAGE_PERMISSION_REGISTRY).find(
       ([, page]) => routeMatches(page.route, requestedPathOnly)
     );
@@ -101,7 +140,8 @@ export function getPermittedCrmPath(user, requestedPath = "") {
       Boolean(page.sidebar) && canUserAccessPage(user, pageKey)
   );
 
-  return firstAllowedPage?.[1]?.route || "/unauthorized";
+  return (canAccessTemporaryAdmin(user) ? TEMPORARY_ADMIN_PATH : null) || firstAllowedPage?.[1]?.route ||
+    (canAccessAccountRecovery(user) ? ACCOUNT_RECOVERY_PATH : "/unauthorized");
 }
 
 export const canAccessPage = canUserAccessPage;

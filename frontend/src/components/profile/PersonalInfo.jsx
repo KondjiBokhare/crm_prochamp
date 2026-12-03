@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useState } from "react";
+import { useMemo, useState } from "react";
 import { useAuth } from "../../context/AuthContext";
+import { customerAccountScope } from "../../services/customerAccountScope.js";
+import { useApprovalResource } from "../../hooks/useApprovalResource.js";
 import { getCustomerProfile, isStorefrontAccountApiEnabled, updateCustomerProfile } from "../../services/storefrontAccountApiService";
 
 const EMPTY_PROFILE = {
@@ -8,40 +10,30 @@ const EMPTY_PROFILE = {
 };
 
 function PersonalInfo() {
-  const { user, authenticatedRequest, refreshCurrentUser } = useAuth();
-  const [profile, setProfile] = useState(() => ({
-    ...EMPTY_PROFILE,
-    first_name: String(user?.name || "").split(/\s+/)[0] || "",
-    last_name: String(user?.name || "").split(/\s+/).slice(1).join(" "),
-    email: user?.email || "",
-  }));
-  const [draft, setDraft] = useState(profile);
+  const auth = useAuth();
+  return <PersonalInfoContent key={customerAccountScope(auth.user)} user={auth.user} authenticatedRequest={auth.authenticatedRequest} refreshCurrentUser={auth.refreshCurrentUser} />;
+}
+
+function PersonalInfoContent({ user, authenticatedRequest, refreshCurrentUser }) {
+  const [draft, setDraft] = useState(EMPTY_PROFILE);
   const [editing, setEditing] = useState(false);
-  const [loading, setLoading] = useState(Boolean(isStorefrontAccountApiEnabled));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
-  const load = useCallback(async () => {
-    if (!isStorefrontAccountApiEnabled || user?.role !== "CUSTOMER") {
-      setLoading(false);
-      return;
-    }
-    setLoading(true);
-    try {
-      const result = await getCustomerProfile(authenticatedRequest);
-      const next = { ...EMPTY_PROFILE, ...(result || {}) };
-      setProfile(next);
-      setDraft(next);
-      setError("");
-    } catch (requestError) {
-      setError(requestError.message || "Could not load your profile.");
-    } finally {
-      setLoading(false);
-    }
-  }, [authenticatedRequest, user?.id, user?.role]);
-
-  useEffect(() => { load(); }, [load]);
+  const [reload, setReload] = useState(0);
+  const enabled = isStorefrontAccountApiEnabled && user?.role === "CUSTOMER";
+  const key = useMemo(() => ({ enabled, args: [authenticatedRequest], reload }), [enabled, authenticatedRequest, reload]);
+  const resource = useApprovalResource(getCustomerProfile, key, undefined, "Could not load your profile.");
+  const profile = {
+    ...EMPTY_PROFILE,
+    first_name: String(user?.name || "").split(/\s+/)[0] || "",
+    last_name: String(user?.name || "").split(/\s+/).slice(1).join(" "),
+    email: user?.email || "",
+    ...(resource.data || {}),
+  };
+  const loading = enabled && resource.data === null && !resource.error;
+  const displayedError = error || resource.error;
 
   const setField = (field, value) => setDraft((current) => ({ ...current, [field]: value }));
   async function save(event) {
@@ -61,8 +53,8 @@ function PersonalInfo() {
         whatsapp_updates: Boolean(draft.whatsapp_updates),
       }, authenticatedRequest);
       const next = { ...EMPTY_PROFILE, ...(result || {}) };
-      setProfile(next);
       setDraft(next);
+      setReload(value => value + 1);
       if (typeof refreshCurrentUser === "function") await refreshCurrentUser();
       setEditing(false);
       setNotice("Profile changes saved.");
@@ -77,13 +69,13 @@ function PersonalInfo() {
     <section className="profile-card">
       <div className="profile-card-header">
         <div><h2>Personal Information</h2><p>Your basic account information.</p></div>
-        {isStorefrontAccountApiEnabled && user?.role === "CUSTOMER" && !editing && (
+        {enabled && !loading && !resource.error && !editing && (
           <button type="button" className="outline-action-button" onClick={() => { setDraft(profile); setEditing(true); setNotice(""); }}>Edit</button>
         )}
       </div>
-      {error && <div className="crm-error-banner" role="alert">{error}</div>}
+      {displayedError && <div className="crm-error-banner" role="alert">{displayedError}</div>}
       {notice && <p role="status" className="support-success-notice">{notice}</p>}
-      {loading ? <p>Loading profile…</p> : editing ? (
+      {loading ? <p>Loading profile…</p> : resource.error ? <button type="button" className="crm-button crm-button-secondary" onClick={() => setReload(value => value + 1)}>Retry</button> : editing ? (
         <form onSubmit={save} className="profile-edit-form">
           <label>First name<input required maxLength={150} value={draft.first_name} onChange={(event) => setField("first_name", event.target.value)} /></label>
           <label>Last name<input maxLength={150} value={draft.last_name} onChange={(event) => setField("last_name", event.target.value)} /></label>

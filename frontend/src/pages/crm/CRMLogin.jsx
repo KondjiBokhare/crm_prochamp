@@ -27,6 +27,7 @@ import {
 
 import { ROLE_LABELS } from "../../auth/roles";
 import { isApiAuthEnabled } from "../../services/authApi";
+import MfaLoginForm from "../../components/auth/MfaLoginForm";
 import "../../styles/crm.css";
 
 function CRMLogin() {
@@ -58,6 +59,7 @@ function CRMLogin() {
 
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
+  const [mfa, setMfa] = useState(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   // Refresh demo accounts when local demo staff changes.
@@ -158,6 +160,11 @@ function CRMLogin() {
         authenticatedUser = login(demoUser);
       }
 
+      if (authenticatedUser?.mfa_required) {
+        setPassword("");
+        setMfa(authenticatedUser);
+        return;
+      }
       // CRM must not accept storefront customers.
       if (authenticatedUser?.role === "CUSTOMER") {
         logout();
@@ -245,7 +252,22 @@ function CRMLogin() {
           </div>
         )}
 
-        <form
+        {mfa ? <MfaLoginForm
+          key={mfa.challenge}
+          challenge={mfa}
+          onCancel={() => { setMfa(null); setError(""); }}
+          onVerify={async (code, options) => {
+            const authenticatedUser = await loginWithBackend("", "", { challenge: mfa.challenge, code, ...options });
+            if (authenticatedUser?.mfa_required) { setMfa(authenticatedUser); return; }
+            if (authenticatedUser?.role === "CUSTOMER") {
+              await logout();
+              setMfa(null);
+              throw new Error("Use storefront sign-in for customer accounts.");
+            }
+            setMfa(null);
+            navigate(getPermittedCrmPath(authenticatedUser, location.state?.from), { replace: true });
+          }}
+        /> : <form
           className="crm-auth-form"
           onSubmit={handleSubmit}
         >
@@ -317,7 +339,7 @@ function CRMLogin() {
               ? "Signing in…"
               : "Sign in to CRM"}
           </button>
-        </form>
+        </form>}
 
         {!isApiAuthEnabled && (
           <div className="crm-demo-accounts">

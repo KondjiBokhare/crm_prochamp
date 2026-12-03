@@ -118,9 +118,28 @@ function mergeDeep(base, override) {
   if (!isObject(base) || !isObject(override)) return override === undefined ? base : override;
   const merged = { ...base };
   Object.keys(override).forEach((key) => {
-    merged[key] = key in base ? mergeDeep(base[key], override[key]) : override[key];
+    if (["__proto__", "constructor", "prototype"].includes(key)) return;
+    merged[key] = Object.hasOwn(base, key) ? mergeDeep(base[key], override[key]) : override[key];
   });
   return merged;
+}
+
+// Editor-only defaults; never publish a draft to the storefront cache.
+export function mergePublishedSettings(data) {
+  const merged = mergeDeep(DEFAULT_SETTINGS, data || {});
+  function checkShape(value, template, path) {
+    if (Array.isArray(template)) {
+      if (!Array.isArray(value)) throw new Error(`Legacy setting ${path} requires migration.`);
+      if (template.length) value.forEach((item,index)=>checkShape(item,template[0],`${path}.${index}`));
+    } else if (isObject(template)) {
+      if (!isObject(value)) throw new Error(`Legacy setting ${path} requires migration.`);
+      Object.keys(template).forEach(key=>checkShape(value[key],template[key],`${path}.${key}`));
+    } else if (typeof value !== typeof template) {
+      throw new Error(`Legacy setting ${path} requires migration.`);
+    }
+  }
+  checkShape(merged, DEFAULT_SETTINGS, 'settings');
+  return structuredClone(merged);
 }
 
 function safeRead(key) {
@@ -138,7 +157,7 @@ function emit(name) {
 }
 
 export function getSiteSettings() {
-  if (siteSettingsApiMode && apiSettingsCache) return mergeDeep(DEFAULT_SETTINGS, apiSettingsCache);
+  if (siteSettingsApiMode) return mergeDeep(DEFAULT_SETTINGS, apiSettingsCache || {});
   return mergeDeep(DEFAULT_SETTINGS, safeRead(SETTINGS_KEY) || {});
 }
 
@@ -274,7 +293,7 @@ function unwrapCategoryList(payload) {
   return [];
 }
 
-function emitCategoriesChanged() { emit(CATEGORIES_EVENT); }
+export function emitCategoriesChanged() { emit(CATEGORIES_EVENT); }
 
 export async function createCategory(input, authenticatedRequest) {
   const name = String(input?.name || "").trim().replace(/\s+/g, " ");

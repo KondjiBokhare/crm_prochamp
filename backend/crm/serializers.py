@@ -182,6 +182,7 @@ class InteractionSerializer(serializers.ModelSerializer):
 class OrderSerializer(serializers.ModelSerializer):
 
     customer_name = serializers.SerializerMethodField()
+    storefront_managed = serializers.SerializerMethodField()
     customer_email = serializers.EmailField(source="customer.email", read_only=True)
     customer_phone = serializers.CharField(source="customer.phone", read_only=True)
 
@@ -203,6 +204,7 @@ class OrderSerializer(serializers.ModelSerializer):
             "status",
             "order_date",
             "crm_data",
+            "storefront_managed",
             "organization",
             "created_at",
             "updated_at",
@@ -214,10 +216,25 @@ class OrderSerializer(serializers.ModelSerializer):
             "customer_email",
             "customer_phone",
             "crm_data",
+            "storefront_managed",
             "organization",
             "created_at",
             "updated_at",
         ]
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        from .models import RazorpayRefund
+        if data.get('storefront_managed'):
+            refund = RazorpayRefund.objects.filter(return_item__isnull=True,attempt__allocation__order=instance,
+                attempt__allocation__organization_id=instance.organization_id).values_list('state', flat=True).first()
+            if refund:
+                data['refund_state'] = refund
+        return data
+
+    def get_storefront_managed(self, obj):
+        details = obj.crm_data if isinstance(obj.crm_data, dict) else {}
+        return bool(obj.source_user_id or details.get("source") in ("storefront-api", "legacy-browser-demo", "secure-checkout-v1"))
 
     def get_customer_name(self, obj):
         return str(obj.customer)
@@ -487,6 +504,7 @@ class AnalyticsSerializer(serializers.Serializer):
     campaign_response_rate = serializers.FloatField()
 
 class AuditLogSerializer(serializers.ModelSerializer):
+    description = serializers.CharField(source="safe_description", read_only=True)
     organization_id = serializers.IntegerField(read_only=True)
     organization_name = serializers.CharField(
         source="organization.name",
@@ -517,7 +535,7 @@ class AuditLogSerializer(serializers.ModelSerializer):
 
 
 # ---------------------------------------------------------------------------
-# Phase 21 — Category, Product and Support Ticket API serializers
+# Category, Product and Support Ticket API serializers
 # ---------------------------------------------------------------------------
 
 class CategorySerializer(serializers.ModelSerializer):
@@ -589,6 +607,14 @@ class CategorySerializer(serializers.ModelSerializer):
         return super().update(instance, validated_data)
 
 class ProductSerializer(serializers.ModelSerializer):
+    def get_fields(self):
+        fields = super().get_fields()
+        from .review_approvals import enabled
+        if enabled():
+            fields["rating"].read_only = True
+            fields["reviews"].read_only = True
+        return fields
+
     category = serializers.CharField(source="category.name", read_only=True)
     category_name = serializers.CharField(write_only=True, required=True, allow_blank=False)
     shortDescription = serializers.CharField(source="short_description", required=False, allow_blank=True)
@@ -798,6 +824,9 @@ class SupportTicketSerializer(serializers.ModelSerializer):
             )
         )
 
+        from .support_approvals import enabled, _stage
+        if enabled():
+            can_view_internal = bool(user and user.is_authenticated and user.organization_id == obj.organization_id and _stage(user, "support"))
         queryset = obj.messages.all().order_by("created_at")
 
         if not can_view_internal:
@@ -824,6 +853,9 @@ class SupportTicketSerializer(serializers.ModelSerializer):
             or role in {"ADMIN", "SUPPORT"}
         )
 
+        from .support_approvals import enabled, _stage
+        if enabled():
+            can_view_internal_notes = bool(user.organization_id == obj.organization_id and _stage(user, "support"))
         if not can_view_internal_notes:
             return []
 
@@ -839,7 +871,7 @@ class SupportTicketSerializer(serializers.ModelSerializer):
 
 
 # ---------------------------------------------------------------------------
-# Phase 22 — Leads, banners and homepage promotion serializers
+# Leads, banners and homepage promotion serializers
 # ---------------------------------------------------------------------------
 
 class LeadSerializer(serializers.ModelSerializer):
@@ -992,7 +1024,7 @@ class HomepagePromotionSettingsSerializer(serializers.ModelSerializer):
 
 
 # ---------------------------------------------------------------------------
-# Phase 23 serializers
+# Storefront settings, communications and notifications serializers
 # ---------------------------------------------------------------------------
 from .models import  CommunicationTemplate, CommunicationLog, Notification
 
@@ -1006,6 +1038,29 @@ class CommunicationTemplateSerializer(serializers.ModelSerializer):
         fields = ["id", "name", "channel", "subject", "body", "category", "status", "createdAt", "updatedAt"]
         read_only_fields = ["id", "createdAt", "updatedAt"]
 
+
+    def to_internal_value(self, data):
+        from .communication_validation import require_fields, TEMPLATE_FIELDS, plain_text, choice, CHANNELS, CATEGORIES
+        require_fields(data, TEMPLATE_FIELDS)
+        clean = dict(data)
+        for field, minimum, maximum, multiline in (('name', 3, 100, False), ('subject', 1, 160, False), ('body', 5, 3000, True)):
+            if field in clean:
+                clean[field] = plain_text(clean[field], field, minimum, maximum, multiline)
+            elif not self.partial:
+                raise serializers.ValidationError({field: 'This field is required.'})
+        for field, choices in (('channel', CHANNELS), ('category', CATEGORIES), ('status', ('Active','Draft','Archived'))):
+            if field in clean:
+                clean[field] = choice(clean[field], field, choices)
+        return super().to_internal_value(clean)
+
+    def validate(self, attrs):
+        channel = attrs.get('channel', getattr(self.instance, 'channel', 'In-app'))
+        body = attrs.get('body', getattr(self.instance, 'body', ''))
+        subject = attrs.get('subject', getattr(self.instance, 'subject', ''))
+        from .communication_validation import plain_text
+        plain_text(subject, 'subject', 1, 160)
+        plain_text(body, 'body', 5, 2000 if channel == 'In-app' else 3000, True)
+        return attrs
 
     def validate_name(self, value):
         name = value.strip()
@@ -1093,7 +1148,7 @@ class NotificationSerializer(serializers.ModelSerializer):
         return obj.created_at.isoformat() if obj.created_at else ""
 
 # ---------------------------------------------------------------------------
-# Phase 24 — customer behaviour event ingestion
+# customer behaviour event ingestion
 # ---------------------------------------------------------------------------
 
 class CustomerBehaviorEventInputSerializer(serializers.Serializer):
@@ -1172,13 +1227,13 @@ class CustomerBehaviorEventInputSerializer(serializers.Serializer):
 
 
 # ---------------------------------------------------------------------------
-# Phase 25 — public cart/wishlist inputs and product review serializers
+# public cart/wishlist inputs and product review serializers
 # ---------------------------------------------------------------------------
 import re as re
 from .models import CrmCart, CrmCartItem, CrmWishlistItem, ProductReview
 
 
-def _validate_phase25_visitor_id(value):
+def _validate_storefront_visitor_id(value):
     value = str(value or "").strip()
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", value):
         raise serializers.ValidationError("Use the pseudonymous visitor ID generated by this browser.")
@@ -1195,7 +1250,7 @@ class CrmCartSyncSerializer(serializers.Serializer):
     items = CrmCartItemInputSerializer(many=True, max_length=50)
 
     def validate_visitor_id(self, value):
-        return _validate_phase25_visitor_id(value)
+        return _validate_storefront_visitor_id(value)
 
     def validate_items(self, items):
         product_ids = [item["product_id"] for item in items]
@@ -1211,7 +1266,7 @@ class CrmWishlistSyncSerializer(serializers.Serializer):
     )
 
     def validate_visitor_id(self, value):
-        return _validate_phase25_visitor_id(value)
+        return _validate_storefront_visitor_id(value)
 
     def validate_product_ids(self, product_ids):
         if len(product_ids) != len(set(product_ids)):
@@ -1369,6 +1424,12 @@ class CRMProductReviewSerializer(serializers.ModelSerializer):
 
 
 class StorefrontCustomerReviewSerializer(serializers.ModelSerializer):
+    canEdit = serializers.SerializerMethodField()
+
+    def get_canEdit(self, obj):
+        from .review_approvals import enabled
+        return bool(enabled() and obj.order_id and obj.customer_user_id and obj.verified_purchase)
+
     product_id = serializers.IntegerField(read_only=True)
 
     product_name = serializers.CharField(
@@ -1409,13 +1470,14 @@ class StorefrontCustomerReviewSerializer(serializers.ModelSerializer):
             "comment",
             "status",
             "verifiedPurchase",
+            "canEdit",
             "order_number",
             "createdAt",
         ]
         read_only_fields = fields
 
 # ---------------------------------------------------------------------------
-# Phase 26 — inventory movement and discount coupon serializers
+# inventory movement and discount coupon serializers
 # ---------------------------------------------------------------------------
 
 class StockMovementSerializer(serializers.ModelSerializer):
@@ -1437,7 +1499,7 @@ class InventoryAdjustmentSerializer(serializers.Serializer):
     product_id = serializers.IntegerField(min_value=1)
     direction = serializers.ChoiceField(choices=[("ADD", "Add stock"), ("REMOVE", "Remove stock"), ("SET", "Set exact stock")])
     quantity = serializers.IntegerField(min_value=0, max_value=1_000_000)
-    movement_type = serializers.ChoiceField(choices=_StockMovement.MovementType.choices, default=_StockMovement.MovementType.ADJUSTMENT)
+    movement_type = serializers.ChoiceField(choices=[choice for choice in _StockMovement.MovementType.choices if not choice[0].startswith("CHECKOUT_") and choice[0] != "REPLACEMENT_ALLOCATE"], default=_StockMovement.MovementType.ADJUSTMENT)
     reason = serializers.CharField(max_length=500, allow_blank=True, required=False, default="")
 
     def validate(self, attrs):
@@ -1522,7 +1584,7 @@ class DiscountCouponSerializer(serializers.ModelSerializer):
         return attrs
 
 
-# Phase 27 order operations serializers
+# order operations serializers
 from .models import OrderShipment, OrderReturnRequest, OrderActivityEvent
 
 
@@ -1546,6 +1608,8 @@ class OrderShipmentSerializer(serializers.ModelSerializer):
         instance = getattr(self, "instance", None)
         next_status = attrs.get("status", getattr(instance, "status", OrderShipment.Status.PREPARING))
         target_order = attrs.get("order", getattr(instance, "order", None))
+        if next_status == OrderShipment.Status.CANCELLED and (not instance or instance.status != next_status):
+            raise serializers.ValidationError({"status": "Shipment cancellation requires the authorized order workflow."})
         if target_order and target_order.status in {Order.OrderStatus.CANCELLED, Order.OrderStatus.REFUNDED} and next_status in {OrderShipment.Status.IN_TRANSIT, OrderShipment.Status.OUT_FOR_DELIVERY, OrderShipment.Status.DELIVERED}:
             raise serializers.ValidationError({"status": "A cancelled or refunded order cannot be marked as in transit or delivered."})
         if instance:

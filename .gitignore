@@ -60,3 +60,7 @@ desktop.ini
 
 # Uploaded runtime media
 /backend/media/
+
+# Local email outbox (contains private activation codes)
+/backend/local_mail/
+eslint-report.json

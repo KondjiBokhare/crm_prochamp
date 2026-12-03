@@ -14,6 +14,7 @@ import {
   getOrderManagementOrders,
 } from "../../services/crmService";
 import { useAuth } from "../../context/AuthContext";
+import { canAccessApprovalCenter } from "../../services/approvalCenter";
 import { MetricCard, PageHeader, SectionCard, StatusBadge, CustomerLink } from "../../components/crm/CrmUI";
 
 const money = (amount) => new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 }).format(amount || 0);
@@ -118,7 +119,7 @@ function prepareApiDashboard({ analytics, customers, orders, interactions, unava
 }
 
 function Dashboard() {
-  const { authenticatedRequest } = useAuth();
+  const { user, authenticatedRequest } = useAuth();
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
@@ -197,13 +198,14 @@ function Dashboard() {
   return (
     <div className="crm-page">
       <PageHeader
-        title="Dashboard"
-        description="A current snapshot of customer activity and store performance."
+        title="Business Dashboard"
+        description="Business performance at a glance: customers, orders and revenue. Approval decisions are tracked separately in the Approval Control Center."
         action={(
           <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
             <button className="crm-button crm-button-secondary" type="button" onClick={() => setRefreshKey((key) => key + 1)} disabled={loading}>
               <RefreshCw size={14} aria-hidden="true" /> {loading ? "Refreshing…" : "Refresh data"}
             </button>
+            {canAccessApprovalCenter(user) && <Link className="crm-button crm-button-secondary" to="/crm/approval-center">Approval center</Link>}
             <Link className="crm-button crm-button-primary" to="/crm/analytics">View analytics</Link>
           </div>
         )}
