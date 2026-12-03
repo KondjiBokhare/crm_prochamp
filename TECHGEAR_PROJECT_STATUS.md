@@ -661,3 +661,7 @@ Do not enable platform panel on public production yet. MFA, private network acce
 
 ## Platform MFA replay test determinism
 - CI rerun: 771/772 Django tests passed, no runtime errors; frontend regression tests 230/230 passed. The remaining restoration test submitted an unused previous-window TOTP that may legitimately pass the existing drift allowance. Shared test-only replay fixture now uses the consumed counter and excludes accidental OTP collisions. Restoration, remediation and permission rollback assert denial, no request creation and unchanged consumed counter. Production MFA behavior unchanged; full CI rerun pending.
+
+## Laptop private administration candidate
+- Added dedicated private settings, restricted URL configuration, loopback Waitress ingress and boundary unit tests. Public deployment unchanged; root disabled and platform opt-in.
+- Pending: Django runtime, shared Redis reachability, tailnet grants and header behavior, credential rotation, browser acceptance and live deployment.
