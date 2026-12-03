@@ -63,3 +63,4 @@ desktop.ini
 
 # Local email outbox (contains private activation codes)
 /backend/local_mail/
+eslint-report.json
