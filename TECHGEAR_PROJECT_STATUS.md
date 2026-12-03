@@ -642,3 +642,16 @@ Do not enable platform panel on public production yet. MFA, private network acce
 ## Local SMTP Delivery & Frontend Lint Alignment
 - Local PostgreSQL SMTP opt-in uses separate local Gmail credentials and authenticated TLS; file-based delivery remains default. Notification preferences unchanged; no automatic backlog replay. See `backend/LOCAL_SMTP_OPERATIONS.md`.
 - Aligned caught-error causes and explicit Node Buffer import. User reported CSP frontend tests 230/230 and build success; regex lint autofix performed locally. Real SMTP delivery, Django runtime and ESLint rerun remain pending.
+
+## Production deployment and CI readiness
+- Added frontend regression CI step, opt-in lifecycle flags and Render static headers.
+- Existing Neon database preserved; no obsolete Render Postgres provisioning. Startup readiness gate precedes migrations.
+- Payments remain isolated; SMTP relay and security Redis require operator configuration.
+- Pending: live provider verification, isolated migration rehearsal, full CI, browser and email tests.
+
+
+### Managed Redis Security Compatibility
+
+- Standard Redis readiness remains the default; explicit Upstash provider mode requires verified TLS endpoint, noeviction, no reported evictions and separate application cache. Managed startup exercises real quota Lua semantics using isolated temporary keys, including concurrent admission and expiry.
+- Local probe uses `UPSTASH_TEST_URL` only, leaving application quota configuration unchanged. Render production readiness repeats the probe before migrations.
+- Missing provider metadata is disclosed rather than fabricated. Restart durability, live provider compatibility, deployment and full Django runtime remain pending; no quota limits or approval policies changed. No schema changes.

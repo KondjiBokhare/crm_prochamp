@@ -39,6 +39,9 @@ jobs:
       - name: Run ESLint
         run: npm run lint
 
+      - name: Run frontend regression tests
+        run: node --test
+
       - name: Build frontend
         run: npm run build
 

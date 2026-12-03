@@ -68,7 +68,10 @@ class QuotaUnavailable(APIException):
 
 @lru_cache(maxsize=4)
 def redis_client(url):
-    return Redis.from_url(url, socket_connect_timeout=2, socket_timeout=2)
+    options = {"socket_connect_timeout": 2, "socket_timeout": 2}
+    if url.startswith("rediss://"):
+        options.update(ssl_cert_reqs="required", ssl_check_hostname=True)
+    return Redis.from_url(url, **options)
 
 
 def _limits(action, user_limit=None):

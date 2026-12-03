@@ -1,11 +1,4 @@
-
-databases:
-  - name: crm-prochamp-db
-    region: singapore
-    plan: free
-    databaseName: techgear_crm
-    user: techgear_crm
-
+# Existing Neon DATABASE_URL is managed in the dashboard. No Render Postgres provisioning.
 services:
   # Redis-compatible cache
   - type: keyvalue
@@ -24,9 +17,9 @@ services:
     rootDir: backend
     buildCommand: bash build.sh
     # preDeployCommand: python manage.py migrate --noinput
-    startCommand: python manage.py migrate --noinput && gunicorn config.wsgi:application --bind 0.0.0.0:$PORT
+    startCommand: python manage.py check_security_readiness --production && python manage.py migrate --noinput && gunicorn config.wsgi:application --bind 0.0.0.0:$PORT
     healthCheckPath: /health/
-    autoDeployTrigger: checksPass
+    autoDeployTrigger: "off"
 
     # disk:
     #   name: crm-profile-media
@@ -35,28 +28,25 @@ services:
 
     envVars:
       - key: DJANGO_SECRET_KEY
-        generateValue: true
+        sync: false
 
       - key: JWT_SIGNING_KEY
-        generateValue: true
+        sync: false
 
       - key: DEBUG
         value: "False"
 
-      - key: EMAIL_HOST
-        value: smtp.gmail.com
+      - key: EMAIL_PROVIDER
+        value: apps_script
 
-      - key: EMAIL_PORT
-        value: "587"
-
-      - key: EMAIL_USE_TLS
-        value: "True"
-
-      - key: EMAIL_HOST_USER
+      - key: GOOGLE_APPS_SCRIPT_URL
         sync: false
 
-      - key: EMAIL_HOST_PASSWORD
+      - key: GOOGLE_APPS_SCRIPT_SECRET
         sync: false
+
+      - key: CUSTOMER_NOTIFICATION_EMAIL_ENABLED
+        value: "false"
 
       - key: DEFAULT_FROM_EMAIL
         sync: false
@@ -73,9 +63,74 @@ services:
       # Provision a separate, private, non-evicting security quota store.
       - key: ACTION_QUOTA_REDIS_URL
         sync: false
+      - key: ACTION_QUOTA_REDIS_PROVIDER
+        sync: false
+
+      - key: MFA_ENCRYPTION_KEY
+        sync: false
+
+      - key: AUDIT_INTEGRITY_KEY
+        sync: false
+
+      - key: STAFF_TOTP_REQUIRED
+        value: "true"
+
+      - key: ACTION_STEP_UP_REQUIRED
+        value: "true"
+
+      - key: CATEGORY_CREATE_APPROVAL_REQUIRED
+        value: "true"
+
+      - key: PRODUCT_CREATE_APPROVAL_REQUIRED
+        value: "true"
+
+      - key: COUPON_APPROVAL_REQUIRED
+        value: "true"
+
+      - key: SECURE_CHECKOUT_ENABLED
+        sync: false
+
+      - key: ORDER_FULFILLMENT_APPROVAL_REQUIRED
+        sync: false
+
+      - key: SHIPMENT_APPROVAL_REQUIRED
+        sync: false
+
+      - key: DELIVERY_APPROVAL_REQUIRED
+        sync: false
+
+      - key: RETURN_APPROVAL_REQUIRED
+        sync: false
+
+      - key: REPLACEMENT_APPROVAL_REQUIRED
+        sync: false
+
+      - key: SUPPORT_APPROVAL_REQUIRED
+        sync: false
+
+      - key: CAMPAIGN_APPROVAL_REQUIRED
+        sync: false
+
+      - key: SEGMENT_APPROVAL_REQUIRED
+        sync: false
+
+      - key: LEAD_APPROVAL_REQUIRED
+        sync: false
+
+      - key: PROMOTION_APPROVAL_REQUIRED
+        sync: false
+
+      - key: REVIEW_APPROVAL_REQUIRED
+        sync: false
 
       - key: STOREFRONT_ORGANIZATION_ID
-        value: "1"
+        sync: false
+
+      - key: FRONTEND_BASE_URL
+        value: https://crm-prochamp-frontend.onrender.com
+
+      - key: BROWSER_REFRESH_COOKIE_ENABLED
+        value: "false"
 
       - key: MEDIA_ROOT
         value: /tmp/media
@@ -93,7 +148,27 @@ services:
     rootDir: frontend
     buildCommand: npm ci && npm run build
     staticPublishPath: dist
-    autoDeployTrigger: checksPass
+    autoDeployTrigger: "off"
+
+    headers:
+      - path: /*
+        name: Content-Security-Policy
+        value: "base-uri 'none'; object-src 'none'; frame-ancestors 'none'; script-src-attr 'none'"
+      - path: /*
+        name: Content-Security-Policy-Report-Only
+        value: "base-uri 'none'; object-src 'none'; frame-ancestors 'none'; script-src-attr 'none'; default-src 'none'; script-src 'self' https://challenges.cloudflare.com https://checkout.razorpay.com; style-src 'self' 'unsafe-inline'; img-src 'self' https: data: blob: https://crm-prochamp-api.onrender.com; font-src 'self' data:; connect-src 'self' https://crm-prochamp-api.onrender.com https://challenges.cloudflare.com https://checkout.razorpay.com https://api.razorpay.com; frame-src https://challenges.cloudflare.com https://checkout.razorpay.com https://api.razorpay.com; form-action 'self'; worker-src 'self'; manifest-src 'self'"
+      - path: /*
+        name: X-Content-Type-Options
+        value: "nosniff"
+      - path: /*
+        name: X-Frame-Options
+        value: "DENY"
+      - path: /*
+        name: Referrer-Policy
+        value: "strict-origin-when-cross-origin"
+      - path: /*
+        name: Permissions-Policy
+        value: "camera=(), microphone=(), geolocation=()"
 
     routes:
       - type: rewrite
@@ -103,6 +178,12 @@ services:
     envVars:
       - key: VITE_API_BASE_URL
         value: https://crm-prochamp-api.onrender.com
+
+      - key: VITE_CSP_MODE
+        value: report-only
+
+      - key: VITE_AUTH_REFRESH_COOKIE
+        value: "false"
 
       - key: VITE_AUTH_MODE
         value: api

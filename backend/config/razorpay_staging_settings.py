@@ -28,6 +28,7 @@ DATABASES = {'default': dj_database_url.parse(os.environ['STAGING_DATABASE_URL']
 CACHES = {'default': {'BACKEND': 'django.core.cache.backends.redis.RedisCache',
                       'LOCATION': os.environ['STAGING_CACHE_REDIS_URL']}}
 ACTION_QUOTA_REDIS_URL = os.environ['STAGING_QUOTA_REDIS_URL']
+ACTION_QUOTA_REDIS_PROVIDER = 'redis'
 ACTION_QUOTA_KEY_PREFIX = 'techgear:razorpay-staging:action-quota:v1'
 ACTION_QUOTA_ENABLED = PLATFORM_LOGIN_LIMIT_ENABLED = True
 

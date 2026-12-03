@@ -390,6 +390,8 @@ CACHES = {
 # No automatic fallback to an evictable cache.
 ACTION_QUOTA_ENABLED = True
 ACTION_QUOTA_REDIS_URL = os.getenv("ACTION_QUOTA_REDIS_URL", "")
+# Managed services require an explicit opt-in; never infer it from missing metadata.
+ACTION_QUOTA_REDIS_PROVIDER = os.getenv("ACTION_QUOTA_REDIS_PROVIDER", "redis").strip().lower()
 ACTION_QUOTA_KEY_PREFIX = "techgear:action-quota:v1"
 ACTION_QUOTA_TOTAL_LIMIT = 25
 ACTION_QUOTA_ACTION_LIMITS = {}
@@ -423,11 +425,11 @@ if BROWSER_REFRESH_COOKIE_ENABLED:
     CSRF_TRUSTED_ORIGINS = env_csv("CSRF_TRUSTED_ORIGINS")
 
 # Fail closed until the order lifecycle is explicitly enabled. No live online gateway yet.
-SECURE_CHECKOUT_ENABLED = False
-ORDER_FULFILLMENT_APPROVAL_REQUIRED = False
+SECURE_CHECKOUT_ENABLED = os.getenv("SECURE_CHECKOUT_ENABLED", "false").lower() in {"true", "1", "yes"}
+ORDER_FULFILLMENT_APPROVAL_REQUIRED = os.getenv("ORDER_FULFILLMENT_APPROVAL_REQUIRED", "false").lower() in {"true", "1", "yes"}
 CHECKOUT_RESERVATION_TEST_MODE = False
 
-# Online payments disabled outside explicitly opted-in local PostgreSQL.
+# Online payments remain disabled in base settings; use isolated staging settings.
 RAZORPAY_TEST_ENABLED = False
 RAZORPAY_KEY_ID = ""
 RAZORPAY_KEY_SECRET = ""
@@ -435,20 +437,20 @@ RAZORPAY_KEY_SECRET = ""
 RAZORPAY_WEBHOOK_SECRET = ""
 RAZORPAY_WEBHOOK_ENABLED = False
 
-SHIPMENT_APPROVAL_REQUIRED = False
-DELIVERY_APPROVAL_REQUIRED = False
-RETURN_APPROVAL_REQUIRED = False
-REPLACEMENT_APPROVAL_REQUIRED = False
+SHIPMENT_APPROVAL_REQUIRED = os.getenv("SHIPMENT_APPROVAL_REQUIRED", "false").lower() in {"true", "1", "yes"}
+DELIVERY_APPROVAL_REQUIRED = os.getenv("DELIVERY_APPROVAL_REQUIRED", "false").lower() in {"true", "1", "yes"}
+RETURN_APPROVAL_REQUIRED = os.getenv("RETURN_APPROVAL_REQUIRED", "false").lower() in {"true", "1", "yes"}
+REPLACEMENT_APPROVAL_REQUIRED = os.getenv("REPLACEMENT_APPROVAL_REQUIRED", "false").lower() in {"true", "1", "yes"}
 
 RAZORPAY_REFUND_ENABLED = False
 RETURN_REFUND_APPROVAL_REQUIRED = False
-SUPPORT_APPROVAL_REQUIRED = False
-CAMPAIGN_APPROVAL_REQUIRED = False
-SEGMENT_APPROVAL_REQUIRED = False
-LEAD_APPROVAL_REQUIRED = False
+SUPPORT_APPROVAL_REQUIRED = os.getenv("SUPPORT_APPROVAL_REQUIRED", "false").lower() in {"true", "1", "yes"}
+CAMPAIGN_APPROVAL_REQUIRED = os.getenv("CAMPAIGN_APPROVAL_REQUIRED", "false").lower() in {"true", "1", "yes"}
+SEGMENT_APPROVAL_REQUIRED = os.getenv("SEGMENT_APPROVAL_REQUIRED", "false").lower() in {"true", "1", "yes"}
+LEAD_APPROVAL_REQUIRED = os.getenv("LEAD_APPROVAL_REQUIRED", "false").lower() in {"true", "1", "yes"}
 # Storefront settings never allow direct publication, even if approval is disabled.
 STOREFRONT_SETTINGS_APPROVAL_REQUIRED = True
 COMMUNICATION_APPROVAL_REQUIRED = True
 CUSTOMER_NOTIFICATION_EMAIL_ENABLED = os.getenv("CUSTOMER_NOTIFICATION_EMAIL_ENABLED", "false").lower() in {"true", "1", "yes"}
-PROMOTION_APPROVAL_REQUIRED = False
-REVIEW_APPROVAL_REQUIRED = False
+PROMOTION_APPROVAL_REQUIRED = os.getenv("PROMOTION_APPROVAL_REQUIRED", "false").lower() in {"true", "1", "yes"}
+REVIEW_APPROVAL_REQUIRED = os.getenv("REVIEW_APPROVAL_REQUIRED", "false").lower() in {"true", "1", "yes"}
