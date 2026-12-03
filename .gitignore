@@ -64,3 +64,7 @@ desktop.ini
 # Local email outbox (contains private activation codes)
 /backend/local_mail/
 eslint-report.json
+
+# Local production maintenance scripts
+/backend/techgear-business-data-reset.py
+/backend/techgear-organization-admin-email-update*.py

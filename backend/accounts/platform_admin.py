@@ -1,5 +1,6 @@
 """Restricted platform control plane; no generic User or CRM model admin."""
 from functools import wraps
+from .control_plane_identity import gateway_identity_matches
 
 from django import forms
 from django.conf import settings
@@ -42,7 +43,7 @@ class PlatformLoginForm(AdminAuthenticationForm):
 
     def confirm_login_allowed(self, user):
         super().confirm_login_allowed(user)
-        if not is_platform_identity(user, self.expected_role):
+        if not is_platform_identity(user, self.expected_role) or not gateway_identity_matches(self.request, user):
             raise ValidationError("Invalid credentials for this site.", code="invalid_login")
         proof = verify_platform_totp(user, self.cleaned_data.get('otp', ''), self.expected_role)
         if not proof:
@@ -111,7 +112,9 @@ class PlatformAdminSite(AdminSite):
         return response
 
     def has_permission(self, request):
-        return is_platform_identity(request.user, self.expected_role) and valid_platform_session(request, self.mfa_session_key)
+        return (is_platform_identity(request.user, self.expected_role)
+                and gateway_identity_matches(request, request.user)
+                and valid_platform_session(request, self.mfa_session_key))
 
     @method_decorator(sensitive_post_parameters("password", "otp"))
     @method_decorator(csrf_protect)

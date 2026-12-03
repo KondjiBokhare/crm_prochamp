@@ -1,5 +1,6 @@
 """Root maintenance is isolated from both platform panels and tenant APIs."""
 from functools import wraps
+from .control_plane_identity import gateway_identity_matches, root_window_matches
 
 from django import forms
 from django.conf import settings
@@ -32,7 +33,7 @@ class RootLoginForm(AdminAuthenticationForm):
     def confirm_login_allowed(self, user):
         from .platform_mfa import verify_platform_totp
         super().confirm_login_allowed(user)
-        if not is_root(user):
+        if not is_root(user) or not gateway_identity_matches(self.request, user):
             raise ValidationError('Invalid credentials for this site.', code='invalid_login')
         proof = verify_platform_totp(user, self.cleaned_data.get('otp', ''), expected_role=None)
         if not proof:
@@ -55,7 +56,8 @@ class RootAdminSite(AdminSite):
 
     def has_permission(self, request):
         from .platform_mfa import valid_platform_session
-        return is_root(request.user) and valid_platform_session(request, ROOT_SESSION_KEY)
+        return (is_root(request.user) and gateway_identity_matches(request, request.user)
+                and root_window_matches(request) and valid_platform_session(request, ROOT_SESSION_KEY))
 
     def admin_view(self, view, cacheable=False):
         # Keep reverse URL names compatible, but expose only the status page and logout.
@@ -89,6 +91,9 @@ class RootAdminSite(AdminSite):
             revoke_platform_session(request, ROOT_SESSION_KEY)
             request.session.cycle_key()
             request.session[ROOT_SESSION_KEY] = proof
+            window = getattr(settings, 'ROOT_MAINTENANCE_WINDOW', None)
+            if window is not None:
+                request.session['root_maintenance_window'] = window.identifier
             request.session.set_expiry(ROOT_SESSION_SECONDS)
         response['Cache-Control'] = 'no-store'
         return response

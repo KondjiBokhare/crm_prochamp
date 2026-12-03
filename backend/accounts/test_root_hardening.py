@@ -130,3 +130,53 @@ class RootHardeningTests(TestCase):
         with patch(module+'.sys.stdin.isatty', return_value=False):
             with self.assertRaises(CommandError):
                 call_command('enroll_root_authenticator', email=self.root.email, stdout=output)
+
+    @override_settings(PRIVATE_ADMIN_IDENTITY_BINDING=True)
+    def test_private_root_login_requires_matching_identity_and_current_window(self):
+        from types import SimpleNamespace
+        from config.private_admin_boundary import IDENTITY_META
+        window = SimpleNamespace(identifier='first-window', active=lambda: True)
+        with override_settings(ROOT_MAINTENANCE_WINDOW=window):
+            payload = {'username': self.root.email, 'password': self.password,
+                       'otp': pyotp.TOTP(self.seed).now()}
+            self.assertEqual(self.client.post(self.login_url, payload,
+                             **{IDENTITY_META: self.platform.email}).status_code, 200)
+            self.assertFalse(AuthSession.objects.exists())
+            self.assertEqual(self.client.post(self.login_url, payload,
+                             **{IDENTITY_META: self.root.email}).status_code, 302)
+            self.assertEqual(self.client.session['root_maintenance_window'], 'first-window')
+            self.assertEqual(self.client.get(self.index, **{IDENTITY_META: self.root.email}).status_code, 200)
+            self.assertEqual(self.client.get(self.index, **{IDENTITY_META: self.platform.email}).status_code, 302)
+        with override_settings(ROOT_MAINTENANCE_WINDOW=SimpleNamespace(identifier='second-window', active=lambda: True)):
+            self.assertEqual(self.client.get(self.index, **{IDENTITY_META: self.root.email}).status_code, 302)
+
+    @override_settings(PRIVATE_ADMIN_IDENTITY_BINDING=True)
+    def test_private_account_binding_helper_denies_missing_or_wrong_identity(self):
+        from types import SimpleNamespace
+        from .control_plane_identity import gateway_identity_matches
+        from config.private_admin_boundary import IDENTITY_META
+        for identity in ('', self.root.email):
+            self.assertFalse(gateway_identity_matches(SimpleNamespace(META={IDENTITY_META: identity}), self.platform))
+        self.assertTrue(gateway_identity_matches(SimpleNamespace(META={IDENTITY_META: self.platform.email}), self.platform))
+
+    @override_settings(PRIVATE_ADMIN_IDENTITY_BINDING=True, PRIVATE_ADMIN_APPROVED_DEVICES=True,
+                       PRIVATE_ADMIN_ALLOWED_LOGINS={'operator@example.com', 'other@example.com'},
+                       PRIVATE_ADMIN_DEVELOPER_LOGIN='operator@example.com')
+    def test_approved_device_account_binding_keeps_explicit_account(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from .control_plane_identity import gateway_identity_matches
+        from config.private_admin_boundary import IDENTITY_META
+        window = Mock()
+        window.active.return_value = True
+        with override_settings(ROOT_MAINTENANCE_WINDOW=window, PRIVATE_ADMIN_ACCOUNT_LOGINS={'PLATFORM_ADMIN': self.platform.email,
+                                                             'ADMIN': self.root.email}):
+            req = SimpleNamespace(META={IDENTITY_META: 'operator@example.com'})
+            self.assertTrue(gateway_identity_matches(req, self.platform))
+            self.assertTrue(gateway_identity_matches(req, self.root))
+            self.assertFalse(gateway_identity_matches(SimpleNamespace(META={IDENTITY_META: 'other@example.com'}), self.root))
+            window.active.return_value = False
+            self.assertFalse(gateway_identity_matches(req, self.root))
+            self.assertFalse(gateway_identity_matches(req, SimpleNamespace(role='PLATFORM_ADMIN', email='wrong@example.com')))
+            self.assertFalse(gateway_identity_matches(SimpleNamespace(META={IDENTITY_META: 'unknown@example.com'}), self.root))
+            self.assertFalse(gateway_identity_matches(SimpleNamespace(META={}), self.root))
