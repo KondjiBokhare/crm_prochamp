@@ -1,6 +1,6 @@
 # Restricted Razorpay demo on the existing Render service
 
-**Test mode only.** No live Razorpay keys, real payments or actual fulfillment. This is a temporary demonstration mode, not a production payment launch. The storefront currently serves one configured tenant; it cannot serve the original and demo tenants concurrently. Do not enable on an actively used real-customer storefront. Use the existing separate staging deployment instead in that case. A separate database/service provides a stronger isolation boundary than this shared-database tenant scope. Never use real customer/payment/shipping data in the demo.
+**Test mode only.** No live Razorpay keys, real payments or actual fulfillment. The existing academic organization can be used with explicit shared-organization opt-in. This deliberately shares stock, coupons, order history and analytics; it does not isolate those business records. New orders are marked server-side and only marked orders qualify for demo gateway processing. Do not use shared mode if real business activity exists. This is a temporary demonstration mode, not a production payment launch. The storefront currently serves one configured tenant; it cannot serve the original and demo tenants concurrently. Do not enable on an actively used real-customer storefront. Use the existing separate staging deployment instead in that case. A separate database/service provides a stronger isolation boundary than this shared-database tenant scope. Never use real customer/payment/shipping data in the demo.
 
 ## Verify before enabling
 
@@ -16,7 +16,13 @@ python manage.py makemigrations --check --dry-run --settings=config.local_postgr
 
 Use the configured isolated Docker PostgreSQL and its separate test database. SQLite skips the critical row-lock tests. Never run test or seed commands against Neon production. Run the normal CI suite before deploying. Only pure policy and existing JS Razorpay checkout unit tests were executed in the patch build environment; Django/PostgreSQL regression and real gateway checks are pending.
 
-## Provision the demo organization
+## Use the existing academic organization (no new tenant)
+
+For an academic-only deployment, keep the existing storefront organization, catalog, staff and customers. Confirm that no real orders or fulfillment are taking place; back up the database. Choose only synthetic/test customer accounts you control. Do not use real payment or delivery details. The new-order switch and customer allowlist apply to COD as well as online checkout while demo mode is active. Existing orders are not rewritten or retroactively marked. Inventory reservations, approved returns, coupon consumption and reporting behave normally against the existing organization, so demo figures will appear alongside earlier project data.
+
+Use the same existing organization ID for `RAZORPAY_PRIMARY_ORGANIZATION_ID`, `RAZORPAY_DEMO_ORGANIZATION_ID` and `STOREFRONT_ORGANIZATION_ID` (expected 1; verify). Set `RAZORPAY_DEMO_SHARED_ORGANIZATION=true` on both Render and the laptop worker. With the switch absent/false, the separate-tenant requirement and name check remain unchanged. The existing organization does not need a `Demo ` name prefix in shared mode. Keep new-order creation disabled until the preflight, buyer allowlist, webhook and worker have been verified. Skip the separate-organization provisioning section below. Do not flip the shared flag or IDs while transactions are unresolved.
+
+## Provision a separate demo organization (alternative)
 
 1. In the existing private Platform Admin panel create a separate organization named `Demo TechGear`. Invite a separate Organization Admin; invite synthetic staff and assign appropriate independent maker/reviewer/approver permissions to product, order, shipment, delivery, return and inventory workflows. Complete required MFA. Add demo-only catalog/stock using the existing approved product workflow. Do not clone the original tenant's customers, orders or catalog inventory records. Use synthetic products/address details.
 2. Read the new organization ID via the platform panel (or read-only shell). Preserve the original storefront organization ID (currently expected to be 1, verify). Do not select the same ID for primary and demo. If actual data isolation cannot be verified, stop.
@@ -30,14 +36,15 @@ Keep the normal `config.settings` module. Never set DEBUG=True or use staging se
 python manage.py check_security_readiness --production && python manage.py migrate --noinput && python manage.py check_razorpay_demo --if-enabled && gunicorn config.wsgi:application --bind 0.0.0.0:$PORT
 ```
 
-Set these together only after the demo org has been provisioned and the demo maintenance window is approved:
+Set these together only after verifying the chosen academic organization (or provisioning a separate demo tenant), backing up data and arranging a controlled test period:
 
 | Variable | Value |
 |---|---|
 | RAZORPAY_DEMO_ENABLED | true |
 | RAZORPAY_PRIMARY_ORGANIZATION_ID | original storefront organization ID |
-| RAZORPAY_DEMO_ORGANIZATION_ID | separate Demo TechGear ID |
-| STOREFRONT_ORGANIZATION_ID | same demo organization ID |
+| RAZORPAY_DEMO_ORGANIZATION_ID | existing organization ID in shared mode; distinct Demo TechGear ID otherwise |
+| RAZORPAY_DEMO_SHARED_ORGANIZATION | true for academic shared mode; false for separate tenant |
+| STOREFRONT_ORGANIZATION_ID | same demo organization ID (existing ID in shared mode) |
 | RAZORPAY_DEMO_ACCEPT_NEW_ORDERS | false initially |
 | RAZORPAY_DEMO_CUSTOMER_IDS | empty initially; later comma-separated synthetic user IDs |
 | RAZORPAY_KEY_ID | existing matching `rzp_test_...` ID |
@@ -56,7 +63,7 @@ Set these together only after the demo org has been provisioned and the demo mai
 
 Keep all existing signing, MFA, audit, database and Redis credentials/configuration unchanged. Approval/quotas remain enforced; payment/refund/webhook flags are set only by the guarded demo configuration. Use dedicated Razorpay test account/key scope where possible; verify ownership of any reused test keys. No need to change frontend environment variables; redeploy updated frontend. Check HTTPS and health on actual origin. Do not add secrets to GitHub or frontend. No separate paid service is created by this patch.
 
-After the frozen demo deployment, register a synthetic buyer through the normal verified workflow. From the private-admin-configured terminal in `backend`, query IDs only (replace 2 with the actual demo ID):
+After the frozen demo deployment, use an existing synthetic buyer account or register one through the normal verified workflow. From the private-admin-configured terminal in `backend`, query IDs only (replace 2 with the actual demo ID, typically 1 in shared mode):
 
 ```bash
 python manage.py shell --settings=config.private_admin_settings -c "from accounts.models import User; print(list(User.objects.filter(organization_id=2,role='CUSTOMER',is_active=True).values_list('id',flat=True)))"
@@ -101,15 +108,15 @@ python manage.py check_razorpay_demo --settings=config.razorpay_demo_worker_sett
 python manage.py reconcile_razorpay_payments --watch --interval 30 --settings=config.razorpay_demo_worker_settings
 ```
 
-Replace example IDs. Stop with Ctrl+C. Close this terminal afterwards. This settings module has no web routes; never use it for Gunicorn or the private admin service. It suppresses worker emails; in-app records continue. Run only with known target database, matching keys, and approved demo scope. Keep the worker online while testing, or use the same command without `--watch` for a bounded pass. Free Render web services and a sleeping/offline laptop do not provide continuous reconciliation. Ambiguous gateway order/refund creation remains held or escalated for review, not blindly retried. The existing manual refund-retry command stays local-development-only; this patch does not implement a demo operator retry or automated ambiguous-create recovery. Do not delete records or force statuses to clear unresolved transactions.
+Replace example IDs. For shared mode, use `export RAZORPAY_DEMO_SHARED_ORGANIZATION=true RAZORPAY_PRIMARY_ORGANIZATION_ID=1 RAZORPAY_DEMO_ORGANIZATION_ID=1 STOREFRONT_ORGANIZATION_ID=1` instead of the distinct ID example, after verifying the actual ID. Stop with Ctrl+C. Close this terminal afterwards. This settings module has no web routes; never use it for Gunicorn or the private admin service. It suppresses worker emails; in-app records continue. Run only with known target database, matching keys, and approved demo scope. Keep the worker online while testing, or use the same command without `--watch` for a bounded pass. Free Render web services and a sleeping/offline laptop do not provide continuous reconciliation. Ambiguous gateway order/refund creation remains held or escalated for review, not blindly retried. The existing manual refund-retry command stays local-development-only; this patch does not implement a demo operator retry or automated ambiguous-create recovery. Do not delete records or force statuses to clear unresolved transactions.
 
 ## End-to-end acceptance
 
-- Primary organization's records and stock are unchanged; demo order only touches demo inventory. Unauthorized customer gets 503 when attempting checkout, and another tenant cannot start/reconcile/refund demo payments.
+- Separate mode: primary organization records and stock remain unchanged. Shared academic mode: existing stock/coupon/reporting changes are expected; verify historical unmarked orders cannot be processed by demo gateway operations. Unauthorized customer gets 503 when attempting checkout, and another tenant cannot start/reconcile/refund demo payments.
 - Test checkout shows no real money warning. Complete test payment, verify capture and amount; test interrupted payment using My Orders/reconciliation. Test failed payment, duplicate callback/webhook and replayed request. No order confirmation without verified captured payment.
 - With independently authorized staff, test full cancellation refund and eligible returned-item partial refund; observe queued/pending then processed status only after verified gateway result. Existing one-refund-per-payment and return eligibility limitations remain. Never send real money or ship demo products.
 - Check both customer and CRM UI, original payment source (test simulation), audit records, refund records, stock, and tenant analytics. Confirm worker is processing only scoped rows. Test feature-off rollback in isolated DB first.
 
 ## Close the demo / rollback
 
-First set `RAZORPAY_DEMO_ACCEPT_NEW_ORDERS=false` on Render to stop new demo orders while leaving reconciliation active. Do not change the demo org, key or worker scope with held/pending/refund/review states unresolved. Review all open gateway attempts, webhook events and refunds in demo scope and settle or escalate through authorized operations. Only after resolution and backup stop the worker, disable the demo webhook, set `RAZORPAY_DEMO_ENABLED=false`, restore `STOREFRONT_ORGANIZATION_ID` to its original value and redeploy. Keep existing demo data for audit. Do not delete or overwrite historical transactions. If unresolved cases remain, leave the demo recovery configuration intact and escalate rather than switching blindly. Original tenant resumes its normal COD storefront after restore. Remove unused test secrets from Render if no longer required.
+First set `RAZORPAY_DEMO_ACCEPT_NEW_ORDERS=false` on Render to stop new demo orders while leaving reconciliation active. Do not change the demo org, key or worker scope with held/pending/refund/review states unresolved. Review all open gateway attempts, webhook events and refunds in demo scope and settle or escalate through authorized operations. Only after resolution and backup stop the worker, disable the demo webhook, set `RAZORPAY_DEMO_ENABLED=false`, restore `STOREFRONT_ORGANIZATION_ID` to its original value and redeploy. Keep existing demo data for audit. Do not delete or overwrite historical transactions. If unresolved cases remain, leave the demo recovery configuration intact and escalate rather than switching blindly. Original tenant resumes its normal COD storefront after restore; in shared mode the storefront ID never changes and test records/stock movements remain in the project history. Remove unused test secrets from Render if no longer required.

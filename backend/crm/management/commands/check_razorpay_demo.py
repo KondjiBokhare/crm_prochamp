@@ -24,11 +24,16 @@ class Command(BaseCommand):
             raise CommandError('Existing audit integrity key is required.')
         if not Organization.objects.filter(pk=settings.RAZORPAY_PRIMARY_ORGANIZATION_ID).exists():
             raise CommandError('Primary organization does not exist.')
-        if not Organization.objects.filter(pk=settings.RAZORPAY_DEMO_ORGANIZATION_ID, name__istartswith='Demo ').exists():
-            raise CommandError('Create a separate synthetic organization named Demo ... first.')
+        target = Organization.objects.filter(pk=settings.RAZORPAY_DEMO_ORGANIZATION_ID)
+        if not getattr(settings, 'RAZORPAY_DEMO_SHARED_ORGANIZATION', False):
+            target = target.filter(name__istartswith='Demo ')
+        if not target.exists():
+            raise CommandError('Configured demo organization does not exist or is not eligible.')
+        if getattr(settings, 'RAZORPAY_DEMO_SHARED_ORGANIZATION', False):
+            self.stdout.write(self.style.WARNING('Academic shared organization: test orders affect existing stock, coupons and reporting. No real fulfillment.'))
         buyers = settings.RAZORPAY_DEMO_CUSTOMER_IDS
         if User.objects.filter(pk__in=buyers, organization_id=settings.RAZORPAY_DEMO_ORGANIZATION_ID,
                 role=User.Role.CUSTOMER, is_active=True, is_staff=False, is_superuser=False,
                 security_locked_at__isnull=True).count() != len(buyers):
             raise CommandError('Demo allowlist contains an ineligible customer.')
-        self.stdout.write(self.style.SUCCESS('Demo preflight passed. Actual data isolation, gateway and signed delivery still require verification.'))
+        self.stdout.write(self.style.SUCCESS('Demo preflight passed. Gateway scope and signed delivery still require verification.'))

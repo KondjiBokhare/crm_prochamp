@@ -79,3 +79,21 @@ class DemoCheckoutTests(CheckoutFixtures, APITestCase):
             self.assertEqual(response.status_code,503)
             self.assertIn('authorized test customers', str(response.data))
         self.assertFalse(Order.objects.exists())
+
+    def test_existing_organization_demo_marks_new_orders_and_excludes_unmarked(self):
+        with self.settings(SETTINGS_MODULE='config.settings', RAZORPAY_DEMO_SHARED_ORGANIZATION=True,
+                           RAZORPAY_PRIMARY_ORGANIZATION_ID=self.org.pk):
+            self.assertTrue(enabled())
+            response = self.send(self.body(payment_method='UPI'))
+            self.assertEqual(response.status_code,201,response.data)
+            record = CheckoutAllocation.objects.get()
+            self.assertEqual(record.order.crm_data['paymentDemoScope'],self.org.pk)
+            self.assertTrue(demo.order_allowed(record.order))
+            self.assertEqual(demo.allocations(CheckoutAllocation.objects.all()).count(),1)
+            # A historical, unmarked order in the same tenant is not eligible.
+            record.order.crm_data.pop('paymentDemoScope')
+            record.order.save(update_fields=['crm_data'])
+            self.assertFalse(demo.order_allowed(record.order))
+            self.assertEqual(demo.allocations(CheckoutAllocation.objects.all()).count(),0)
+            with self.assertRaises(CheckoutConflict):
+                demo.require_allocation(record)

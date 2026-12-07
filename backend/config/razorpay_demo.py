@@ -1,4 +1,4 @@
-"""Opt-in, test-only payment policy for a temporarily dedicated demo storefront."""
+"""Opt-in, test-only payment policy for an explicitly designated academic demo storefront."""
 import re
 
 WEB_MODULE = 'config.settings'
@@ -35,8 +35,12 @@ def configuration(env, *, worker=False):
                 'dedicated TechGear Render web service required')
     demo = positive_id(env.get('RAZORPAY_DEMO_ORGANIZATION_ID'))
     primary = positive_id(env.get('RAZORPAY_PRIMARY_ORGANIZATION_ID'))
-    require(demo != primary and positive_id(env.get('STOREFRONT_ORGANIZATION_ID')) == demo,
-            'select a separate synthetic demo storefront organization')
+    shared = env.get('RAZORPAY_DEMO_SHARED_ORGANIZATION', 'false')
+    require(shared in ('true', 'false'), 'invalid shared-organization switch')
+    require(positive_id(env.get('STOREFRONT_ORGANIZATION_ID')) == demo,
+            'demo organization must match the configured storefront')
+    require((demo == primary) == (shared == 'true'),
+            'same-organization demo requires explicit shared-organization opt-in; separate mode requires distinct IDs')
     accept = env.get('RAZORPAY_DEMO_ACCEPT_NEW_ORDERS', 'false')
     require(accept in ('true', 'false'), 'invalid new-order switch')
     raw_buyers = env.get('RAZORPAY_DEMO_CUSTOMER_IDS', '').strip()
@@ -47,6 +51,7 @@ def configuration(env, *, worker=False):
             'test API credentials and distinct webhook secret required')
     return dict(RAZORPAY_DEMO_ENABLED=True, RAZORPAY_DEMO_ORGANIZATION_ID=demo,
                 RAZORPAY_PRIMARY_ORGANIZATION_ID=primary, RAZORPAY_DEMO_CUSTOMER_IDS=buyers,
+                RAZORPAY_DEMO_SHARED_ORGANIZATION=shared == 'true',
                 RAZORPAY_DEMO_ACCEPT_NEW_ORDERS=accept == 'true',
                 RAZORPAY_TEST_ENABLED=True, RAZORPAY_WEBHOOK_ENABLED=True, RAZORPAY_REFUND_ENABLED=True,
                 RETURN_REFUND_APPROVAL_REQUIRED=True, RAZORPAY_KEY_ID=key, RAZORPAY_KEY_SECRET=secret,
@@ -61,4 +66,5 @@ def demo_mode_allowed(settings):
                 and all(getattr(settings, name, False) for name in REQUIRED_POLICIES)
                 and getattr(settings, 'RAZORPAY_DEMO_ORGANIZATION_ID', None)
                 and str(settings.RAZORPAY_DEMO_ORGANIZATION_ID) == str(settings.STOREFRONT_ORGANIZATION_ID)
-                and settings.RAZORPAY_DEMO_ORGANIZATION_ID != settings.RAZORPAY_PRIMARY_ORGANIZATION_ID)
+                and ((settings.RAZORPAY_DEMO_ORGANIZATION_ID == settings.RAZORPAY_PRIMARY_ORGANIZATION_ID)
+                     == (getattr(settings, 'RAZORPAY_DEMO_SHARED_ORGANIZATION', False) is True)))

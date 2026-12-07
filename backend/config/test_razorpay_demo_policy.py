@@ -32,6 +32,32 @@ class DemoPolicyTests(unittest.TestCase):
             with self.subTest(fields=tuple(changes)), self.assertRaises(RuntimeError):
                 configuration({**fixture(), **changes})
 
+    def test_shared_academic_organization_requires_explicit_opt_in(self):
+        env = {**fixture(), 'RAZORPAY_DEMO_ORGANIZATION_ID':'1', 'STOREFRONT_ORGANIZATION_ID':'1'}
+        with self.assertRaises(RuntimeError):
+            configuration(env)
+        config = configuration({**env, 'RAZORPAY_DEMO_SHARED_ORGANIZATION':'true'})
+        self.assertTrue(config['RAZORPAY_DEMO_SHARED_ORGANIZATION'])
+        self.assertEqual(config['RAZORPAY_DEMO_ORGANIZATION_ID'],1)
+        self.assertEqual(config['RAZORPAY_PRIMARY_ORGANIZATION_ID'],1)
+        for changes in (dict(RAZORPAY_DEMO_SHARED_ORGANIZATION='maybe'),
+                        dict(RAZORPAY_DEMO_ORGANIZATION_ID='2', STOREFRONT_ORGANIZATION_ID='2'),
+                        dict(STOREFRONT_ORGANIZATION_ID='2'), dict(RAZORPAY_KEY_ID='rzp_live_fixture')):
+            with self.subTest(fields=tuple(changes)), self.assertRaises(RuntimeError):
+                configuration({**env, 'RAZORPAY_DEMO_SHARED_ORGANIZATION':'true', **changes})
+
+    def test_shared_runtime_policy_requires_matching_scope(self):
+        config = {**configuration({**fixture(), 'RAZORPAY_DEMO_SHARED_ORGANIZATION':'true',
+                  'RAZORPAY_DEMO_ORGANIZATION_ID':'1', 'STOREFRONT_ORGANIZATION_ID':'1'}),
+                  **dict.fromkeys(REQUIRED_POLICIES, True), 'SETTINGS_MODULE':'config.settings',
+                  'DEBUG':False, 'SESSION_COOKIE_SECURE':True, 'CSRF_COOKIE_SECURE':True,
+                  'STOREFRONT_ORGANIZATION_ID':'1'}
+        self.assertTrue(demo_mode_allowed(SimpleNamespace(**config)))
+        for changes in (dict(RAZORPAY_DEMO_SHARED_ORGANIZATION=False),
+                        dict(RAZORPAY_PRIMARY_ORGANIZATION_ID=2), dict(STOREFRONT_ORGANIZATION_ID='2'),
+                        dict(STAFF_TOTP_REQUIRED=False)):
+            self.assertFalse(demo_mode_allowed(SimpleNamespace(**{**config, **changes})))
+
     def test_worker_requires_explicit_non_render_environment(self):
         with self.assertRaises(RuntimeError):
             configuration(fixture(), worker=True)
