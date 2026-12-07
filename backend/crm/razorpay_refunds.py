@@ -12,6 +12,7 @@ from django.utils import timezone
 from rest_framework.exceptions import APIException
 from accounts.models import Organization
 from . import razorpay_service as gateway
+from . import razorpay_demo_scope as demo
 from .checkout_service import CheckoutConflict
 from .models import RazorpayRefund as Refund, RazorpayAttempt, BusinessApprovalRequest as Approval, AuditLog
 from .business_approvals import ApprovalConflict
@@ -132,7 +133,7 @@ def process_refund(pk):
     if Refund.objects.filter(pk=pk,return_item__isnull=False).exists() and not return_refund_enabled():
         return False
     now = timezone.now()
-    due = Refund.objects.filter(pk=pk, state__in=['QUEUED','CREATING','PENDING'], next_attempt_at__lte=now)
+    due = demo.allocations(Refund.objects.filter(pk=pk, state__in=['QUEUED','CREATING','PENDING'], next_attempt_at__lte=now), 'attempt__allocation__')
     if not due.update(next_attempt_at=now+timedelta(minutes=2)):
         return False
     row = Refund.objects.select_related('attempt').get(pk=pk)
@@ -170,7 +171,7 @@ def reconcile_refunds(limit=10):
         return {'refunds_completed':0,'refunds_deferred':0}
     counts = {'refunds_completed':0,'refunds_deferred':0}
     from .returned_refunds import enabled as return_refund_enabled
-    due = Refund.objects.filter(state__in=['QUEUED','CREATING','PENDING'],attempt__key_id=settings.RAZORPAY_KEY_ID,next_attempt_at__lte=timezone.now())
+    due = demo.allocations(Refund.objects.filter(state__in=['QUEUED','CREATING','PENDING'],attempt__key_id=settings.RAZORPAY_KEY_ID,next_attempt_at__lte=timezone.now()), 'attempt__allocation__')
     if not return_refund_enabled():
         due=due.filter(return_item__isnull=True)
     for pk in list(due.order_by('next_attempt_at','pk').values_list('pk',flat=True)[:limit]):
@@ -199,6 +200,7 @@ def submit_claimed(row):
 
 def require_recovery(row):
     from .returned_refunds import enabled as return_enabled
+    demo.require_allocation(row.attempt.allocation)
     if (not refund_enabled() or row.attempt.key_id != settings.RAZORPAY_KEY_ID
             or (row.return_item_id and not return_enabled())):
         raise CheckoutConflict('Refund policy or gateway account mismatch.')

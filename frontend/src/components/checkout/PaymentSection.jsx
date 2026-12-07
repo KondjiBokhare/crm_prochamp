@@ -7,10 +7,10 @@ const paymentMethods = [
   { id: "cod", value: "Cash on Delivery", label: "Cash on Delivery", description: "Demo selection; no courier is booked", icon: WalletCards },
 ];
 
-function PaymentSection({ selectedMethod = "Cash on Delivery", onChange, onlineEnabled = false, disabled = false }) {
+function PaymentSection({ selectedMethod = "Cash on Delivery", onChange, onlineEnabled = false, disabled = false, demoMode = false }) {
   return (
     <section className="checkout-section">
-      <div className="checkout-section-header"><div><span className="checkout-step">3</span><div><h2>Payment Method</h2><p>{storefrontOrdersApiEnabled ? onlineEnabled ? "Razorpay Test Mode only. Do not enter real payment credentials." : "Cash on delivery is available for local checkout testing. Online payment is disabled." : "Demo only — no real payment is taken."}</p></div></div></div>
+      <div className="checkout-section-header"><div><span className="checkout-step">3</span><div><h2>Payment Method</h2><p>{storefrontOrdersApiEnabled ? demoMode ? "Demo storefront — synthetic orders only. Do not enter real payment or delivery details." : onlineEnabled ? "Test Mode — no real money charged. Use Razorpay test details only." : "Cash on delivery is available for local checkout testing. Online payment is disabled." : "Demo only — no real payment is taken."}</p></div></div></div>
       <div className="payment-methods">
         {paymentMethods.map(({ value, label, description, icon: Icon }) => <button type="button" key={value} disabled={disabled || (storefrontOrdersApiEnabled && !onlineEnabled && value !== "Cash on Delivery")} aria-pressed={selectedMethod === value} className={`payment-method ${selectedMethod === value ? "selected" : ""}`} onClick={() => onChange(value)}>
           <span className="payment-radio"><span className={selectedMethod === value ? "payment-radio-dot" : ""}/></span>

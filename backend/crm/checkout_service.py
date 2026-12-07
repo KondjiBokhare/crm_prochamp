@@ -96,6 +96,9 @@ def lookup_replay(org, user, key, digest):
 
 
 def check_new_checkout(org, user, method):
+    from . import razorpay_demo_scope as demo
+    if not demo.organization_allowed(org.pk) or not demo.checkout_allowed(user):
+        raise CheckoutUnavailable('This demo storefront accepts orders only from authorized test customers.')
     now = timezone.now()
     # A bounded local anti-hoarding policy; not a complete public abuse defence.
     if Allocation.objects.filter(organization=org, actor=user, created_at__gte=now-timedelta(hours=1)).count() >= 10:

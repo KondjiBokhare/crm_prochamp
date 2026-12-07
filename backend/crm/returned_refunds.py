@@ -10,10 +10,10 @@ from .replacement_approvals import digest, disposition_evidence
 ACTION = 'AUTHORIZE_RETURN_REFUND'
 
 
-def enabled():
+def enabled(org_id=None):
     from .order_fulfillment_approvals import refund_enabled
     from .return_disposition import enabled as disposition_enabled
-    return bool(getattr(settings, 'RETURN_REFUND_APPROVAL_REQUIRED', False) and refund_enabled() and disposition_enabled())
+    return bool(getattr(settings, 'RETURN_REFUND_APPROVAL_REQUIRED', False) and refund_enabled(org_id) and disposition_enabled())
 
 
 def paise(value):
@@ -60,9 +60,12 @@ def calculate_amount(details, captured, product_id, qty):
 
 def snapshot(org_id, return_id, lock=False, existing=None):
     from .return_approvals import _snapshot, INSPECT
-    if not enabled():
+    if not enabled(org_id):
         raise ApprovalConflict('Returned product test refund is disabled.')
     ret, evidence = _snapshot(org_id, return_id, lock=lock, action=INSPECT, after_inspection=True, refund_record=existing)
+    from .razorpay_demo_scope import order_allowed
+    if not order_allowed(ret.order):
+        raise ApprovalConflict('Order is outside the authorized demo scope.')
     item = ret.secure_item
     if item.preferred_resolution != 'REFUND' or SecureReplacement.objects.filter(item=item).exists():
         raise ApprovalConflict('An unresolved refund-only return is required.')

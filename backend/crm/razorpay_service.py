@@ -15,6 +15,8 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from config.razorpay_staging import staging_mode_allowed
+from config.razorpay_demo import demo_mode_allowed
+from . import razorpay_demo_scope as demo
 from accounts.models import Organization
 from .business_approvals import StrictSerializer
 from .checkout_service import CheckoutConflict, CheckoutUnavailable
@@ -23,7 +25,7 @@ from .storefront_account_views import IsStorefrontCustomer, _storefront_customer
 
 
 def enabled():
-    return bool(((settings.DEBUG and not getattr(settings, 'RAZORPAY_STAGING_ENABLED', False)) or staging_mode_allowed(settings)) and connection.vendor == 'postgresql'
+    return bool(((settings.DEBUG and not getattr(settings, 'RAZORPAY_STAGING_ENABLED', False) and not demo.active()) or staging_mode_allowed(settings) or demo_mode_allowed(settings)) and connection.vendor == 'postgresql'
         and getattr(settings, 'RAZORPAY_TEST_ENABLED', False)
         and getattr(settings, 'SECURE_CHECKOUT_ENABLED', False)
         and getattr(settings, 'PRODUCT_CREATE_APPROVAL_REQUIRED', False)
@@ -83,11 +85,12 @@ def gateway(method, path, body=None, *, refund_idempotency=None):
 
 def owned_allocation(request, number):
     org, _ = _storefront_customer_context(request)
-    return get_object_or_404(Allocation.objects.select_related('order'), organization=org,
+    return get_object_or_404(demo.allocations(Allocation.objects.select_related('order')), organization=org,
         actor=request.user, order__source_user=request.user, order__organization=org, order__order_number=number)
 
 
 def locked_allocation(record):
+    demo.require_allocation(record)
     Organization.objects.select_for_update().get(pk=record.organization_id)
     allocation = Allocation.objects.select_for_update().get(pk=record.pk, organization_id=record.organization_id, actor_id=record.actor_id)
     order = Order.objects.select_for_update().get(pk=allocation.order_id, organization_id=record.organization_id, source_user_id=record.actor_id)
@@ -114,6 +117,9 @@ def payment_config(attempt):
 
 
 def start_payment(record):
+    demo.require_allocation(record)
+    if demo.active() and not demo.customer_allowed(record.actor):
+        raise CheckoutConflict('Only authorized demo customers may start a test payment.')
     # Persist the creation claim BEFORE external I/O. A timeout or process crash cannot
     # cause a second remote order; operator reconciliation is needed for ambiguous creates.
     with transaction.atomic():
@@ -160,6 +166,7 @@ def validate_capture(attempt, remote, payment_id):
 
 
 def verify_payment(record, data):
+    demo.require_allocation(record)
     attempt = get_object_or_404(RazorpayAttempt, allocation=record)
     payment_id = data['razorpay_payment_id']
     if (attempt.key_id != settings.RAZORPAY_KEY_ID or not attempt.gateway_order_id
@@ -181,6 +188,7 @@ def verify_payment(record, data):
 
 
 def commit_capture(record, remote, payment_id):
+    demo.require_allocation(record)
     with transaction.atomic():
         allocation, order = locked_allocation(record)
         attempt = RazorpayAttempt.objects.select_for_update().get(allocation=allocation)
@@ -220,7 +228,8 @@ class RazorpayCapabilityView(APIView):
     permission_classes = [IsStorefrontCustomer]
 
     def get(self, request):
-        return Response({'test_enabled': enabled()})
+        return Response({'test_enabled': enabled() and demo.checkout_allowed(request.user),
+                         'demo_mode': demo.active(), 'checkout_allowed': demo.checkout_allowed(request.user)})
 
 
 class RazorpayStartView(APIView):
@@ -256,6 +265,7 @@ class RazorpayReconcileView(APIView):
 
 def reconcile_payment(record):
     """Shared trusted reconciliation for customer and local worker."""
+    demo.require_allocation(record)
     attempt = get_object_or_404(RazorpayAttempt, allocation=record)
     if attempt.key_id != settings.RAZORPAY_KEY_ID or not attempt.gateway_order_id:
         raise CheckoutConflict('Gateway creation requires operator reconciliation.')

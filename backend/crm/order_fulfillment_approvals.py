@@ -28,9 +28,10 @@ CANCELLATION_ACTIONS = (CANCEL, REFUND, *PACKED_ACTIONS)
 ACTIONS = (ACTION, *CANCELLATION_ACTIONS)
 
 
-def refund_enabled():
+def refund_enabled(org_id=None):
     from .razorpay_service import enabled as payment_enabled
-    return bool(enabled() and payment_enabled() and getattr(settings, 'RAZORPAY_REFUND_ENABLED', False))
+    from .razorpay_demo_scope import organization_allowed
+    return bool((org_id is None or organization_allowed(org_id)) and enabled() and payment_enabled() and getattr(settings, 'RAZORPAY_REFUND_ENABLED', False))
 
 
 def enabled():
@@ -148,8 +149,11 @@ def _cancellation_snapshot(org_id, order_id, *, lock=False, paid=False, allow_re
     if order.crm_data.get('source') == REPLACEMENT_SOURCE:
         raise ApprovalConflict('Replacement cancellation requires a separate stock reconciliation workflow.')
     if paid:
-        if not refund_enabled() or order.crm_data.get('paymentMethod') == 'Cash on Delivery':
+        if not refund_enabled(org_id) or order.crm_data.get('paymentMethod') == 'Cash on Delivery':
             raise ApprovalConflict('Test refund is unavailable or order is not prepaid.')
+        from .razorpay_demo_scope import order_allowed
+        if not order_allowed(order):
+            raise ApprovalConflict('Order is outside the authorized demo scope.')
         attempt = RazorpayAttempt.objects.get(allocation_id=evidence['allocation_id'])
         if attempt.key_id != settings.RAZORPAY_KEY_ID or not 100 <= attempt.amount <= 10000000:
             raise ApprovalConflict('Payment account or amount requires reconciliation.')
@@ -226,7 +230,7 @@ class FulfillmentCapabilitiesView(CategoryApprovalCapabilitiesView):
     def get(self, request):
         from rest_framework.response import Response
         active = enabled()
-        return Response({'enabled':active,'stage':_stage(request.user,'orders') if active else None, **({'refund_enabled':True} if refund_enabled() else {})})
+        return Response({'enabled':active,'stage':_stage(request.user,'orders') if active else None, **({'refund_enabled':True} if refund_enabled(request.user.organization_id) else {})})
 
 
 class FulfillmentTargetsView(APIView):

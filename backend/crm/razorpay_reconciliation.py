@@ -16,6 +16,7 @@ from django.views.decorators.http import require_POST
 from rest_framework.exceptions import APIException
 
 from . import razorpay_service as gateway
+from . import razorpay_demo_scope as demo
 from .checkout_service import CheckoutConflict, release_unstarted_gateway_reservation
 from .models import CheckoutAllocation as Allocation, RazorpayAttempt as Attempt, RazorpayWebhookReceipt as Receipt
 
@@ -79,6 +80,11 @@ def webhook(request):
                 raise ValueError()
     except (KeyError, TypeError, ValueError, RecursionError):
         return JsonResponse({'error': 'Invalid event payload'}, status=400)
+    if demo.active():
+        attempts = demo.allocations(Attempt.objects.filter(key_id=settings.RAZORPAY_KEY_ID), 'allocation__')
+        known = attempts.filter(gateway_payment_id=payment_id) if event in REFUND_EVENTS else attempts.filter(gateway_order_id=order_id)
+        if not known.exists():
+            return JsonResponse({'accepted': True, 'ignored': True})
     digest = hashlib.sha256(body).hexdigest()
     try:
         with transaction.atomic():
@@ -95,10 +101,19 @@ def webhook(request):
     return JsonResponse({'accepted': True})
 
 
+def scoped_receipts(queryset):
+    if demo.active():
+        attempts = demo.allocations(Attempt.objects.filter(key_id=settings.RAZORPAY_KEY_ID), 'allocation__')
+        queryset = queryset.filter(key_id=settings.RAZORPAY_KEY_ID).filter(
+            Q(event_type__in=EVENTS - REFUND_EVENTS, gateway_order_id__in=attempts.exclude(gateway_order_id='').values('gateway_order_id'))
+            | Q(event_type__in=REFUND_EVENTS, gateway_payment_id__in=attempts.exclude(gateway_payment_id='').values('gateway_payment_id')))
+    return queryset
+
+
 def process_receipt(pk):
     now = timezone.now()
     # Claim for 2 minutes, but don't hold a DB transaction over network IO.
-    if not Receipt.objects.filter(pk=pk, state='PENDING', next_attempt_at__lte=now).update(
+    if not scoped_receipts(Receipt.objects.filter(pk=pk, state='PENDING', next_attempt_at__lte=now)).update(
             attempts=F('attempts')+1, next_attempt_at=now+timedelta(minutes=2)):
         return False
     receipt = Receipt.objects.get(pk=pk)
@@ -110,8 +125,8 @@ def process_receipt(pk):
                 return False
             Receipt.objects.filter(pk=pk,state='PENDING').update(state='DONE')
             return True
-        attempt = Attempt.objects.filter(gateway_order_id=receipt.gateway_order_id,
-            key_id=receipt.key_id).select_related('allocation').first()
+        attempt = demo.allocations(Attempt.objects.filter(gateway_order_id=receipt.gateway_order_id,
+            key_id=receipt.key_id), 'allocation__').select_related('allocation').first()
         if not attempt or receipt.key_id != settings.RAZORPAY_KEY_ID:
             raise CheckoutConflict('Unknown gateway order')
         if attempt.state == Attempt.State.PAID:
@@ -135,14 +150,14 @@ def reconcile_batch(limit=10):
     gateway.require_enabled()
     now = timezone.now()
     counts = {'events': 0, 'paid': 0, 'released': 0, 'deferred': 0}
-    for pk in list(Receipt.objects.filter(state='PENDING', next_attempt_at__lte=now,
-            key_id=settings.RAZORPAY_KEY_ID).order_by('next_attempt_at', 'pk').values_list('pk', flat=True)[:limit]):
+    for pk in list(scoped_receipts(Receipt.objects.filter(state='PENDING', next_attempt_at__lte=now,
+            key_id=settings.RAZORPAY_KEY_ID)).order_by('next_attempt_at', 'pk').values_list('pk', flat=True)[:limit]):
         if process_receipt(pk):
             counts['events'] += 1
         else:
             counts['deferred'] += 1
     due = Q(last_checked_at__isnull=True) | Q(last_checked_at__lte=now-timedelta(minutes=2))
-    ready = Attempt.objects.filter(due, state=Attempt.State.READY, key_id=settings.RAZORPAY_KEY_ID)
+    ready = demo.allocations(Attempt.objects.filter(due, state=Attempt.State.READY, key_id=settings.RAZORPAY_KEY_ID), 'allocation__')
     for pk in list(ready.order_by(F('last_checked_at').asc(nulls_first=True), 'pk').values_list('pk', flat=True)[:limit]):
         if not ready.filter(pk=pk).update(last_checked_at=timezone.now()):
             continue
@@ -154,9 +169,9 @@ def reconcile_batch(limit=10):
                 counts['deferred'] += 1
         except APIException:
             counts['deferred'] += 1
-    unstarted = Allocation.objects.filter(state=Allocation.State.HELD, expires_at__isnull=True,
+    unstarted = demo.allocations(Allocation.objects.filter(state=Allocation.State.HELD, expires_at__isnull=True,
         created_at__lte=now-timedelta(minutes=15), razorpay_attempt__isnull=True,
-        order__status='PENDING', order__crm_data__paymentStatus='Unpaid — Razorpay test reservation')
+        order__status='PENDING', order__crm_data__paymentStatus='Unpaid — Razorpay test reservation'))
     for org, pk in list(unstarted.order_by('created_at', 'pk').values_list('organization_id', 'pk')[:limit]):
         try:
             counts['released'] += int(release_unstarted_gateway_reservation(org, pk))
@@ -172,8 +187,8 @@ def process_refund_receipt(receipt):
     from .business_approvals import ApprovalConflict
     if receipt.key_id != settings.RAZORPAY_KEY_ID:
         raise CheckoutConflict('Gateway account mismatch.')
-    row = Refund.objects.filter(attempt__gateway_payment_id=receipt.gateway_payment_id,
-        attempt__key_id=receipt.key_id).select_related('attempt').first()
+    row = demo.allocations(Refund.objects.filter(attempt__gateway_payment_id=receipt.gateway_payment_id,
+        attempt__key_id=receipt.key_id), 'attempt__allocation__').select_related('attempt').first()
     if row is None:
         # Provider auto-refund or external refund, not an authorized local operation.
         raise CheckoutConflict('Unknown local refund.')

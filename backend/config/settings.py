@@ -433,7 +433,7 @@ SECURE_CHECKOUT_ENABLED = os.getenv("SECURE_CHECKOUT_ENABLED", "false").lower() 
 ORDER_FULFILLMENT_APPROVAL_REQUIRED = os.getenv("ORDER_FULFILLMENT_APPROVAL_REQUIRED", "false").lower() in {"true", "1", "yes"}
 CHECKOUT_RESERVATION_TEST_MODE = False
 
-# Online payments remain disabled in base settings; use isolated staging settings.
+# Online payments are disabled by default; dedicated staging or explicit demo opt-in only.
 RAZORPAY_TEST_ENABLED = False
 RAZORPAY_KEY_ID = ""
 RAZORPAY_KEY_SECRET = ""
@@ -458,3 +458,10 @@ COMMUNICATION_APPROVAL_REQUIRED = True
 CUSTOMER_NOTIFICATION_EMAIL_ENABLED = os.getenv("CUSTOMER_NOTIFICATION_EMAIL_ENABLED", "false").lower() in {"true", "1", "yes"}
 PROMOTION_APPROVAL_REQUIRED = os.getenv("PROMOTION_APPROVAL_REQUIRED", "false").lower() in {"true", "1", "yes"}
 REVIEW_APPROVAL_REQUIRED = os.getenv("REVIEW_APPROVAL_REQUIRED", "false").lower() in {"true", "1", "yes"}
+
+# Default production behavior remains unchanged. Only this explicit Render demo
+# opt-in loads gateway credentials; local/staging settings retain their own policy.
+RAZORPAY_DEMO_ENABLED = False
+if os.getenv('RENDER') == 'true' and os.getenv('RAZORPAY_DEMO_ENABLED') == 'true':
+    from .razorpay_demo import configuration
+    globals().update(configuration(os.environ))

@@ -101,12 +101,21 @@ function Checkout() {
   const [paymentMethod, setPaymentMethod] =
     useState("Cash on Delivery");
   const [onlineEnabled, setOnlineEnabled] = useState(false);
+  const [demoMode, setDemoMode] = useState(false);
+  const [checkoutAllowed, setCheckoutAllowed] = useState(!storefrontOrdersApiEnabled);
   useEffect(() => {
     let active = true;
     setOnlineEnabled(false);
+    setDemoMode(false);
+    setCheckoutAllowed(!storefrontOrdersApiEnabled);
     if (storefrontOrdersApiEnabled && user?.role === 'CUSTOMER' && !isInitializing) {
       authenticatedRequest('/api/storefront/account/payments/capabilities/', {method:'GET'})
-        .then(result => { if(active) setOnlineEnabled(result?.test_enabled === true); })
+        .then(result => {
+          if (!active) return;
+          setOnlineEnabled(result?.test_enabled === true);
+          setDemoMode(result?.demo_mode === true);
+          setCheckoutAllowed(result?.checkout_allowed === true || (result?.demo_mode !== true && result?.checkout_allowed === undefined));
+        })
         .catch(() => {});
     }
     return () => { active = false; };
@@ -286,7 +295,8 @@ function Checkout() {
               selectedMethod={paymentMethod}
               onChange={setPaymentMethod}
               onlineEnabled={onlineEnabled}
-              disabled={checkoutBusy}
+              disabled={checkoutBusy || !checkoutAllowed}
+              demoMode={demoMode}
             />
 
           </main>
@@ -301,6 +311,8 @@ function Checkout() {
   address={address}
   paymentMethod={paymentMethod}
   onlineEnabled={onlineEnabled}
+  checkoutAllowed={checkoutAllowed}
+  demoMode={demoMode}
   customerEmail={user?.email || ""}
   authenticatedRequest={authenticatedRequest}
   checkoutMode={isBuyNow ? "buy_now" : "cart"}

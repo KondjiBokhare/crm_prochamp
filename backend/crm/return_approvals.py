@@ -237,7 +237,7 @@ class ReturnCapabilitiesView(APIView):
     crm_page_permission = 'returns'
     def get(self, request):
         active = enabled()
-        return Response({'enabled': active, 'stage': _stage(request.user, 'returns') if active else None, **({'replacement_enabled':True} if replacement.enabled() else {}), **({'return_refund_enabled':True} if returned_refunds.enabled() else {})})
+        return Response({'enabled': active, 'stage': _stage(request.user, 'returns') if active else None, **({'replacement_enabled':True} if replacement.enabled() else {}), **({'return_refund_enabled':True} if returned_refunds.enabled(request.user.organization_id) else {})})
 
 
 class ReturnRecordsView(APIView):

@@ -696,6 +696,9 @@ class StorefrontOrderListCreateView(APIView):
             "legacyImported": False,
             "source": "secure-checkout-v1",
         }
+        from . import razorpay_demo_scope as demo
+        if demo.active():
+            details['paymentDemoScope'] = organization.pk
         order = Order.objects.create(
             organization=organization,
             customer=customer,

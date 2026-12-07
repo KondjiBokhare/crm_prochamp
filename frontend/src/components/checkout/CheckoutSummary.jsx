@@ -22,6 +22,8 @@ function CheckoutSummary({
   address,
   paymentMethod,
   onlineEnabled = false,
+  checkoutAllowed = true,
+  demoMode = false,
   customerEmail = "",
   authenticatedRequest,
   checkoutMode = "cart",
@@ -108,7 +110,7 @@ function CheckoutSummary({
   };
 
   const handlePlaceOrder = async () => {
-    if (placedRef.current || couponRequestRef.current) return;
+    if (!checkoutAllowed || placedRef.current || couponRequestRef.current) return;
 
     setError("");
 
@@ -330,6 +332,7 @@ function CheckoutSummary({
         onClick={handlePlaceOrder}
         disabled={
           saving ||
+          !checkoutAllowed ||
           (storefrontOrdersApiEnabled && !onlineEnabled && paymentMethod !== "Cash on Delivery") ||
           couponBusy ||
           !cartItems.length ||
@@ -344,7 +347,7 @@ function CheckoutSummary({
       </button>
 
       <p className="checkout-demo-note">
-        {storefrontOrdersApiEnabled ? "Server-validated checkout. Online payments, when enabled, use Razorpay Test Mode only. No courier is booked." : "Demo order only; no real payment or delivery."}
+        {demoMode && !checkoutAllowed ? "Demo checkout is closed or your account is not authorized. Contact the demo operator." : demoMode ? "Test environment only. No real money or delivery." : storefrontOrdersApiEnabled ? "Server-validated checkout. Online payments, when enabled, use Razorpay Test Mode only. No courier is booked." : "Demo order only; no real payment or delivery."}
       </p>
 
       <div className="checkout-security">

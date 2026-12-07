@@ -17,7 +17,7 @@ services:
     rootDir: backend
     buildCommand: bash build.sh
     # preDeployCommand: python manage.py migrate --noinput
-    startCommand: python manage.py check_security_readiness --production && python manage.py migrate --noinput && gunicorn config.wsgi:application --bind 0.0.0.0:$PORT
+    startCommand: python manage.py check_security_readiness --production && python manage.py migrate --noinput && python manage.py check_razorpay_demo --if-enabled && gunicorn config.wsgi:application --bind 0.0.0.0:$PORT
     healthCheckPath: /health/
     autoDeployTrigger: "off"
 
