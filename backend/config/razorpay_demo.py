@@ -45,13 +45,19 @@ def configuration(env, *, worker=False):
     require(accept in ('true', 'false'), 'invalid new-order switch')
     raw_buyers = env.get('RAZORPAY_DEMO_CUSTOMER_IDS', '').strip()
     buyers = frozenset(positive_id(x.strip()) for x in raw_buyers.split(',')) if raw_buyers else frozenset()
-    require(len(buyers) <= 20 and (accept == 'false' or bool(buyers)), 'provide 1–20 authorized demo customers before opening checkout')
+    all_customers = env.get('RAZORPAY_DEMO_ALL_CUSTOMERS', 'false')
+    require(all_customers in ('true', 'false'), 'invalid all-customer switch')
+    require(all_customers == 'false' or (shared == 'true' and not buyers),
+            'all-customer mode requires shared academic organization and an empty buyer list')
+    require(len(buyers) <= 20 and (accept == 'false' or bool(buyers) or all_customers == 'true'),
+            'provide authorized demo customers or explicitly enable all-customer mode before opening checkout')
     key, secret, webhook = (env.get(name, '') for name in ('RAZORPAY_KEY_ID', 'RAZORPAY_KEY_SECRET', 'RAZORPAY_WEBHOOK_SECRET'))
     require(re.fullmatch(r'rzp_test_[A-Za-z0-9]+', key) and bool(secret) and len(webhook) >= 32 and webhook != secret,
             'test API credentials and distinct webhook secret required')
     return dict(RAZORPAY_DEMO_ENABLED=True, RAZORPAY_DEMO_ORGANIZATION_ID=demo,
                 RAZORPAY_PRIMARY_ORGANIZATION_ID=primary, RAZORPAY_DEMO_CUSTOMER_IDS=buyers,
                 RAZORPAY_DEMO_SHARED_ORGANIZATION=shared == 'true',
+                RAZORPAY_DEMO_ALL_CUSTOMERS=all_customers == 'true',
                 RAZORPAY_DEMO_ACCEPT_NEW_ORDERS=accept == 'true',
                 RAZORPAY_TEST_ENABLED=True, RAZORPAY_WEBHOOK_ENABLED=True, RAZORPAY_REFUND_ENABLED=True,
                 RETURN_REFUND_APPROVAL_REQUIRED=True, RAZORPAY_KEY_ID=key, RAZORPAY_KEY_SECRET=secret,
@@ -64,6 +70,9 @@ def demo_mode_allowed(settings):
                 and not settings.DEBUG and settings.SECURE_SSL_REDIRECT
                 and settings.SESSION_COOKIE_SECURE and settings.CSRF_COOKIE_SECURE
                 and all(getattr(settings, name, False) for name in REQUIRED_POLICIES)
+                and (not getattr(settings, 'RAZORPAY_DEMO_ALL_CUSTOMERS', False)
+                     or (getattr(settings, 'RAZORPAY_DEMO_SHARED_ORGANIZATION', False) is True
+                         and not getattr(settings, 'RAZORPAY_DEMO_CUSTOMER_IDS', ())))
                 and getattr(settings, 'RAZORPAY_DEMO_ORGANIZATION_ID', None)
                 and str(settings.RAZORPAY_DEMO_ORGANIZATION_ID) == str(settings.STOREFRONT_ORGANIZATION_ID)
                 and ((settings.RAZORPAY_DEMO_ORGANIZATION_ID == settings.RAZORPAY_PRIMARY_ORGANIZATION_ID)

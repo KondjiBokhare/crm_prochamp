@@ -18,9 +18,9 @@ Use the configured isolated Docker PostgreSQL and its separate test database. SQ
 
 ## Use the existing academic organization (no new tenant)
 
-For an academic-only deployment, keep the existing storefront organization, catalog, staff and customers. Confirm that no real orders or fulfillment are taking place; back up the database. Choose only synthetic/test customer accounts you control. Do not use real payment or delivery details. The new-order switch and customer allowlist apply to COD as well as online checkout while demo mode is active. Existing orders are not rewritten or retroactively marked. Inventory reservations, approved returns, coupon consumption and reporting behave normally against the existing organization, so demo figures will appear alongside earlier project data.
+For an academic-only deployment, keep the existing storefront organization, catalog, staff and customers. Confirm that no real orders or fulfillment are taking place; back up the database. For public academic demos, explicitly enable all-customer mode; every eligible authenticated customer in this organization may place test orders. Use synthetic data only. Public access increases stock-reservation and gateway-abuse risk; existing per-account limits remain, not a complete public abuse defense. Do not use real payment or delivery details. The new-order switch applies to COD as well as online checkout. The optional customer allowlist remains available for controlled demos. Existing orders are not rewritten or retroactively marked. Inventory reservations, approved returns, coupon consumption and reporting behave normally against the existing organization, so demo figures will appear alongside earlier project data.
 
-Use the same existing organization ID for `RAZORPAY_PRIMARY_ORGANIZATION_ID`, `RAZORPAY_DEMO_ORGANIZATION_ID` and `STOREFRONT_ORGANIZATION_ID` (expected 1; verify). Set `RAZORPAY_DEMO_SHARED_ORGANIZATION=true` on both Render and the laptop worker. With the switch absent/false, the separate-tenant requirement and name check remain unchanged. The existing organization does not need a `Demo ` name prefix in shared mode. Keep new-order creation disabled until the preflight, buyer allowlist, webhook and worker have been verified. Skip the separate-organization provisioning section below. Do not flip the shared flag or IDs while transactions are unresolved.
+Use the same existing organization ID for `RAZORPAY_PRIMARY_ORGANIZATION_ID`, `RAZORPAY_DEMO_ORGANIZATION_ID` and `STOREFRONT_ORGANIZATION_ID` (expected 1; verify). Set `RAZORPAY_DEMO_SHARED_ORGANIZATION=true` on both Render and the laptop worker. With the switch absent/false, the separate-tenant requirement and name check remain unchanged. The existing organization does not need a `Demo ` name prefix in shared mode. Keep new-order creation disabled until the preflight, customer access policy, webhook and worker have been verified. Skip the separate-organization provisioning section below. Do not flip the shared flag or IDs while transactions are unresolved.
 
 ## Provision a separate demo organization (alternative)
 
@@ -46,7 +46,8 @@ Set these together only after verifying the chosen academic organization (or pro
 | RAZORPAY_DEMO_SHARED_ORGANIZATION | true for academic shared mode; false for separate tenant |
 | STOREFRONT_ORGANIZATION_ID | same demo organization ID (existing ID in shared mode) |
 | RAZORPAY_DEMO_ACCEPT_NEW_ORDERS | false initially |
-| RAZORPAY_DEMO_CUSTOMER_IDS | empty initially; later comma-separated synthetic user IDs |
+| RAZORPAY_DEMO_ALL_CUSTOMERS | true for open academic shared mode; false for restricted mode |
+| RAZORPAY_DEMO_CUSTOMER_IDS | omit or leave empty in all-customer mode; otherwise comma-separated synthetic user IDs |
 | RAZORPAY_KEY_ID | existing matching `rzp_test_...` ID |
 | RAZORPAY_KEY_SECRET | existing matching test API secret |
 | RAZORPAY_WEBHOOK_SECRET | distinct secret at least 32 characters, matching the test webhook |
@@ -63,13 +64,13 @@ Set these together only after verifying the chosen academic organization (or pro
 
 Keep all existing signing, MFA, audit, database and Redis credentials/configuration unchanged. Approval/quotas remain enforced; payment/refund/webhook flags are set only by the guarded demo configuration. Use dedicated Razorpay test account/key scope where possible; verify ownership of any reused test keys. No need to change frontend environment variables; redeploy updated frontend. Check HTTPS and health on actual origin. Do not add secrets to GitHub or frontend. No separate paid service is created by this patch.
 
-After the frozen demo deployment, use an existing synthetic buyer account or register one through the normal verified workflow. From the private-admin-configured terminal in `backend`, query IDs only (replace 2 with the actual demo ID, typically 1 in shared mode):
+After the frozen demo deployment, use an existing synthetic buyer account or register one through the normal verified workflow. In shared mode with `RAZORPAY_DEMO_ALL_CUSTOMERS=true`, remove `RAZORPAY_DEMO_CUSTOMER_IDS` (or leave it empty); skip the ID query and allowlist instructions below. Once webhook and worker are verified, set `RAZORPAY_DEMO_ACCEPT_NEW_ORDERS=true`. All eligible authenticated customers in the configured organization can then place COD or online test orders without individual configuration. From the private-admin-configured terminal in `backend`, query IDs only (replace 2 with the actual demo ID, typically 1 in shared mode):
 
 ```bash
 python manage.py shell --settings=config.private_admin_settings -c "from accounts.models import User; print(list(User.objects.filter(organization_id=2,role='CUSTOMER',is_active=True).values_list('id',flat=True)))"
 ```
 
-Verify each account belongs to your synthetic test users before adding its ID; IDs are not authentication credentials. Set `RAZORPAY_DEMO_CUSTOMER_IDS` to those IDs and `RAZORPAY_DEMO_ACCEPT_NEW_ORDERS=true`. Preflight rejects mismatched tenants, invalid users, weak/missing gateway configuration and missing required approval policies. Only explicitly selected demo buyers can create new orders, including COD, during the demo period. New demo orders are server-marked; the refund and reconciliation paths filter to the demo tenant and marker. Unmarked old orders are not processed by demo reconciliation.
+Verify each account belongs to your synthetic test users before adding its ID; IDs are not authentication credentials. Set `RAZORPAY_DEMO_CUSTOMER_IDS` to those IDs and `RAZORPAY_DEMO_ACCEPT_NEW_ORDERS=true`. Preflight rejects mismatched tenants, invalid users, weak/missing gateway configuration and missing required approval policies. In restricted mode only explicitly selected demo buyers can create new orders, including COD. In explicitly enabled all-customer shared mode, all eligible authenticated customers in that organization may order. New demo orders are server-marked; the refund and reconciliation paths filter to the demo tenant and marker. Unmarked old orders are not processed by demo reconciliation.
 
 ## Webhook and worker
 
@@ -95,6 +96,7 @@ export RAZORPAY_DEMO_ORGANIZATION_ID=2 STOREFRONT_ORGANIZATION_ID=2
 export RAZORPAY_DEMO_ACCEPT_NEW_ORDERS=false
 # Worker does not need a buyer allowlist to settle previously authorized orders.
 export RAZORPAY_DEMO_CUSTOMER_IDS=''
+# In shared all-customer mode also export RAZORPAY_DEMO_ALL_CUSTOMERS=true.
 export STAFF_TOTP_REQUIRED=true ACTION_STEP_UP_REQUIRED=true
 export PRODUCT_CREATE_APPROVAL_REQUIRED=true COUPON_APPROVAL_REQUIRED=true
 export SECURE_CHECKOUT_ENABLED=true ORDER_FULFILLMENT_APPROVAL_REQUIRED=true
@@ -112,7 +114,7 @@ Replace example IDs. For shared mode, use `export RAZORPAY_DEMO_SHARED_ORGANIZAT
 
 ## End-to-end acceptance
 
-- Separate mode: primary organization records and stock remain unchanged. Shared academic mode: existing stock/coupon/reporting changes are expected; verify historical unmarked orders cannot be processed by demo gateway operations. Unauthorized customer gets 503 when attempting checkout, and another tenant cannot start/reconcile/refund demo payments.
+- Separate mode: primary organization records and stock remain unchanged. Shared academic mode: existing stock/coupon/reporting changes are expected; verify historical unmarked orders cannot be processed by demo gateway operations. In restricted mode, unlisted customers cannot check out. In all-customer mode, verify two newly registered eligible customers can check out without an ID list, while inactive, locked, non-customer and other-tenant identities are denied. Verify that the new-order freeze still blocks new checkout in both modes and another tenant cannot start/reconcile/refund demo payments.
 - Test checkout shows no real money warning. Complete test payment, verify capture and amount; test interrupted payment using My Orders/reconciliation. Test failed payment, duplicate callback/webhook and replayed request. No order confirmation without verified captured payment.
 - With independently authorized staff, test full cancellation refund and eligible returned-item partial refund; observe queued/pending then processed status only after verified gateway result. Existing one-refund-per-payment and return eligibility limitations remain. Never send real money or ship demo products.
 - Check both customer and CRM UI, original payment source (test simulation), audit records, refund records, stock, and tenant analytics. Confirm worker is processing only scoped rows. Test feature-off rollback in isolated DB first.

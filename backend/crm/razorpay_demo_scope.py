@@ -12,8 +12,20 @@ def organization_allowed(org_id):
 
 
 def customer_allowed(user):
-    return not active() or (user.organization_id == settings.RAZORPAY_DEMO_ORGANIZATION_ID
-                            and user.pk in settings.RAZORPAY_DEMO_CUSTOMER_IDS)
+    if not active():
+        return True
+    eligible = (getattr(user, 'is_authenticated', False) and getattr(user, 'is_active', False)
+                and getattr(user, 'role', None) == 'CUSTOMER'
+                and not getattr(user, 'is_staff', False) and not getattr(user, 'is_superuser', False)
+                and not getattr(user, 'security_locked_at', None)
+                and getattr(user, 'organization_id', None) == settings.RAZORPAY_DEMO_ORGANIZATION_ID)
+    if not eligible:
+        return False
+    if getattr(settings, 'RAZORPAY_DEMO_ALL_CUSTOMERS', False):
+        return (getattr(settings, 'RAZORPAY_DEMO_SHARED_ORGANIZATION', False) is True
+                and not settings.RAZORPAY_DEMO_CUSTOMER_IDS
+                and settings.RAZORPAY_DEMO_ORGANIZATION_ID == settings.RAZORPAY_PRIMARY_ORGANIZATION_ID)
+    return user.pk in settings.RAZORPAY_DEMO_CUSTOMER_IDS
 
 
 def checkout_allowed(user):

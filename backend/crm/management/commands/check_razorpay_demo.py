@@ -31,6 +31,8 @@ class Command(BaseCommand):
             raise CommandError('Configured demo organization does not exist or is not eligible.')
         if getattr(settings, 'RAZORPAY_DEMO_SHARED_ORGANIZATION', False):
             self.stdout.write(self.style.WARNING('Academic shared organization: test orders affect existing stock, coupons and reporting. No real fulfillment.'))
+        if getattr(settings, 'RAZORPAY_DEMO_ALL_CUSTOMERS', False):
+            self.stdout.write(self.style.WARNING('All eligible customers in the academic organization can check out when open; no buyer IDs required.'))
         buyers = settings.RAZORPAY_DEMO_CUSTOMER_IDS
         if User.objects.filter(pk__in=buyers, organization_id=settings.RAZORPAY_DEMO_ORGANIZATION_ID,
                 role=User.Role.CUSTOMER, is_active=True, is_staff=False, is_superuser=False,

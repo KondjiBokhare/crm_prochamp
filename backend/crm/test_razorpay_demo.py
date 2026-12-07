@@ -14,12 +14,29 @@ from .test_checkout_allocation import CheckoutFixtures
 @override_settings(RAZORPAY_DEMO_ENABLED=True, RAZORPAY_DEMO_ORGANIZATION_ID=2,
                    RAZORPAY_DEMO_CUSTOMER_IDS={12}, RAZORPAY_DEMO_ACCEPT_NEW_ORDERS=True)
 class ScopeTests(SimpleTestCase):
+    def buyer(self, pk=12, organization_id=2, **changes):
+        return SimpleNamespace(**{**dict(pk=pk, organization_id=organization_id, is_authenticated=True,
+            is_active=True, role='CUSTOMER', is_staff=False, is_superuser=False, security_locked_at=None), **changes})
+
     def test_only_selected_tenant_and_buyer(self):
-        self.assertTrue(demo.customer_allowed(SimpleNamespace(pk=12,organization_id=2)))
-        self.assertFalse(demo.customer_allowed(SimpleNamespace(pk=12,organization_id=1)))
-        self.assertFalse(demo.customer_allowed(SimpleNamespace(pk=13,organization_id=2)))
+        self.assertTrue(demo.customer_allowed(self.buyer()))
+        self.assertFalse(demo.customer_allowed(self.buyer(organization_id=1)))
+        self.assertFalse(demo.customer_allowed(self.buyer(pk=13)))
         with self.settings(RAZORPAY_DEMO_ACCEPT_NEW_ORDERS=False):
-            self.assertFalse(demo.checkout_allowed(SimpleNamespace(pk=12,organization_id=2)))
+            self.assertFalse(demo.checkout_allowed(self.buyer()))
+
+    @override_settings(RAZORPAY_DEMO_ALL_CUSTOMERS=True, RAZORPAY_DEMO_SHARED_ORGANIZATION=True,
+                       RAZORPAY_PRIMARY_ORGANIZATION_ID=2, RAZORPAY_DEMO_CUSTOMER_IDS=frozenset())
+    def test_all_customer_mode_checks_eligibility_and_freeze(self):
+        self.assertTrue(demo.checkout_allowed(self.buyer(pk=100)))
+        self.assertTrue(demo.checkout_allowed(self.buyer(pk=101)))
+        for changes in (dict(organization_id=1), dict(is_authenticated=False), dict(is_active=False),
+                        dict(role='MANAGEMENT'), dict(is_staff=True), dict(is_superuser=True), dict(security_locked_at='locked')):
+            with self.subTest(changes=changes):
+                self.assertFalse(demo.checkout_allowed(self.buyer(**changes)))
+        with self.settings(RAZORPAY_DEMO_ACCEPT_NEW_ORDERS=False):
+            self.assertFalse(demo.checkout_allowed(self.buyer(pk=100)))
+            self.assertTrue(demo.customer_allowed(self.buyer(pk=100)))
 
     def test_allocation_requires_both_tenant_and_server_marker(self):
         for tenant, marker, allowed in ((2,2,True),(1,2,False),(2,1,False),(2,None,False)):
@@ -97,3 +114,18 @@ class DemoCheckoutTests(CheckoutFixtures, APITestCase):
             self.assertEqual(demo.allocations(CheckoutAllocation.objects.all()).count(),0)
             with self.assertRaises(CheckoutConflict):
                 demo.require_allocation(record)
+
+    def test_all_customer_mode_new_accounts_can_create_cod_and_online_orders(self):
+        with self.settings(SETTINGS_MODULE='config.settings', RAZORPAY_DEMO_SHARED_ORGANIZATION=True,
+                           RAZORPAY_PRIMARY_ORGANIZATION_ID=self.org.pk, RAZORPAY_DEMO_ALL_CUSTOMERS=True,
+                           RAZORPAY_DEMO_CUSTOMER_IDS=frozenset()):
+            self.assertTrue(enabled())
+            for method, name in (('Cash on Delivery', 'new-cod'), ('UPI', 'new-online')):
+                other = self.make_customer(name)
+                self.client.force_authenticate(other)
+                response = self.send(self.body(payment_method=method))
+                self.assertEqual(response.status_code,201,response.data)
+                record = CheckoutAllocation.objects.get(actor=other)
+                self.assertEqual(record.order.crm_data['paymentDemoScope'],self.org.pk)
+            self.product.refresh_from_db()
+            self.assertEqual(self.product.stock,1)

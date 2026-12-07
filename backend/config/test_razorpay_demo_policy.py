@@ -75,3 +75,23 @@ class DemoPolicyTests(unittest.TestCase):
             with self.subTest(key=key):
                 self.assertFalse(demo_mode_allowed(SimpleNamespace(**{**config,key:not config[key]})))
         self.assertFalse(demo_mode_allowed(SimpleNamespace(**{**config,'SETTINGS_MODULE':'config.private_admin_settings'})))
+
+    def test_all_customers_shared_academic_only(self):
+        env = {**fixture(), 'RAZORPAY_DEMO_SHARED_ORGANIZATION':'true',
+               'RAZORPAY_DEMO_ORGANIZATION_ID':'1', 'STOREFRONT_ORGANIZATION_ID':'1',
+               'RAZORPAY_DEMO_ALL_CUSTOMERS':'true'}
+        env.pop('RAZORPAY_DEMO_CUSTOMER_IDS')
+        config = configuration(env)
+        self.assertTrue(config['RAZORPAY_DEMO_ALL_CUSTOMERS'])
+        self.assertFalse(config['RAZORPAY_DEMO_CUSTOMER_IDS'])
+        self.assertTrue(config['RAZORPAY_DEMO_ACCEPT_NEW_ORDERS'])
+        self.assertFalse(configuration({**env, 'RAZORPAY_DEMO_ACCEPT_NEW_ORDERS':'false'})['RAZORPAY_DEMO_ACCEPT_NEW_ORDERS'])
+        for changes in (dict(RAZORPAY_DEMO_CUSTOMER_IDS='12'), dict(RAZORPAY_DEMO_ALL_CUSTOMERS='maybe'),
+                        dict(RAZORPAY_DEMO_SHARED_ORGANIZATION='false', RAZORPAY_DEMO_ORGANIZATION_ID='2', STOREFRONT_ORGANIZATION_ID='2'),
+                        dict(RAZORPAY_KEY_ID='rzp_live_fixture')):
+            with self.subTest(fields=tuple(changes)), self.assertRaises(RuntimeError):
+                configuration({**env, **changes})
+        runtime = {**config, **dict.fromkeys(REQUIRED_POLICIES, True), 'SETTINGS_MODULE':'config.settings',
+                   'DEBUG':False, 'SESSION_COOKIE_SECURE':True, 'CSRF_COOKIE_SECURE':True, 'STOREFRONT_ORGANIZATION_ID':'1'}
+        self.assertTrue(demo_mode_allowed(SimpleNamespace(**runtime)))
+        self.assertFalse(demo_mode_allowed(SimpleNamespace(**{**runtime, 'RAZORPAY_DEMO_CUSTOMER_IDS':{12}})))
